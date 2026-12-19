@@ -1,0 +1,3 @@
+# Attendance conflict review
+
+A blocked value conflict is not a network retry. Open the register status card, then Review conflict. Compare the offline proposal and a fresh server read. Keep server removes only an explicitly selected local proposal after the native code re-verifies the same server value and account. Request correction uses the existing school approval flow and retains the proposal until the approved server value can be rechecked. Recheck safely schedules the create-only worker again; differing values remain blocked. No rules changes or blind server overwrites. Test with two devices and synthetic attendance; Android force-stop may require reopening. Do not clear application data to resolve conflicts.

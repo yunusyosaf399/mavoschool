@@ -1,0 +1,12 @@
+[Unit]
+Description=Suffah encrypted production backup
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart=/usr/bin/python3 %h/suffah_high_school/scripts/scheduled_production_backup.py --config %h/.config/suffah-backup/config.json
+TimeoutStartSec=6h
+NoNewPrivileges=true
+PrivateTmp=true

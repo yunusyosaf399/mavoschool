@@ -1,0 +1,5 @@
+# Production read/write optimization — first increment
+
+The scheduled tuition/transport/salary scans now query only active source records; salary also retains its existing teacher filter. These are precisely the explicit active=true eligibility conditions already used after the scan. Draft and rate checks remain unchanged. The checked audit counter now counts filtered source rows (an in-flight job spanning deployment may include earlier unfiltered counts). Deterministic bill IDs, create-only semantics, cursor paging and retry checkpoints are unchanged.
+
+The preceding Android attendance change eliminates a full class-mark scan for each queued upload and checks only pending student marks in transactions. This may reduce sparse/retried upload reads, but full-class transactions and rule evaluation can offset savings; benchmark before claiming cost reduction. The owner-only existing directory journal and on-demand mode remain opt-in; no live feed was activated. Measure reads and writes with the existing benchmark and Database Usage diagnostics, and validate compound query/index readiness before deploying the Worker. No billing settings changed.

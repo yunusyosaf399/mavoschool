@@ -1,0 +1,5 @@
+# Role and permission audit — initial hardening
+
+The Firestore role helpers were checked for active and removed profile consistency. Removed principals, linked teachers, examination administrators and other previously active-only branches now deny removed accounts. The pinned owner recovery identity remains unchanged. Parent feature checks, inventory, messaging and development IT guards already check removal; existing permission keys and document shapes are preserved.
+
+Regression tests exercise a deliberately inconsistent active=true/removed=true profile. Existing academic, inventory, finance, directory, leaving certificate, parent and Worker tests remain authoritative for their respective boundaries. This is not a certification of all authorization paths: IAM/service accounts, privileged Worker endpoints, R2 object authorization, account revocation on offline devices, and physical-device role tests still require a full review. Deploy rules only after isolated emulator checks pass. Never test destructive permissions using actual school records.

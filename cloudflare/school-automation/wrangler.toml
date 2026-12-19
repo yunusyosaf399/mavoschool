@@ -1,0 +1,10 @@
+name = "suffah-school-automation"
+main = "src/index.js"
+compatibility_date = "2026-11-23"
+workers_dev = false
+preview_urls = false
+[vars]
+FIREBASE_PROJECT_ID = "suffah-high-school"
+SCHOOL_OWNER_UID = "tQt6vca2zuagZipvknBwcmSRcrc2"
+[triggers]
+crons = ["* * * * *", "*/5 * * * *", "*/10 * * * *"]

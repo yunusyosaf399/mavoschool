@@ -1,0 +1,7 @@
+# Backend health and local app error diagnostics
+
+Settings > App error diagnostics records the last 40 framework, uncaught Dart and startup error events on the device. Only fixed categories and UTC timestamps are retained. The copy report is explicit and does not include school data, exception messages, stack traces, IDs, or credentials. Existing error handler behavior is preserved. This is not remote crash analytics; native crashes, OS kills and failed writes may be absent.
+
+The read-only Backend health workflow runs every six hours and can also be dispatched manually. It uses existing Firebase credentials and only reads four runtime metadata documents. The finance scheduler heartbeat is flagged stale after 35 minutes, enabled daily notices after 36 hours, and missing evidence is shown as unavailable. Fee cursor age is informational because idle queues can be normal. Report data are aggregate and contain no school record identifiers. Failed checks fail the workflow, which operators must monitor. GitHub scheduled workflows can be delayed; a fresh heartbeat is not evidence that every operation succeeded. Physical notification delivery, R2 availability and all individual Worker endpoints are not verified by these checks.
+
+Prefer a dedicated read-only service account for this job; no credentials are created or changed by the implementation. No automatic repair or cloud-write access is used. Remote/native crash monitoring requires a separately approved privacy and platform plan.

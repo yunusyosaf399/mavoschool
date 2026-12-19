@@ -1,0 +1,10 @@
+{
+  "enabled": false,
+  "confirm": "BACK UP SUFFAH PRODUCTION",
+  "bucket": "gs://REPLACE-WITH-PRIVATE-MANAGED-EXPORT-BUCKET",
+  "r2_source": "school-read:REPLACE-WITH-LIVE-FILES-BUCKET",
+  "archive_remote": "independent-write:REPLACE-WITH-PRIVATE-ARCHIVE-BUCKET",
+  "recipient": "age1REPLACE_WITH_PUBLIC_RECIPIENT",
+  "output_dir": "/home/backup-operator/encrypted-backups",
+  "work_dir": "/home/backup-operator/encrypted-work"
+}

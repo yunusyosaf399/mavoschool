@@ -1,0 +1,7 @@
+# Academic correction submission and review
+
+The attendance conflict screen could request a correction in development mode, but the Worker previously refused all requests except in production. Explicit teacher academic correction requests now work in either configured mode. IT personal corrections remain production-only, unconfigured mode remains blocked, and existing teacher assignment, record-version, maximum marks, closed term and reviewer restrictions remain in force. A teacher cannot approve their own request. Approval still updates the attendance and parent projection atomically.
+
+The correction dialog remains open during submission and displays validation and server errors. Success is shown only when the Worker returns a pending request ID. The owner/principal pending inbox no longer silently truncates at 100 unordered rows; pending and own request reads are bounded at 2,000 and fail explicitly if exceeded. Reviewed history retains the existing 100-row limit. Manual refresh remains available; no background polling is introduced.
+
+Regression tests exercise submission, visibility, approval, role restrictions, stale data and the previous 100-row cap. Verify using synthetic records on Android: request a correction from the conflict screen, open teacher My requests, refresh owner Change requests, approve, and recheck the original offline job. Earlier failed submissions must be submitted again. No automatic changes to live attendance or school mode are performed.

@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily Suffah production backup
+
+[Timer]
+OnCalendar=*-*-* 02:30:00 Asia/Karachi
+Persistent=true
+Unit=suffah-backup.service
+
+[Install]
+WantedBy=timers.target

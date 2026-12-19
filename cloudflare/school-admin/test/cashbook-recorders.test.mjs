@@ -1,0 +1,22 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {cashbookRecorders} from '../src/cashbook-recorders.js';
+import {OWNER} from '../src/policy.js';
+test('only active finance managers can resolve actual transaction recorders; private account fields omitted',async()=>{
+  const docs=new Map();
+  const set=(p,data)=>docs.set(p,{path:p,data});
+  set('users/'+OWNER,{role:'owner',active:true,displayName:'School owner',email:'private'});
+  set('users/p',{role:'principal',active:true,displayName:'Principal A'});
+  set('users/t',{role:'teacher',active:true,displayName:'Teacher A',email:'private'});
+  set('users/r',{role:'principal',active:true,removed:true});
+  set('finance_ledger/a',{createdBy:OWNER});
+  set('finance_ledger/b',{createdBy:OWNER});
+  set('finance_ledger/c',{createdBy:'missing'});
+  const db={get:async p=>docs.get(p),batchGet:async paths=>new Map(paths.filter(p=>docs.has(p)).map(p=>[p,docs.get(p)]))};
+  const b={entryIds:['a','b','c','t']};
+  const result=await cashbookRecorders(db,'p',b);
+  assert.deepEqual(result.rows,[{uid:OWNER,name:'School owner',role:'owner'},{uid:'missing',name:'',role:''}]);
+  await assert.rejects(cashbookRecorders(db,'t',b),e=>e.status===403);
+  await assert.rejects(cashbookRecorders(db,'r',b),e=>e.status===403);
+  await assert.rejects(cashbookRecorders(db,OWNER,{entryIds:['../users/t']}),e=>e.status===400);
+});

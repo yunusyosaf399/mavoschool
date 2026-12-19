@@ -1,0 +1,54 @@
+# Production backups to Google Drive
+
+The preferred production path is Cloudflare Cron → private Cloud Run Job → private Google Drive. It does not require a running school PC or a separate Cloudflare backup bucket. Existing R2 school documents are read as a backup source. Firestore's managed export still requires a private Google Cloud Storage staging bucket; Drive cannot replace that API requirement. Configure a lifecycle rule on this **dedicated staging bucket only** (for example, delete temporary exports after 7 days once the owner accepts the recovery policy). No live data or Drive archives are deleted by the job.
+
+## One-time owner / cloud administrator activation
+
+1. In the existing Firebase project suffah-high-school, enable billing and the required Cloud Run, Cloud Build, Artifact Registry, Secret Manager, Firestore and Identity Toolkit APIs. Choose a region and a private managed-export staging bucket compatible with the Firestore database location. Confirm costs and data residency. Use a dedicated runtime service account, not the school owner identity or the notification service account. Grant only the Firestore export, staging object read, Firebase Auth export (including password hash configuration access), and status document read/write permissions needed by the job. Firestore managed exports also require the Firebase/Firestore service agent to have appropriate staging-bucket permissions. IAM for Firestore is database-level; this runtime identity must be protected as privileged. Test access and never grant production import or deletion privileges. The backup includes exported password hashes where permitted, not a plaintext password list. Separately safeguard the original Auth hash parameters for recovery.
+
+2. Enable the Google Drive API and configure Google Auth Platform for Suffah High School. Create an OAuth client of type **Web application**, not Desktop or Android. Add the exact HTTPS redirect URI of your deployed administration Worker followed by /drive/oauth/callback (for the existing workers.dev deployment, use its actual hostname from the Cloudflare dashboard). Add the non-sensitive scope https://www.googleapis.com/auth/drive.file. Configure branding, audience and publishing according to Google's requirements. Use Internal only for an eligible Workspace organization; otherwise publish the External app to production after required verification. External Testing refresh tokens can expire after seven days.
+
+   Set GitHub Actions variables DRIVE_OAUTH_CLIENT_ID and DRIVE_OAUTH_REDIRECT_URI, and secrets DRIVE_OAUTH_CLIENT_SECRET and DRIVE_TOKEN_KEY. Generate DRIVE_TOKEN_KEY once as a random 32-byte key encoded in standard Base64 (for example openssl rand -base64 32 on a protected workstation). The same client ID, client secret and key must be supplied to the Cloud Run job; store the two secrets in Secret Manager. Never regenerate the key on deployment or expose it to the Flutter client. Redeploy the school administration Worker. The owner then opens Settings → Backup & Export → Connect Google Drive, chooses their Google account in the system browser and approves the restricted permission. The callback creates a new Suffah School Backups folder in that account, saves an AES-GCM-encrypted offline refresh credential in a server-only Firestore document, and shows a return-to-app page. The app polls connection status. Rclone is not installed or configured by the owner on their PC. Each job constructs its own private temporary Drive remote using the connected credential. Disconnect removes the saved credential and stops future backups to that account; existing archives remain, and the owner can revoke permission in their Google account. Reconnecting creates a new folder; old archives remain in the previous folder.
+
+3. Create only a read-only rclone remote named school-read with type s3, configured for the existing Cloudflare R2 endpoint and a credential restricted to reading suffah-school-files. Store this file in Secret Manager as suffah-backup-rclone. No manually authorized Drive token is required in this file; the job replaces any old school-drive section with the owner-authorized connection. Grant only the runtime identity access to this secret. Google Drive is the destination, R2 is only the school document source. Ensure the selected account has adequate quota.
+
+4. Generate an age key pair offline on a trusted recovery workstation. Keep the private key off the cloud runner and out of Drive/GitHub. Save only its age1... public recipient for deployment. Protect a second copy of the recovery key independently. The archive is useless without this private identity.
+
+## Deploy the private Cloud Run job
+
+The Dockerfile is scripts/backup-cloud/Dockerfile, built from the repository root. The following is a template for the administrator to run after creating the above resources. Substitute actual values, use the approved project and region, and never paste real secrets into the repository.
+
+    PROJECT=suffah-high-school
+    REGION=YOUR_APPROVED_REGION
+    IMAGE="$REGION-docker.pkg.dev/$PROJECT/suffah-backup/drive-backup:release"
+    RUNTIME_SA=YOUR_BACKUP_RUNTIME_SERVICE_ACCOUNT
+    STAGING_BUCKET=gs://YOUR_PRIVATE_FIRESTORE_EXPORT_BUCKET
+    AGE_RECIPIENT=age1YOUR_PUBLIC_RECIPIENT
+    DRIVE_OAUTH_CLIENT_ID=YOUR_WEB_OAUTH_CLIENT_ID
+
+    gcloud auth configure-docker "$REGION-docker.pkg.dev"
+    docker build -f scripts/backup-cloud/Dockerfile -t "$IMAGE" .
+    docker push "$IMAGE"
+    gcloud run jobs deploy suffah-drive-backup --project="$PROJECT" --region="$REGION" --image="$IMAGE" --service-account="$RUNTIME_SA" --tasks=1 --parallelism=1 --max-retries=0 --task-timeout=7200s --cpu=2 --memory=8Gi --set-env-vars="BACKUP_ENABLED=true,BACKUP_EXPORT_BUCKET=$STAGING_BUCKET,BACKUP_AGE_RECIPIENT=$AGE_RECIPIENT,BACKUP_RCLONE_CONFIG=/secrets/rclone.conf,DRIVE_OAUTH_CLIENT_ID=$DRIVE_OAUTH_CLIENT_ID" --set-secrets="/secrets/rclone.conf=suffah-backup-rclone:latest,DRIVE_OAUTH_CLIENT_SECRET=suffah-drive-client-secret:latest,DRIVE_TOKEN_KEY=suffah-drive-token-key:latest"
+
+Create the Artifact Registry repository named suffah-backup beforehand. Use a private image, pin a tested image digest for production updates, and verify the job runtime permissions. Cloud Run's writable filesystem consumes memory; size the job for the total unencrypted export, R2 files and encrypted archive plus working overhead. The example 8 GiB is not an unlimited backup capacity. Do not enable the schedule until a successful test capture fits within the configured memory and timeout. The job refuses inconsistent before/after financial control totals, uses a Firestore lease to prevent overlapping captures, and records failed or verified status separately from the last successful archive. Abruptly killed jobs may appear interrupted until the three-hour lease expires. No automatic restore or plaintext archive publication is performed.
+
+First authorize Google Drive in the owner application. Create Secret Manager secrets suffah-drive-client-secret and suffah-drive-token-key with the exact values used by the administration Worker and grant the runtime identity access. Then test once manually:
+
+    gcloud run jobs execute suffah-drive-backup --project="$PROJECT" --region="$REGION" --wait
+
+Check Cloud Run logs and Drive privately. The job uploads an age-encrypted archive and a SHA-256 receipt, then reads both back to verify the uploaded bytes. Open the owner Backup & Export page, confirm the reported archive ID and digest, download it, and run the authenticated verification command from PRODUCTION_BACKUP_RECOVERY.md on a separate workstation. A verified upload is not a verified restore.
+
+## Activate Cloudflare scheduling
+
+Create a **separate** trigger service account in suffah-high-school and grant roles/run.invoker only on suffah-drive-backup. It must not have school data, Drive or storage permissions. Create a protected credential for this narrowly scoped trigger identity according to the organization's key policy. Set the GitHub repository Actions secret BACKUP_TRIGGER_SERVICE_ACCOUNT to its JSON credential, and repository variables BACKUP_RUN_REGION to the deployed region and BACKUP_ENABLED to true. Redeploy the existing Deploy school automation Worker workflow. These settings are passed to Cloudflare as encrypted Worker secrets; without them the cron and manual trigger are disabled. If service-account key creation is prohibited, use an approved workload federation alternative rather than weakening the policy. The scheduled cron is 30 21 * * * UTC (02:30 Pakistan time the next day). It starts the fixed Cloud Run job and does not stream private data through Cloudflare. The manual start endpoint is available only to the authenticated pinned owner, via the private service binding. Start acceptance means queued, not successfully completed.
+
+In the application, Settings → Backup & Export provides Connect Google Drive, Disconnect, and displays scheduler configuration, latest job state, last verified archive size, SHA-256, and the private Drive file/folder links. Back up now starts the job; Refresh status reads the latest metadata. Download opens the authorized Drive account in the browser, where the archive can be saved locally. No recovery key or OAuth token is sent to the app. The ordinary JSON/Excel/CSV exports remain separate and are not complete encrypted recovery archives.
+
+## Operations
+
+Keep Drive retention and folder access under owner control. This version intentionally never deletes old Drive archives. Monitor storage quota, Cloud Run failed executions, Cloudflare cron failures and age of the last verified backup. The Firestore status document stores only job metadata, not actual school records. The legacy operator-host backup script remains available as an alternative, but do not enable two independent production schedules. Disable the older systemd timer if it was activated. One-time OAuth client registration and Cloud Run provisioning, owner browser authorization, and a successful first live capture/recovery drill are mandatory before claiming production backups are operational.
+
+## Testing the Cloudflare schedule before cloud provisioning
+
+The daily trigger remains `30 21 * * *` UTC (02:30 PKT). With backup configuration absent or disabled, the Worker emits a structured `school_backup_schedule` log with `state: skipped_not_configured`. This is a scheduler-only test: no school records are read, no Google API is called, and no archive is created. Inspect the Worker logs/cron events in Cloudflare. Once the private job and trigger credentials are provisioned, `trigger_accepted` means only that Cloud Run accepted the request, not that an archive was verified. Trigger failures are logged without credentials. Existing finance and notification cron expressions are unchanged.

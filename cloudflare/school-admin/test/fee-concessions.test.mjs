@@ -1,0 +1,30 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {feeConcessionAction} from '../src/fee-concessions.js';
+import {OWNER} from '../src/policy.js';
+test('concession notice is scoped, immutable, idempotent and not a cash or fee mutation',async()=>{
+  const docs=new Map();
+  const set=(p,data)=>docs.set(p,{path:p,data,version:'v'});
+  set('users/'+OWNER,{role:'owner',active:true});
+  set('users/p',{role:'parent',active:true,linkedStudentIds:['s1']});
+  set('users/q',{role:'parent',active:true,linkedStudentIds:['s2']});
+  set('users/t',{role:'teacher',active:true});
+  set('students/s1',{fullName:'Student',admissionNo:'ST-1',status:'admitted'});
+  set('finance_fee_bills/b1',{studentId:'s1',amountMinor:10000,paidMinor:2000,month:'2026-12',title:'Tuition'});
+  const db={get:async p=>docs.get(p),queryAll:async(c,k,v)=>[...docs.values()].filter(r=>r.path.startsWith(c+'/')&&r.data[k]===v),
+    write:(path,data)=>({path,data}),transaction:async fn=>{const r=await fn('tx');for(const w of r.writes)set(w.path,w.data);return r.result;}};
+  const b={action:'feeConcessionApprove',studentId:'s1',billId:'b1',amountMinor:3000,note:'Approved assistance'};
+  await assert.rejects(feeConcessionAction(db,'p',b),e=>e.status===403);
+  await assert.rejects(feeConcessionAction(db,OWNER,{...b,amountMinor:9000}),e=>e.status===409);
+  const a=await feeConcessionAction(db,OWNER,b);assert.equal(a.notice.amountMinor,3000);
+  assert.equal((await feeConcessionAction(db,OWNER,b)).existing,true);
+  await assert.rejects(feeConcessionAction(db,OWNER,{...b,amountMinor:2000}),e=>e.status===409);
+  const list={action:'feeConcessionList',studentId:'s1'};
+  assert.equal((await feeConcessionAction(db,'p',list)).rows.length,1);
+  await assert.rejects(feeConcessionAction(db,'q',list),e=>e.status===403);
+  await assert.rejects(feeConcessionAction(db,'t',list),e=>e.status===403);
+  set('users/p',{role:'parent',active:true,linkedStudentIds:['s1'],permissions:{parent_fees:false}});
+  await assert.rejects(feeConcessionAction(db,'p',list),e=>e.status===403);
+  assert.equal(docs.get('finance_fee_bills/b1').data.paidMinor,2000);
+  assert.equal([...docs.keys()].filter(k=>k.startsWith('finance_ledger/')).length,0);
+});
