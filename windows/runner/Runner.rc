@@ -89,13 +89,13 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "com.suffah.school" "\0"
-            VALUE "FileDescription", "Suffah High School" "\0"
+            VALUE "CompanyName", "com.kmavo" "\0"
+            VALUE "FileDescription", "MavoSchool" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "suffah_high_school" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2026 com.suffah.school. All rights reserved." "\0"
-            VALUE "OriginalFilename", "suffah_high_school.exe" "\0"
-            VALUE "ProductName", "Suffah High School" "\0"
+            VALUE "InternalName", "mavoschool" "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 com.kmavo. All rights reserved." "\0"
+            VALUE "OriginalFilename", "mavoschool.exe" "\0"
+            VALUE "ProductName", "MavoSchool" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

@@ -1,4 +1,25 @@
-# Suffah High School
+# MavoSchool
+
+## Migration / local development
+
+MavoSchool is being separated from the original single-school app. Android application ID: `com.kmavo.mavoschool`; Windows executable: `mavoschool.exe`. The internal Dart package currently remains `suffah_high_school` so existing imports and tests continue to work until the coordinated package rename.
+
+After pulling, close any active Flutter run and execute from the MavoSchool project root in PowerShell:
+
+```powershell
+flutter clean
+Remove-Item -Recurse -Force .dart_tool -ErrorAction SilentlyContinue
+flutter pub get
+flutter analyze
+flutter build apk --debug
+flutter build windows --debug
+```
+
+The previous Firebase project configuration has intentionally been removed. Debug builds can be compiled without it; sign-in and data features require a separate Firebase project and regenerated `android/app/google-services.json` and `lib/firebase_options.dart`. Never use the original school Firebase project or deploy the copied rules/Workers against its production services. Cloudflare endpoints, tenant isolation, legal branding, and multi-school database architecture are not migrated yet. Do not use this app with real school data until those are configured.
+
+Android release signing requires new credentials: `MAVOSCHOOL_RELEASE_KEYSTORE_PATH` and `MAVOSCHOOL_RELEASE_KEYSTORE_PASSWORD`, with alias `mavoschool-release`.
+
+## Inherited application features
 
 Flutter school-management app for a school of approximately 400 students today,
 with headroom for 800+. Target platforms: Android first, then Windows and iOS.

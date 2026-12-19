@@ -4,17 +4,17 @@ param(
  [Parameter(Mandatory=$true)][string]$PublisherDisplayName,
  [Parameter(Mandatory=$true)][string]$Version,
  [string]$ReleaseDir='build/windows/x64/runner/Release',
- [string]$Output='build/store/SuffahHighSchool-x64.msix'
+ [string]$Output='build/store/MavoSchool-x64.msix'
 )
 $ErrorActionPreference='Stop'
 if($IdentityName -notmatch '^[A-Za-z0-9.-]{3,50}$' -or $Publisher -notmatch '^CN=' -or [string]::IsNullOrWhiteSpace($PublisherDisplayName)){throw 'Use the exact Partner Center product identity.'}
 if($Version -notmatch '^\d+\.\d+\.\d+\.0$'){throw 'Store version must contain four components and end in .0'}
 foreach($n in $Version.Split('.')){if([int]$n -gt 65535){throw 'Store version component exceeds 65535'}}
-if(!(Test-Path "$ReleaseDir/suffah_high_school.exe")){throw 'Build Windows release first'}
+if(!(Test-Path "$ReleaseDir/mavoschool.exe")){throw 'Build Windows release first'}
 $sdk=Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
 $tool=Get-ChildItem $sdk -Recurse -Filter makeappx.exe | Where-Object {$_.Directory.Name -eq 'x64'} | Sort-Object FullName -Descending | Select-Object -First 1
 if(!$tool){throw 'Windows SDK MakeAppx not found'}
-$stage=Join-Path ([System.IO.Path]::GetTempPath()) ('suffah-store-'+[guid]::NewGuid())
+$stage=Join-Path ([System.IO.Path]::GetTempPath()) ('mavoschool-store-'+[guid]::NewGuid())
 New-Item -ItemType Directory -Path $stage | Out-Null
 try{
  Copy-Item "$ReleaseDir/*" $stage -Recurse -Force
@@ -43,10 +43,10 @@ try{
 <?xml version="1.0" encoding="utf-8"?>
 <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10" xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10" xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities" IgnorableNamespaces="uap rescap">
  <Identity Name="$name" Publisher="$pub" Version="$Version" ProcessorArchitecture="x64"/>
- <Properties><DisplayName>Suffah High School</DisplayName><PublisherDisplayName>$display</PublisherDisplayName><Logo>StoreAssets\Logo50.png</Logo></Properties>
+ <Properties><DisplayName>MavoSchool</DisplayName><PublisherDisplayName>$display</PublisherDisplayName><Logo>StoreAssets\Logo50.png</Logo></Properties>
  <Dependencies><TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0"/></Dependencies>
  <Resources><Resource Language="en-us"/></Resources>
- <Applications><Application Id="SuffahHighSchool" Executable="suffah_high_school.exe" EntryPoint="Windows.FullTrustApplication"><uap:VisualElements DisplayName="Suffah High School" Description="School management and communication" BackgroundColor="transparent" Square150x150Logo="StoreAssets\Logo150.png" Square44x44Logo="StoreAssets\Logo44.png"/></Application></Applications>
+ <Applications><Application Id="MavoSchool" Executable="mavoschool.exe" EntryPoint="Windows.FullTrustApplication"><uap:VisualElements DisplayName="MavoSchool" Description="School management and communication" BackgroundColor="transparent" Square150x150Logo="StoreAssets\Logo150.png" Square44x44Logo="StoreAssets\Logo44.png"/></Application></Applications>
  <Capabilities><Capability Name="internetClient"/><rescap:Capability Name="runFullTrust"/><DeviceCapability Name="microphone"/><DeviceCapability Name="webcam"/></Capabilities>
 </Package>
 "@

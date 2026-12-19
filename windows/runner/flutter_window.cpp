@@ -23,7 +23,7 @@ void StartupTrace(const char* stage, bool reset = false) noexcept {
     wchar_t root[32768] = {};
     const DWORD length = GetEnvironmentVariableW(L"LOCALAPPDATA", root, 32768);
     if (length == 0 || length >= 32768) return;
-    const auto folder = std::filesystem::path(root) / L"SuffahHighSchool";
+    const auto folder = std::filesystem::path(root) / L"MavoSchool";
     std::error_code ec;
     std::filesystem::create_directories(folder, ec);
     if (ec) return;
@@ -202,7 +202,7 @@ bool FlutterWindow::OnCreate() {
   flutter_controller_->engine()->SetNextFrameCallback([host]() {
     PostMessageW(host, kStartupFrame, 0, 0);
   });
-  SetWindowTextW(host, L"Suffah High School - Starting...");
+  SetWindowTextW(host, L"MavoSchool - Starting...");
   SetTimer(host, kStartupTimer, 1000, nullptr);
   Show();
   ShowWindow(child, SW_SHOW);
@@ -215,7 +215,7 @@ void FlutterWindow::FinishStartupFrame() {
   if (startup_finished_ || shutting_down_ || !native_frame_ready_ || !dart_ui_ready_) return;
   startup_finished_ = true;
   KillTimer(GetHandle(), kStartupTimer);
-  SetWindowTextW(GetHandle(), L"Suffah High School");
+  SetWindowTextW(GetHandle(), L"MavoSchool");
   StartupTrace("native: Flutter frame and Dart UI ready");
   // Never destroy the engine from inside a Flutter platform-channel
   // callback. Let the callback return and close on a later native timer.
@@ -278,8 +278,8 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     if (startup_ticks_ >= 30) {
       StartupTrace(dart_ui_ready_ ? "timeout: native renderer" : "timeout: Dart UI not acknowledged");
       SetWindowTextW(hwnd, dart_ui_ready_
-        ? L"Suffah High School - Rendering timeout (see startup.log)"
-        : L"Suffah High School - Dart startup timeout (see startup.log)");
+        ? L"MavoSchool - Rendering timeout (see startup.log)"
+        : L"MavoSchool - Dart startup timeout (see startup.log)");
       KillTimer(hwnd, kStartupTimer);
       if (startup_smoke_) PostQuitMessage(2);
     }

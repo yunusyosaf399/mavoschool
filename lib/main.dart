@@ -42,7 +42,7 @@ void _windowsStartupTrace(String stage){
   try{
     final root=io.Platform.environment['LOCALAPPDATA'];
     if(root==null)return;
-    final folder=io.Directory('$root\\SuffahHighSchool');
+    final folder=io.Directory('$root\\MavoSchool');
     folder.createSync(recursive:true);
     io.File('${folder.path}\\startup.log').writeAsStringSync(
       '${DateTime.now().toIso8601String()} dart: $stage\n',mode:io.FileMode.append,flush:true);
@@ -130,7 +130,11 @@ class _SchoolStartupState extends State<SchoolStartup>{
     _stageChanged('Connecting and restoring settings…');
     await prepareSchoolStartup(
       initializeFirebase:()async{
-        if(Firebase.apps.isEmpty)await Firebase.initializeApp(options:DefaultFirebaseOptions.currentPlatform);
+        final options = DefaultFirebaseOptions.currentPlatform;
+        if (options.projectId == 'suffah-high-school') {
+          throw StateError('MavoSchool must use a separate Firebase project.');
+        }
+        if(Firebase.apps.isEmpty)await Firebase.initializeApp(options:options);
         if(!kIsWeb&&defaultTargetPlatform==TargetPlatform.android){
           FirebaseMessaging.onBackgroundMessage(schoolCallBackgroundMessage);
         }
@@ -171,12 +175,12 @@ class _SchoolStartupState extends State<SchoolStartup>{
   }
   @override Widget build(BuildContext context){
     if(_ready)return const SchoolApp();
-    return MaterialApp(debugShowCheckedModeBanner:false,title:'Suffah High School',theme:SchoolApp.buildTheme(),
+    return MaterialApp(debugShowCheckedModeBanner:false,title:'MavoSchool',theme:SchoolApp.buildTheme(),
       home:Scaffold(body:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:450),
         child:Padding(padding:const EdgeInsets.all(24),child:Column(mainAxisSize:MainAxisSize.min,children:[
           Image.asset('assets/icon/app_icon.png',width:88,height:88,errorBuilder:(_,__,___)=>const Icon(Icons.school,size:72)),
           const SizedBox(height:20),
-          const Text('Suffah High School',style:TextStyle(fontSize:22,fontWeight:FontWeight.bold)),
+          const Text('MavoSchool',style:TextStyle(fontSize:22,fontWeight:FontWeight.bold)),
           const SizedBox(height:18),
           if(_error==null)...[const CircularProgressIndicator(),const SizedBox(height:14),Text(_stage,textAlign:TextAlign.center)]
           else...[const Icon(Icons.cloud_off_outlined,size:36),const SizedBox(height:8),
@@ -227,7 +231,7 @@ class SchoolApp extends StatelessWidget {
     return AnimatedBuilder(
       animation: Listenable.merge([schoolThemeMode, schoolLightPalette, schoolDarkPalette]),
       builder:(context,_)=>MaterialApp(
-      debugShowCheckedModeBanner:false,title:'Suffah High School',
+      debugShowCheckedModeBanner:false,title:'MavoSchool',
       theme:buildTheme(palette:schoolLightPalette.value),
       darkTheme:buildTheme(brightness:Brightness.dark,palette:schoolDarkPalette.value),
       themeMode:schoolThemeMode.value,
@@ -502,7 +506,7 @@ class _RoleHome extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
-      title: const Text('Suffah High School'),
+      title: const Text('MavoSchool'),
       actions: [
         const SchoolSettingsButton(),
         IconButton(

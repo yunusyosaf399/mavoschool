@@ -1,4 +1,4 @@
-package com.suffah.school.suffah_high_school
+package com.kmavo.mavoschool
 
 import android.app.Notification
 import android.app.NotificationManager
@@ -55,14 +55,14 @@ class SchoolCallNotificationPlugin : FlutterPlugin {
             return PendingIntent.getActivity(context, id, target, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         }
         val open = intent("open")
-        val person = Person.Builder().setName("Suffah High School")
+        val person = Person.Builder().setName("MavoSchool")
             .setIcon(Icon.createWithResource(context, R.mipmap.ic_launcher)).setImportant(true).build()
         val style = Notification.CallStyle.forIncomingCall(person, intent("decline_call"), intent("answer_call"))
             .setAnswerButtonColorHint(Color.rgb(46,125,50))
             .setDeclineButtonColorHint(Color.rgb(211,47,47))
         val notification = Notification.Builder(context, channelId)
             .setSmallIcon(R.drawable.ic_school_call)
-            .setContentTitle("Suffah High School").setContentText("Incoming voice call")
+            .setContentTitle("MavoSchool").setContentText("Incoming voice call")
             .setCategory(Notification.CATEGORY_CALL).setVisibility(Notification.VISIBILITY_PRIVATE)
             .setOngoing(true).setAutoCancel(false).setTimeoutAfter(timeout.toLong())
             .setContentIntent(open).setFullScreenIntent(open, true).setStyle(style).build()

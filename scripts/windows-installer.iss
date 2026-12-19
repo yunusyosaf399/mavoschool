@@ -2,19 +2,19 @@
 #define AppVersion "1.0.0"
 #endif
 [Setup]
-AppId=SuffahHighSchool.Desktop
-AppName=Suffah High School
+AppId=MavoSchool.Desktop
+AppName=MavoSchool
 AppVersion={#AppVersion}
-AppPublisher=Suffah High School
-DefaultDirName={localappdata}\Programs\Suffah High School
-DefaultGroupName=Suffah High School
+AppPublisher=MavoSchool
+DefaultDirName={localappdata}\Programs\MavoSchool
+DefaultGroupName=MavoSchool
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=..\build\installer
-OutputBaseFilename=SuffahHighSchool-Setup
+OutputBaseFilename=MavoSchool-Setup
 SetupIconFile=..\windows\runner\resources\app_icon.ico
-UninstallDisplayIcon={app}\suffah_high_school.exe
+UninstallDisplayIcon={app}\mavoschool.exe
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -25,7 +25,7 @@ Source: "..\build\windows\x64\runner\Release\*"; DestDir: "{app}"; Flags: ignore
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
 [Icons]
-Name: "{group}\Suffah High School"; Filename: "{app}\suffah_high_school.exe"; WorkingDir: "{app}"
-Name: "{autodesktop}\Suffah High School"; Filename: "{app}\suffah_high_school.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{group}\MavoSchool"; Filename: "{app}\mavoschool.exe"; WorkingDir: "{app}"
+Name: "{autodesktop}\MavoSchool"; Filename: "{app}\mavoschool.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 [Run]
-Filename: "{app}\suffah_high_school.exe"; Description: "Launch Suffah High School"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\mavoschool.exe"; Description: "Launch MavoSchool"; Flags: nowait postinstall skipifsilent

@@ -29,7 +29,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   const DWORD length = GetModuleFileNameW(nullptr, executable, 32768);
   if (length == 0 || length >= 32768) {
     MessageBoxW(nullptr, L"Cannot locate the school application bundle.",
-                L"Suffah High School", MB_OK | MB_ICONERROR);
+                L"MavoSchool", MB_OK | MB_ICONERROR);
     CoUninitialize();
     return EXIT_FAILURE;
   }
@@ -38,7 +38,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   if (!std::filesystem::exists(data / L"icudtl.dat", ec) ||
       !std::filesystem::exists(data / L"flutter_assets", ec)) {
     MessageBoxW(nullptr, L"Application files are missing. Extract the entire Windows release ZIP and run the EXE from the extracted folder.",
-                L"Suffah High School", MB_OK | MB_ICONERROR);
+                L"MavoSchool", MB_OK | MB_ICONERROR);
     CoUninitialize();
     return EXIT_FAILURE;
   }
@@ -53,8 +53,8 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   FlutterWindow window(project, startup_smoke);
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(1280, 720);
-  if (!window.Create(L"Suffah High School", origin, size)) {
-    if (!startup_smoke) MessageBoxW(nullptr, L"The Windows Flutter engine could not initialize. Reinstall the complete release or check graphics drivers.", L"Suffah High School", MB_OK | MB_ICONERROR);
+  if (!window.Create(L"MavoSchool", origin, size)) {
+    if (!startup_smoke) MessageBoxW(nullptr, L"The Windows Flutter engine could not initialize. Reinstall the complete release or check graphics drivers.", L"MavoSchool", MB_OK | MB_ICONERROR);
     return EXIT_FAILURE;
   }
   window.SetQuitOnClose(true);

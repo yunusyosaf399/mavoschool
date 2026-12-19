@@ -1,4 +1,4 @@
-package com.suffah.school.suffah_high_school
+package com.kmavo.mavoschool
 
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
