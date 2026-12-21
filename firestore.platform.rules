@@ -25,6 +25,12 @@ service cloud.firestore {
   function owner(schoolId) {
    return signed() && exists(/databases/$(database)/documents/schools/$(schoolId)/members/$(request.auth.uid)) && get(/databases/$(database)/documents/schools/$(schoolId)/members/$(request.auth.uid)).data.role == 'owner' && get(/databases/$(database)/documents/schools/$(schoolId)/members/$(request.auth.uid)).data.active == true;
   }
+  function activeSchoolOwner(schoolId) {
+   return signed() && request.auth.token.email_verified == true
+    && owner(schoolId)
+    && get(/databases/$(database)/documents/school_links/$(request.auth.uid)).data.schoolId == schoolId
+    && get(/databases/$(database)/documents/schools/$(schoolId)).data.status == 'active';
+  }
   match /schools/{schoolId} {
    allow list: if admin();
    allow get: if admin() || owner(schoolId) || (signed() && resource.data.applicantUid == request.auth.uid && schoolId == request.auth.uid);
@@ -34,7 +40,7 @@ service cloud.firestore {
     allow create: if admin() && request.resource.data.keys().hasOnly(['role','active','createdAt']) && request.resource.data.role == 'owner' && request.resource.data.active == true && request.resource.data.createdAt == request.time && getAfter(/databases/$(database)/documents/school_links/$(uid)).data.schoolId == schoolId;
    }
    match /settings/{settingId} {
-    allow get: if settingId == 'public_profile' && signed() && get(/databases/$(database)/documents/schools/$(schoolId)).data.status == 'active' && get(/databases/$(database)/documents/schools/$(schoolId)).data.applicantUid == request.auth.uid && schoolId == request.auth.uid;
+    allow get: if settingId == 'public_profile' && activeSchoolOwner(schoolId);
    }
    allow create: if admin() && request.resource.data.keys().hasOnly(['name','contact','address','email','phone','registrationNumber','schoolType','board','country','province','district','city','website','applicantUid','status','createdAt','updatedAt']) && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 200 && request.resource.data.contact is string && request.resource.data.address is string && request.resource.data.status == 'awaiting_payment' && request.resource.data.createdAt == request.time && request.resource.data.updatedAt == request.time;
    allow update: if admin() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','updatedAt']) && request.resource.data.status in ['awaiting_payment','active','suspended','blocked','archived'] && request.resource.data.updatedAt == request.time;
