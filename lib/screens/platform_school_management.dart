@@ -64,9 +64,13 @@ class _PlatformSchoolManagementState extends State<PlatformSchoolManagement> {
       final school = db.collection('schools').doc(doc.id);
       if (approve) {
         final existing = await tx.get(school);
-        if (existing.exists) throw StateError('School already registered');
+        final link = db.collection('school_links').doc(doc.id);
+        final existingLink = await tx.get(link);
+        if (existing.exists || existingLink.exists) throw StateError('School or account already registered');
         tx.set(school, {'name':data['name'],'contact':data['contact'],'address':data['address'],
           'applicantUid':doc.id,'status':'awaiting_payment','createdAt':FieldValue.serverTimestamp(),'updatedAt':FieldValue.serverTimestamp()});
+        tx.set(link, {'schoolId':school.id,'createdAt':FieldValue.serverTimestamp()});
+        tx.set(school.collection('members').doc(doc.id), {'role':'owner','active':true,'createdAt':FieldValue.serverTimestamp()});
       }
       tx.update(doc.reference, {'status':approve ? 'approved' : 'rejected','reviewedAt':FieldValue.serverTimestamp()});
     }));
