@@ -1,0 +1,52 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+
+/// Explicit scope for the original repositories. Never falls back to root
+/// collections. Firestore rules and server endpoints must enforce access.
+class SchoolTenantScope {
+  SchoolTenantScope._(this.schoolId, this.uid, this._db);
+  final String schoolId;
+  final String uid;
+  final FirebaseFirestore _db;
+
+  static Future<SchoolTenantScope> verifyOwner({
+    required String schoolId,
+    FirebaseFirestore? firestore,
+  }) async {
+    if (schoolId.isEmpty || schoolId.contains('/')) {
+      throw ArgumentError.value(schoolId, 'schoolId');
+    }
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) throw StateError('Sign in required');
+    await user.reload();
+    final current = FirebaseAuth.instance.currentUser;
+    if (current == null || current.uid != user.uid || !current.emailVerified) {
+      throw StateError('Verified account required');
+    }
+    await current.getIdToken(true);
+    final db = firestore ?? FirebaseFirestore.instance;
+    const server = GetOptions(source: Source.server);
+    final school = db.collection('schools').doc(schoolId);
+    final link = await db.collection('school_links').doc(user.uid).get(server);
+    final member = await school.collection('members').doc(user.uid).get(server);
+    final record = await school.get(server);
+    if (FirebaseAuth.instance.currentUser?.uid != user.uid ||
+        link.data()?['schoolId'] != schoolId ||
+        member.data()?['role'] != 'owner' ||
+        member.data()?['active'] != true ||
+        record.data()?['status'] != 'active') {
+      throw StateError('School access unavailable');
+    }
+    return SchoolTenantScope._(schoolId, user.uid, db);
+  }
+
+  CollectionReference<Map<String,dynamic>> collection(String name) {
+    if (FirebaseAuth.instance.currentUser?.uid != uid) {
+      throw StateError('School session changed');
+    }
+    if (name.isEmpty || name.contains('/')) {
+      throw ArgumentError.value(name, 'name');
+    }
+    return _db.collection('schools').doc(schoolId).collection(name);
+  }
+}
