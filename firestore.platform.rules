@@ -1,0 +1,25 @@
+rules_version = '2';
+service cloud.firestore {
+ match /databases/{database}/documents {
+  function signed() { return request.auth != null; }
+  function admin() { return signed() && exists(/databases/$(database)/documents/platform_admins/$(request.auth.uid)) && get(/databases/$(database)/documents/platform_admins/$(request.auth.uid)).data.active == true && get(/databases/$(database)/documents/platform_admins/$(request.auth.uid)).data.role == 'super_admin'; }
+  match /platform_admins/{uid} {
+   allow get: if signed() && (request.auth.uid == uid || admin());
+   allow list: if admin();
+  }
+  match /school_applications/{uid} {
+   allow get: if signed() && (request.auth.uid == uid || admin());
+   allow list: if admin();
+   allow create: if signed() && request.auth.uid == uid && request.auth.token.email_verified == true
+    && request.resource.data.keys().hasOnly(['name','contact','address','status','createdAt'])
+    && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 200
+    && request.resource.data.contact is string && request.resource.data.contact.size() <= 200
+    && request.resource.data.address is string && request.resource.data.address.size() <= 1000
+    && request.resource.data.status == 'pending_review' && request.resource.data.createdAt == request.time;
+  }
+  match /schools/{schoolId} {
+   allow get,list: if admin();
+  }
+  match /{document=**} { allow read,write: if false; }
+ }
+}
