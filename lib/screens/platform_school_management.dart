@@ -72,6 +72,26 @@ class _PlatformSchoolManagementState extends State<PlatformSchoolManagement> {
     }));
   }
 
+  Future<void> linkOwner(DocumentSnapshot<Map<String,dynamic>> doc) async {
+    String uid = '';
+    final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+      title: const Text('Link verified owner account'),
+      content: TextField(decoration: const InputDecoration(labelText: 'Firebase Authentication UID', helperText: 'Verify the account identity in Firebase first'), onChanged: (v) => uid = v.trim()),
+      actions: [TextButton(onPressed: () => Navigator.pop(ctx,false), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(ctx,true), child: const Text('Link'))],
+    ));
+    if (ok != true || !mounted || uid.isEmpty || uid.contains('/')) return;
+    await run(() => db.runTransaction((tx) async {
+      final link = db.collection('school_links').doc(uid);
+      final member = doc.reference.collection('members').doc(uid);
+      final existing = await tx.get(link);
+      final existingMember = await tx.get(member);
+      if (existing.exists || existingMember.exists) throw StateError('Account already linked');
+      tx.set(link, {'schoolId':doc.id,'createdAt':FieldValue.serverTimestamp()});
+      tx.set(member, {'role':'owner','active':true,'createdAt':FieldValue.serverTimestamp()});
+    }));
+  }
+
   Future<void> changeStatus(DocumentSnapshot<Map<String,dynamic>> doc, String status) async {
     final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
       title: Text('Change status to $status?'),
@@ -104,8 +124,8 @@ class _PlatformSchoolManagementState extends State<PlatformSchoolManagement> {
               PopupMenuItem(value:true,child: Text('Approve registration')),
               PopupMenuItem(value:false,child: Text('Reject application')),
             ]) : null) : PopupMenuButton<String>(
-              enabled: !busy,onSelected: (v) => changeStatus(doc,v),
-              itemBuilder: (_) => [for (final status in ['awaiting_payment','active','suspended','blocked','archived'])
+              enabled: !busy,onSelected: (v) => v == 'link_owner' ? linkOwner(doc) : changeStatus(doc,v),
+              itemBuilder: (_) => [const PopupMenuItem(value:'link_owner',child: Text('Link owner account')), for (final status in ['awaiting_payment','active','suspended','blocked','archived'])
                 if (status != doc.data()['status']) PopupMenuItem(value:status,child: Text(status))],
             ),
         )),
