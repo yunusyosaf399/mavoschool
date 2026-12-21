@@ -12,4 +12,6 @@ class TenantDatabase {
   final FirebaseFirestore _db;
   DocumentReference<Map<String,dynamic>> get school => _db.collection('schools').doc(schoolId);
   CollectionReference<Map<String,dynamic>> get classes => school.collection('classes');
+  CollectionReference<Map<String,dynamic>> get students => school.collection('students');
+  CollectionReference<Map<String,dynamic>> get staff => school.collection('staff');
 }
