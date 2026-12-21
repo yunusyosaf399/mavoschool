@@ -39,7 +39,7 @@ class _PlatformHomeState extends State<PlatformHome> {
         return _status('Connecting to verify platform access…', retry: true);
       }
       final data = doc.data();
-      if (data == null) return _ApplicationPage(user: widget.user);
+      if (data == null) return _LinkedSchoolGate(user: widget.user);
       if (data['active'] != true || data['role'] != 'super_admin') {
         return _status('Platform administrator access is unavailable.');
       }
@@ -182,5 +182,31 @@ class _ApplicationPageState extends State<_ApplicationPage> {
         ]);
       },
     ),
+  );
+}
+
+class _LinkedSchoolGate extends StatefulWidget {
+  const _LinkedSchoolGate({required this.user});
+  final User user;
+  @override
+  State<_LinkedSchoolGate> createState() => _LinkedSchoolGateState();
+}
+class _LinkedSchoolGateState extends State<_LinkedSchoolGate> {
+  late final stream = FirebaseFirestore.instance.collection('school_links').doc(widget.user.uid).snapshots(includeMetadataChanges: true);
+  @override
+  Widget build(BuildContext context) => StreamBuilder<DocumentSnapshot<Map<String,dynamic>>>(
+    stream: stream,
+    builder: (context, snap) {
+      final doc = snap.data;
+      if (snap.hasError || doc == null || doc.metadata.isFromCache || doc.metadata.hasPendingWrites) {
+        return Scaffold(body: Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const Text('Waiting for school account verification'),
+          TextButton(onPressed: () => FirebaseAuth.instance.signOut(), child: const Text('Sign out')),
+        ])));
+      }
+      final id = doc.data()?['schoolId'];
+      if (id is String && id.isNotEmpty) return TenantSchoolHome(user: widget.user, schoolId: id);
+      return _ApplicationPage(user: widget.user);
+    },
   );
 }
