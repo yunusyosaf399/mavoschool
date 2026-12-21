@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'school_tab_motion.dart';
 
 import '../data/admission_repository.dart';
+import '../data/school_tenant_scope.dart';
 import '../data/admission_storage.dart';
 import '../data/school_errors.dart';
 import '../data/school_repository.dart';
@@ -24,8 +25,10 @@ class AdmissionWizardPage extends StatefulWidget {
     required this.record,
     required this.classes,
     this.saveOverride,
+    this.tenant,
   });
 
+  final SchoolTenantScope? tenant;
   final AdmissionRecord record;
   final List<SchoolClass> classes;
 
@@ -67,10 +70,10 @@ class _AdmissionWizardPageState extends State<AdmissionWizardPage>
   ];
 
   final _inputs = <String, TextEditingController>{};
-  late final AdmissionRepository _repository = AdmissionRepository();
+  late final AdmissionRepository _repository = AdmissionRepository(tenant: widget.tenant);
   late AdmissionRecord _savedAdmission;
   final _attachments = <String, Map<String, dynamic>>{};
-  late final AdmissionStorage _storage = AdmissionStorage();
+  late final AdmissionStorage _storage = AdmissionStorage(tenant: widget.tenant);
   final Set<String> _filesToDelete = <String>{};
   Uint8List? _localPhotoPreview;
   Future<Uint8List>? _remotePhotoPreview;
@@ -444,12 +447,12 @@ class _AdmissionWizardPageState extends State<AdmissionWizardPage>
             )),
           ]),
           const SizedBox(height: 10),
-          if (!AdmissionStorage.isConfigured)
+          if (!_storage.configured)
             const Text('R2 upload is not configured in this APK.',
               style: TextStyle(fontSize: 11)),
           Wrap(spacing: 8, runSpacing: 8, children: [
             OutlinedButton.icon(
-              onPressed: _busy || _uploading || !AdmissionStorage.isConfigured
+              onPressed: _busy || _uploading || !_storage.configured
                   ? null : _uploadPhoto,
               icon: const Icon(Icons.add_a_photo_outlined, size: 18),
               label: Text(_photoPath.isEmpty ? 'Upload photo' : 'Replace photo'),
@@ -500,7 +503,7 @@ class _AdmissionWizardPageState extends State<AdmissionWizardPage>
               ),
           const SizedBox(height: 9),
           OutlinedButton.icon(
-            onPressed: _busy || _uploading || !AdmissionStorage.isConfigured
+            onPressed: _busy || _uploading || !_storage.configured
                 ? null : _uploadDocument,
             icon: const Icon(Icons.upload_file_outlined),
             label: Text(_uploading ? 'Uploading…' : 'Upload document'),
