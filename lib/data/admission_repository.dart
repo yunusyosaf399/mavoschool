@@ -169,7 +169,10 @@ class AdmissionRepository {
   AdmissionRepository({FirebaseFirestore? firestore, SchoolTenantScope? tenant})
       : _db = firestore ?? FirebaseFirestore.instance, _tenant = tenant;
   Future<Map<String,dynamic>> _adminRequest(String action, Map<String,dynamic> values) {
-    if (_tenant != null) throw StateError('Tenant administration endpoint is not enabled yet');
+    if (_tenant != null) {
+      if (action != 'directoryStartAdmission') throw StateError('Tenant admission save is not enabled yet');
+      return SchoolAdminClient().request(action, values, _tenant.schoolId);
+    }
     return SchoolAdminClient().request(action, values);
   }
   final SchoolTenantScope? _tenant;
@@ -192,7 +195,7 @@ class AdmissionRepository {
         '${today.month.toString().padLeft(2, '0')}-'
         '${today.day.toString().padLeft(2, '0')}';
 
-    if(SchoolAdminClient.atomicDirectoryWrites){
+    if(_tenant != null || SchoolAdminClient.atomicDirectoryWrites){
       final result=await _adminRequest('directoryStartAdmission',{'year':year,'date':date});
       return AdmissionRecord.fromData(result['id'] as String,{
         ...Map<String,dynamic>.from(result['record'] as Map),'updatedAt':result['updatedAt'],
