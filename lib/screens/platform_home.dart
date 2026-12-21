@@ -37,7 +37,7 @@ class _PlatformHomeState extends State<PlatformHome> {
         return _status('Connecting to verify platform access…', retry: true);
       }
       final data = doc.data();
-      if (data == null) return _status('School onboarding is not available yet. Contact MavoSchool to register.');
+      if (data == null) return _ApplicationPage(user: widget.user);
       if (data['active'] != true || data['role'] != 'super_admin') {
         return _status('Platform administrator access is unavailable.');
       }
@@ -99,4 +99,84 @@ class _RecordsState extends State<_Records> {
       },
     ),
   ));
+}
+
+class _ApplicationPage extends StatefulWidget {
+  const _ApplicationPage({required this.user});
+  final User user;
+  @override
+  State<_ApplicationPage> createState() => _ApplicationPageState();
+}
+class _ApplicationPageState extends State<_ApplicationPage> {
+  final form = GlobalKey<FormState>();
+  final name = TextEditingController(), contact = TextEditingController(), address = TextEditingController();
+  bool busy = false;
+  String message = '';
+  late final ref = FirebaseFirestore.instance.collection('school_applications').doc(widget.user.uid);
+  late final stream = ref.snapshots(includeMetadataChanges: true);
+  @override
+  void dispose() { name.dispose(); contact.dispose(); address.dispose(); super.dispose(); }
+  Future<void> act(Future<void> Function() action) async {
+    if (busy) return;
+    setState(() { busy = true; message = ''; });
+    try { await action(); } catch (_) {
+      if (mounted) setState(() => message = 'Operation could not be confirmed. Check your connection and retry.');
+    } finally { if (mounted) setState(() => busy = false); }
+  }
+  Widget field(TextEditingController c, String label, int max) => TextFormField(
+    controller: c, maxLength: max, enabled: !busy,
+    decoration: InputDecoration(labelText: label),
+    validator: (v) => v == null || v.trim().isEmpty ? 'Required' : null);
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('School registration'), actions: [
+      IconButton(onPressed: busy ? null : () => FirebaseAuth.instance.signOut(), icon: const Icon(Icons.logout))
+    ]),
+    body: StreamBuilder<DocumentSnapshot<Map<String,dynamic>>>(
+      stream: stream,
+      builder: (context, snap) {
+        final doc = snap.data;
+        if (snap.hasError) return const Center(child: Text('Registration access unavailable.'));
+        if (doc == null || doc.metadata.isFromCache || doc.metadata.hasPendingWrites) {
+          return const Center(child: Text('Waiting for server confirmation…'));
+        }
+        final data = doc.data();
+        return ListView(padding: const EdgeInsets.all(24), children: [
+          if (data != null) ...[
+            Text((data['name'] ?? '').toString()),
+            Text('Application status: ${data['status']}'),
+            const Text('Operational school access is not available yet.'),
+          ] else ...[
+            const Text('Verify your email before submitting a school application.'),
+            TextButton(onPressed: busy ? null : () => act(() async {
+              await widget.user.sendEmailVerification();
+              if (mounted) setState(() => message = 'Verification email sent.');
+            }), child: const Text('Send verification email')),
+            Form(key: form, child: Column(children: [
+              field(name, 'Official school name', 200),
+              field(contact, 'Owner name and contact', 200),
+              field(address, 'School address', 1000),
+            ])),
+            FilledButton(onPressed: busy ? null : () {
+              if (!form.currentState!.validate()) return;
+              act(() async {
+                await widget.user.reload();
+                final user = FirebaseAuth.instance.currentUser;
+                if (user == null || user.uid != widget.user.uid || !user.emailVerified) {
+                  if (mounted) setState(() => message = 'Verify your email first.');
+                  return;
+                }
+                await user.getIdToken(true);
+                await ref.set({'name':name.text.trim(),'contact':contact.text.trim(),
+                  'address':address.text.trim(),'status':'pending_review',
+                  'createdAt':FieldValue.serverTimestamp()});
+              });
+            }, child: const Text('Submit application')),
+          ],
+          if (busy) const LinearProgressIndicator(),
+          if (message.isNotEmpty) Text(message),
+        ]);
+      },
+    ),
+  );
 }
