@@ -16,11 +16,11 @@ service cloud.firestore {
     && request.resource.data.contact is string && request.resource.data.contact.size() <= 200
     && request.resource.data.address is string && request.resource.data.address.size() <= 1000
     && request.resource.data.status == 'pending_review' && request.resource.data.createdAt == request.time;
-   allow update: if admin() && resource.data.status == 'pending_review' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','reviewedAt']) && request.resource.data.status in ['approved','rejected'] && request.resource.data.reviewedAt == request.time && (request.resource.data.status == 'rejected' || existsAfter(/databases/$(database)/documents/schools/$(uid)));
+   allow update: if admin() && resource.data.status == 'pending_review' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','reviewedAt']) && request.resource.data.status in ['approved','rejected'] && request.resource.data.reviewedAt == request.time && (request.resource.data.status == 'rejected' || (existsAfter(/databases/$(database)/documents/schools/$(uid)) && getAfter(/databases/$(database)/documents/school_links/$(uid)).data.schoolId == uid && getAfter(/databases/$(database)/documents/schools/$(uid)/members/$(uid)).data.role == 'owner'));
   }
   match /school_links/{uid} {
    allow get: if admin() || (signed() && request.auth.uid == uid);
-   allow create: if admin() && request.resource.data.keys().hasOnly(['schoolId','createdAt']) && request.resource.data.schoolId is string && request.resource.data.createdAt == request.time && getAfter(/databases/$(database)/documents/schools/$(request.resource.data.schoolId)/members/$(uid)).data.role == 'owner' && getAfter(/databases/$(database)/documents/schools/$(request.resource.data.schoolId)/members/$(uid)).data.active == true;
+   allow create: if admin() && request.resource.data.keys().hasOnly(['schoolId','createdAt']) && request.resource.data.schoolId is string && request.resource.data.createdAt == request.time && existsAfter(/databases/$(database)/documents/schools/$(request.resource.data.schoolId)) && getAfter(/databases/$(database)/documents/schools/$(request.resource.data.schoolId)/members/$(uid)).data.role == 'owner' && getAfter(/databases/$(database)/documents/schools/$(request.resource.data.schoolId)/members/$(uid)).data.active == true;
   }
   function owner(schoolId) {
    return signed() && exists(/databases/$(database)/documents/schools/$(schoolId)/members/$(request.auth.uid)) && get(/databases/$(database)/documents/schools/$(schoolId)/members/$(request.auth.uid)).data.role == 'owner' && get(/databases/$(database)/documents/schools/$(schoolId)/members/$(request.auth.uid)).data.active == true;
