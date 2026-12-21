@@ -118,3 +118,22 @@ exports.tenantDirectory=onRequest({region:'asia-south1',timeoutSeconds:60,maxIns
   return res.status(503).json({error:'School service unavailable'});
  }
 });
+
+const {defineSecret}=require('firebase-functions/params');
+const tenantFileSecret=defineSecret('TENANT_FILE_WORKER_SECRET');
+const {fileAction}=require('./tenant_files');
+exports.tenantFileAuthorization=onRequest({region:'asia-south1',timeoutSeconds:30,maxInstances:5,secrets:[tenantFileSecret]},async(req,res)=>{
+ res.set('Cache-Control','private, no-store');
+ if(req.method!=='POST')return res.status(405).json({error:'POST required'});
+ const match=/^Bearer ([^\s]+)$/.exec(req.get('Authorization')||'');
+ if(!match)return res.status(401).json({error:'Sign in required'});
+ const body=req.body;
+ if(!body||typeof body!=='object'||Array.isArray(body))return res.status(400).json({error:'Invalid request'});
+ try{
+  const scope=await authorizeSchoolOwner({auth:getAuth(),db:getFirestore(),token:match[1],schoolId:body.schoolId});
+  return res.json(await fileAction(scope,body,tenantFileSecret.value(),req.get('X-Worker-Secret')));
+ }catch(error){
+  if(error instanceof TenantAccessError)return res.status(error.status).json({error:error.message});
+  return res.status(503).json({error:'File service unavailable'});
+ }
+});
