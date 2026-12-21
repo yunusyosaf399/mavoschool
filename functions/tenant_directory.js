@@ -27,6 +27,32 @@ async function directoryAction(scope,body,stamp){
   });
   return result;
  }
+ if(['directorySaveSubject','directorySetSubjectActive'].includes(body.action)){
+  const fail=(m,status=400)=>{throw new TenantAccessError(m,status);};
+  const validId=v=>typeof v==='string'&&/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(v)&&v.length<=250;
+  if(!validId(body.classId))fail('Invalid class');
+  const saving=body.action==='directorySaveSubject';
+  let id,fields;
+  if(saving){
+   if(['name','code','description'].some(k=>typeof body[k]!=='string'))fail('Invalid subject fields');
+   const name=body.name.trim(),code=body.code.trim(),description=body.description.trim();
+   id=body.existingId??name.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'');
+   if(!validId(id)||name.length<2||name.length>60||code.length>16||description.length>500||!Number.isInteger(body.weeklyPeriods)||body.weeklyPeriods<0||body.weeklyPeriods>30)fail('Check subject name, code, description and weekly periods');
+   fields={code:code.toUpperCase(),description,weeklyPeriods:body.weeklyPeriods,updatedAt:stamp()};
+   if(body.existingId==null)fields={...fields,classId:body.classId,name,nameKey:name.toLowerCase(),active:true,createdAt:stamp()};
+  }else{
+   id=body.id;if(!validId(id)||typeof body.active!=='boolean')fail('Invalid subject');
+   fields={active:body.active,updatedAt:stamp()};
+  }
+  return scope.runTransaction(async(tx,school)=>{
+   const cls=school.collection('classes').doc(body.classId),ref=cls.collection('subjects').doc(id);
+   const [c,old]=await Promise.all([tx.get(cls),tx.get(ref)]);
+   if(c.data()?.active!==true)fail('Activate the class before managing subjects',409);
+   if(saving&&body.existingId==null){if(old.exists)fail('Subject already exists. Edit or restore it.',409);tx.create(ref,fields);}
+   else{if(!old.exists)fail('Subject not found',404);if(saving&&old.data()?.name!==body.name.trim())fail('Subject names cannot be changed after creation',409);tx.update(ref,fields);}
+   return {id};
+  });
+ }
  if(body.action==='directoryCreateClass'){
   if(typeof body.name!=='string'||typeof body.section!=='string')throw new TenantAccessError('Invalid class',400);
   const name=body.name.trim(),section=body.section.trim().toUpperCase();
