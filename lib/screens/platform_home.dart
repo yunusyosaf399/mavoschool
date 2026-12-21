@@ -220,6 +220,19 @@ class _LinkedMembershipGate extends StatefulWidget {
 }
 class _LinkedMembershipGateState extends State<_LinkedMembershipGate> {
   late final membership=FirebaseFirestore.instance.collection('schools').doc(widget.schoolId).collection('members').doc(widget.user.uid).snapshots(includeMetadataChanges:true);
+  bool verifying=false;
+  String verificationMessage='';
+  Future<void> verifyEmail(bool send)async{
+    if(verifying)return;
+    setState(()=>verifying=true);
+    try{
+      final user=FirebaseAuth.instance.currentUser;
+      if(user==null||user.uid!=widget.user.uid)throw StateError('Account changed');
+      if(send){await user.sendEmailVerification();if(mounted)setState(()=>verificationMessage='Verification email sent.');}
+      else{await user.reload();await FirebaseAuth.instance.currentUser?.getIdToken(true);if(mounted)setState(()=>verificationMessage='Email status refreshed.');}
+    }catch(_){if(mounted)setState(()=>verificationMessage='Unable to verify email. Try again.');}
+    finally{if(mounted)setState(()=>verifying=false);}
+  }
   static const roles={'owner','principal','teacher','parent','accountant','examiner','clerk','canteen_seller','inventory_manager','it_admin'};
   Widget status(String message)=>Scaffold(appBar:AppBar(title:const Text('School access')),body:Center(child:Column(mainAxisSize:MainAxisSize.min,children:[Text(message),TextButton(onPressed:()=>FirebaseAuth.instance.signOut(),child:const Text('Sign out'))])));
   @override
@@ -230,6 +243,15 @@ class _LinkedMembershipGateState extends State<_LinkedMembershipGate> {
       if(d==null||d.metadata.isFromCache||d.metadata.hasPendingWrites)return status('Verifying school membership…');
       final data=d.data(),role=d.data()?['role'];
       if(data==null||data['active']!=true||role is! String||!roles.contains(role))return status('School account is inactive. Contact your school owner.');
+      if(FirebaseAuth.instance.currentUser?.emailVerified!=true)return Scaffold(
+        appBar:AppBar(title:const Text('Verify school account')),
+        body:Center(child:Column(mainAxisSize:MainAxisSize.min,children:[
+          const Text('Verify your email address to access your school.'),
+          TextButton(onPressed:verifying?null:()=>verifyEmail(true),child:const Text('Send verification email')),
+          TextButton(onPressed:verifying?null:()=>verifyEmail(false),child:const Text('I have verified my email')),
+          Text(verificationMessage),
+          TextButton(onPressed:()=>FirebaseAuth.instance.signOut(),child:const Text('Sign out')),
+        ])));
       return TenantSchoolHome(key:ValueKey('${widget.user.uid}:${widget.schoolId}:$role'),user:widget.user,schoolId:widget.schoolId,role:role);
     });
 }
