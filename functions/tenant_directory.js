@@ -1,8 +1,10 @@
 'use strict';
 const {TenantAccessError}=require('./tenant_authorization');
+const {staffAction}=require('./tenant_staff');
 const {saveAdmission,version}=require('./tenant_admission');
 const {Timestamp}=require('firebase-admin/firestore');
 async function directoryAction(scope,body,stamp){
+ if(['directoryCreateStaff','directoryUpdateStaff','directorySetStaffActive','directoryAssignTeacherSubjects','directorySetAssignmentActive'].includes(body.action))return staffAction(scope,body,stamp);
  if(body.action==='directorySaveAdmission')return saveAdmission(scope,body);
  if(body.action==='directoryStartAdmission'){
   const year=body.year,date=body.date;
