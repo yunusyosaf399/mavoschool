@@ -56,7 +56,7 @@ async function saveAdmission(scope,b){
    if(b.expectedClass&&b.expectedClass!==classId)tx.set(school.collection('class_rosters').doc(b.expectedClass).collection('students').doc(b.id),{...roster,classId:b.expectedClass,active:false},{merge:true});
    tx.set(school.collection('class_rosters').doc(classId).collection('students').doc(b.id),roster,{merge:true});
    tx.set(school.collection('inventory_student_directory').doc(b.id),roster);
-   const child={fullName,guardianName,classId,className:[cls.name,cls.section].filter(Boolean).join(' – ')||classId,academicYear:details.academic.academicYear??'',historyClassIds:FieldValue.arrayUnion(...[b.expectedClass].filter(Boolean))};
+   const child={fullName,guardianName,classId,className:[cls.name,cls.section].filter(Boolean).join(' – ')||classId,academicYear:details.academic.academicYear??'',...(b.expectedClass?{historyClassIds:FieldValue.arrayUnion(b.expectedClass)}:{})};
    tx.set(school.collection('parent_children').doc(b.id),child,{merge:true});
    const profile={fullName,admissionNo:old.admissionNo,rollNo:old.rollNo,gender:data.gender,status,active,classId};
    for(const k of ['dateOfBirth','gender','nationality'])if(details.student[k]!==undefined)profile[k]=details.student[k];
