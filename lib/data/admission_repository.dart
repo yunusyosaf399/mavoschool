@@ -1,3 +1,4 @@
+import 'school_tenant_scope.dart';
 import 'school_admin_client.dart';
 import 'school_repository.dart' show studentEnrollmentStatus;
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -165,12 +166,19 @@ class AdmissionRecord {
 }
 
 class AdmissionRepository {
-  AdmissionRepository({FirebaseFirestore? firestore})
-      : _db = firestore ?? FirebaseFirestore.instance;
+  AdmissionRepository({FirebaseFirestore? firestore, SchoolTenantScope? tenant})
+      : _db = firestore ?? FirebaseFirestore.instance, _tenant = tenant;
+  Future<Map<String,dynamic>> _adminRequest(String action, Map<String,dynamic> values) {
+    if (_tenant != null) throw StateError('Tenant administration endpoint is not enabled yet');
+    return SchoolAdminClient().request(action, values);
+  }
+  final SchoolTenantScope? _tenant;
+  CollectionReference<Map<String,dynamic>> _collection(String name) =>
+      _tenant?.collection(name) ?? _db.collection(name);
 
   final FirebaseFirestore _db;
   CollectionReference<Map<String, dynamic>> get _students =>
-      _db.collection('students');
+      _collection('students');
 
   /// Server-side reservation in one transaction prevents duplicate IDs even
   /// when multiple administrators open draft forms at the same time.
@@ -178,14 +186,14 @@ class AdmissionRepository {
     final today = now ?? DateTime.now();
     final year = today.year;
     final registrationCounter =
-        _db.collection('counters').doc('student_registration_$year');
-    final rollCounter = _db.collection('counters').doc('student_roll_global');
+        _collection('counters').doc('student_registration_$year');
+    final rollCounter = _collection('counters').doc('student_roll_global');
     final date = '${today.year.toString().padLeft(4, '0')}-'
         '${today.month.toString().padLeft(2, '0')}-'
         '${today.day.toString().padLeft(2, '0')}';
 
     if(SchoolAdminClient.atomicDirectoryWrites){
-      final result=await SchoolAdminClient().request('directoryStartAdmission',{'year':year,'date':date});
+      final result=await _adminRequest('directoryStartAdmission',{'year':year,'date':date});
       return AdmissionRecord.fromData(result['id'] as String,{
         ...Map<String,dynamic>.from(result['record'] as Map),'updatedAt':result['updatedAt'],
       });
@@ -304,7 +312,7 @@ class AdmissionRepository {
       throw StateError('Use Students → Promotion to change an admitted student’s class.');
     }
     if(SchoolAdminClient.atomicDirectoryWrites){
-      final result=await SchoolAdminClient().request('directorySaveAdmission',{
+      final result=await _adminRequest('directorySaveAdmission',{
         'id':admission.id,'expectedStatus':admission.status,
         'expectedClass':oldClass,'expectedActive':admission.active,
         'expectedUpdatedAt':admission.updatedAt,
@@ -326,13 +334,13 @@ class AdmissionRepository {
         ...data,'admissionNo':admission.registrationNo,'rollNo':admission.rollNo,
         'photoPath':photoPath??admission.photoPath,'attachments':attachments??admission.attachments,
       },history:[if((admission.details['academic']?['classId']??'').isNotEmpty)admission.details['academic']!['classId']!],
-        className:await ParentPortalRepository.classLabel(_db,value('academic','classId')));
+        className:await ParentPortalRepository.classLabel(_db,value('academic','classId'), tenant: _tenant));
       final previousClassId =
           (admission.details['academic']?['classId'] ?? '').trim();
       final nextClassId = value('academic', 'classId');
       if (previousClassId.isNotEmpty && previousClassId != nextClassId) {
         batch.set(
-          _db.collection('class_rosters').doc(previousClassId)
+          _collection('class_rosters').doc(previousClassId)
               .collection('students').doc(admission.id),
           {
             'studentId': admission.id,
@@ -348,7 +356,7 @@ class AdmissionRepository {
       }
       if (nextClassId.isNotEmpty) {
         batch.set(
-          _db.collection('class_rosters').doc(nextClassId)
+          _collection('class_rosters').doc(nextClassId)
               .collection('students').doc(admission.id),
           {
             'studentId': admission.id,
@@ -365,7 +373,7 @@ class AdmissionRepository {
     }
     await batch.commit();
     try {
-      await _db.collection('student_photo_directory').doc(admission.id)
+      await _collection('student_photo_directory').doc(admission.id)
         .set({'photoPath':photoPath??admission.photoPath});
     } catch (_) {
       // Existing photos can be repaired using Students > Sync student photos.
@@ -376,7 +384,7 @@ class AdmissionRepository {
     // contains the guardian name only, not guardian contact or health details.
     if (complete) {
       try {
-        await _db.collection('inventory_student_directory')
+        await _collection('inventory_student_directory')
             .doc(admission.id).set({
           'studentId': admission.id,
           'fullName': name,
