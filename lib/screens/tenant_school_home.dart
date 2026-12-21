@@ -3,9 +3,10 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
 class TenantSchoolHome extends StatefulWidget {
-  const TenantSchoolHome({super.key, required this.user, this.schoolId});
+  const TenantSchoolHome({super.key, required this.user, this.schoolId, this.role = 'owner'});
   final User user;
   final String? schoolId;
+  final String role;
   @override
   State<TenantSchoolHome> createState() => _TenantSchoolHomeState();
 }
@@ -35,6 +36,7 @@ class _TenantSchoolHomeState extends State<TenantSchoolHome> {
           Text((data['name'] ?? '').toString(), style: Theme.of(context).textTheme.headlineSmall),
           const SizedBox(height: 12),
           Text('Status: ${data['status']}'),
+          Text('Account role: ${widget.role}'),
           const SizedBox(height: 12),
           Text(active ? 'Your school is activated. Operational modules are being migrated to the isolated school database.' : 'Operational access is unavailable until your school is active. Contact platform support.'),
           const SizedBox(height: 16),
