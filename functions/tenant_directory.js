@@ -1,6 +1,9 @@
 'use strict';
 const {TenantAccessError}=require('./tenant_authorization');
+const {saveAdmission,version}=require('./tenant_admission');
+const {Timestamp}=require('firebase-admin/firestore');
 async function directoryAction(scope,body,stamp){
+ if(body.action==='directorySaveAdmission')return saveAdmission(scope,body);
  if(body.action==='directoryStartAdmission'){
   const year=body.year,date=body.date;
   if(!Number.isInteger(year)||year<2000||year>9999||typeof date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(date)||!date.startsWith(String(year)+'-'))throw new TenantAccessError('Invalid admission date',400);
@@ -16,8 +19,9 @@ async function directoryAction(scope,body,stamp){
    const record={admissionNo:id,rollNo:String(number),fullName:'Draft – '+id,searchName:'',guardianName:'',guardianPhone:'',classId:'',status:'draft',currentStep:0,active:false,parentUids:[],details:{student:{},contact:{},guardian:{},academic:{admissionDate:date,campus:'Main'},health:{}},attachments:{},photoPath:''};
    tx.set(reg,{last:seq,updatedAt:stamp()});
    tx.set(roll,{last:number,updatedAt:stamp()});
-   tx.create(ref,{...record,createdAt:stamp(),updatedAt:stamp()});
-   return {id,record};
+   const now=Timestamp.now();
+   tx.create(ref,{...record,createdAt:now,updatedAt:now});
+   return {id,record,updatedAt:version(now)};
   });
   return result;
  }
