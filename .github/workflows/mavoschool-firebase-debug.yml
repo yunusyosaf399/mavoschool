@@ -1,0 +1,79 @@
+name: MavoSchool Firebase debug builds
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: android
+          - os: windows-latest
+            platform: windows
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        if: matrix.platform == 'android'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - name: Prepare Firebase client configuration
+        shell: bash
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
+          FIREBASE_MESSAGING_SENDER_ID: ${{ vars.FIREBASE_MESSAGING_SENDER_ID }}
+          FIREBASE_STORAGE_BUCKET: ${{ vars.FIREBASE_STORAGE_BUCKET }}
+          FIREBASE_AUTH_DOMAIN: ${{ vars.FIREBASE_AUTH_DOMAIN }}
+          FIREBASE_WINDOWS_API_KEY: ${{ vars.FIREBASE_WINDOWS_API_KEY }}
+          FIREBASE_WINDOWS_APP_ID: ${{ vars.FIREBASE_WINDOWS_APP_ID }}
+        run: |
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          names = ['FIREBASE_PROJECT_ID','FIREBASE_MESSAGING_SENDER_ID','FIREBASE_STORAGE_BUCKET','FIREBASE_AUTH_DOMAIN','FIREBASE_WINDOWS_API_KEY','FIREBASE_WINDOWS_APP_ID']
+          cfg = {n: os.environ[n] for n in names}
+          if not all(cfg.values()) or cfg['FIREBASE_PROJECT_ID'] != 'mavoschool-c37c3':
+              raise SystemExit('Missing or incorrect Firebase variables')
+          try:
+              data = json.loads(os.environ['GOOGLE_SERVICES_JSON'])
+              assert data['project_info']['project_id'] == cfg['FIREBASE_PROJECT_ID']
+              assert str(data['project_info']['project_number']) == cfg['FIREBASE_MESSAGING_SENDER_ID']
+              client = next(c for c in data['client'] if c['client_info']['android_client_info']['package_name'] == 'com.kmavo.mavoschool')
+              cfg['FIREBASE_ANDROID_APP_ID'] = client['client_info']['mobilesdk_app_id']
+              cfg['FIREBASE_ANDROID_API_KEY'] = client['api_key'][0]['current_key']
+              assert cfg['FIREBASE_ANDROID_API_KEY']
+              assert cfg['FIREBASE_ANDROID_APP_ID'].startswith('1:' + cfg['FIREBASE_MESSAGING_SENDER_ID'] + ':android:')
+              assert cfg['FIREBASE_WINDOWS_APP_ID'].startswith('1:' + cfg['FIREBASE_MESSAGING_SENDER_ID'] + ':web:')
+          except Exception:
+              raise SystemExit('Invalid Firebase client configuration') from None
+          Path('android/app/google-services.json').write_text(json.dumps(data), encoding='utf-8')
+          Path('mavo-build-defines.json').write_text(json.dumps(cfg), encoding='utf-8')
+          PY
+      - run: flutter pub get
+      - run: flutter analyze --no-fatal-infos
+      - name: Build Android debug APK
+        if: matrix.platform == 'android'
+        run: flutter build apk --debug --dart-define-from-file=mavo-build-defines.json
+      - name: Build Windows debug
+        if: matrix.platform == 'windows'
+        run: flutter build windows --debug --dart-define-from-file=mavo-build-defines.json
+      - uses: actions/upload-artifact@v4
+        if: matrix.platform == 'android'
+        with:
+          name: mavoschool-debug-apk
+          path: build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: matrix.platform == 'windows'
+        with:
+          name: mavoschool-windows-debug
+          path: build/windows/x64/runner/Debug/
+          if-no-files-found: error
