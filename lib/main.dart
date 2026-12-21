@@ -18,6 +18,7 @@ import 'data/school_sync_session.dart';
 import 'data/school_downloads.dart';
 import 'data/offline_attendance.dart';
 import 'screens/sign_in_page.dart';
+import 'screens/platform_home.dart';
 import 'data/login_preferences.dart';
 import 'data/school_startup_sequence.dart';
 import 'data/student_photo_cache.dart';
@@ -246,7 +247,7 @@ class SchoolApp extends StatelessWidget {
             minimumSize:const WidgetStatePropertyAll(Size(64,44)),padding:const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal:12,vertical:10)))),
           dialogTheme:theme.dialogTheme.copyWith(insetPadding:const EdgeInsets.symmetric(horizontal:12,vertical:20)),
         ),child:child??const SizedBox.shrink());
-      },home:const AuthGate(),
+      },home:const PlatformAuthGate(),
     ));
   }
 }
@@ -552,3 +553,20 @@ class _RoleHome extends StatelessWidget {
     ),
   );
 }
+
+ // The legacy school gate remains in source for tenant migration, but is
+ // deliberately not mounted in the centralized application.
+ class PlatformAuthGate extends StatelessWidget {
+   const PlatformAuthGate({super.key});
+   @override
+   Widget build(BuildContext context) => StreamBuilder<User?>(
+     stream: FirebaseAuth.instance.authStateChanges(),
+     builder: (context, snapshot) {
+       if (snapshot.hasError) return const _AccessPage(message: 'Unable to verify your session.');
+       if (snapshot.connectionState == ConnectionState.waiting) return const _StatusPage(message: 'Checking your session…');
+       final user = snapshot.data;
+       if (user == null) return const SignInPage();
+       return PlatformHome(key: ValueKey(user.uid), user: user);
+     },
+   );
+ }
