@@ -135,7 +135,10 @@ class SchoolRepository {
   SchoolRepository({FirebaseFirestore? firestore, SchoolTenantScope? tenant})
       : _db = firestore ?? FirebaseFirestore.instance, _tenant = tenant;
   Future<Map<String,dynamic>> _adminRequest(String action, Map<String,dynamic> values) {
-    if (_tenant != null) throw StateError('Tenant administration endpoint is not enabled yet');
+    if (_tenant != null) {
+      if (!['directoryCreateClass','directorySetClassActive'].contains(action)) throw StateError('Tenant administration action is not enabled yet');
+      return SchoolAdminClient().request(action, values, _tenant.schoolId);
+    }
     return SchoolAdminClient().request(action, values);
   }
   final SchoolTenantScope? _tenant;
@@ -213,7 +216,7 @@ class SchoolRepository {
     if (cleanName.isEmpty || id.isEmpty) {
       throw ArgumentError('Enter a valid class name.');
     }
-    if(SchoolAdminClient.atomicDirectoryWrites){
+    if(_tenant != null || SchoolAdminClient.atomicDirectoryWrites){
       await _adminRequest('directoryCreateClass',{'name':cleanName,'section':cleanSection});
       return;
     }
@@ -236,7 +239,7 @@ class SchoolRepository {
   }
 
   Future<void> setClassActive(String id, bool active) async {
-    if(SchoolAdminClient.atomicDirectoryWrites){
+    if(_tenant != null || SchoolAdminClient.atomicDirectoryWrites){
       await _adminRequest('directorySetClassActive',{'id':id,'active':active});
       return;
     }
