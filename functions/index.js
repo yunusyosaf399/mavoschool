@@ -113,7 +113,7 @@ exports.tenantDirectory=onRequest({region:'asia-south1',timeoutSeconds:60,maxIns
  try{
   const scope=await authorizeSchoolOwner({auth:getAuth(),db:getFirestore(),token:match[1],schoolId:body.schoolId});
   const stamp=()=>FieldValue.serverTimestamp();
-  if(['directoryLinkAccount','directorySetAccountActive','directorySaveAccountAccess','directoryRemoveAccount'].includes(body.action))return res.json(await accountAction(scope,body,getAuth(),getFirestore(),stamp));
+  if(['directoryCreateAccount','directoryLinkAccount','directorySetAccountActive','directorySaveAccountAccess','directoryRemoveAccount'].includes(body.action))return res.json(await accountAction(scope,body,getAuth(),getFirestore(),stamp));
   return res.json(await directoryAction(scope,body,stamp));
  }catch(error){
   if(error instanceof TenantAccessError)return res.status(error.status).json({error:error.message});
