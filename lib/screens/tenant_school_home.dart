@@ -1,6 +1,10 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import '../data/school_tenant_scope.dart';
+import 'classes_page.dart';
+import 'staff_page.dart';
+import 'users_page.dart';
 
 class TenantSchoolHome extends StatefulWidget {
   const TenantSchoolHome({super.key, required this.user, this.schoolId, this.role = 'owner'});
@@ -32,6 +36,9 @@ class _TenantSchoolHomeState extends State<TenantSchoolHome> {
           return const Center(child: Text('No linked school. Contact support.'));
         }
         final active = data['status'] == 'active';
+        if(active && widget.role=='owner' && widget.schoolId!=null && const bool.fromEnvironment('TENANT_DIRECTORY_UI')) {
+          return _OwnerDirectoryPilot(key:ValueKey('${widget.user.uid}:${school.id}'),schoolId:school.id,schoolName:(data['name']??'My school').toString());
+        }
         return ListView(padding: const EdgeInsets.all(24), children: [
           Text((data['name'] ?? '').toString(), style: Theme.of(context).textTheme.headlineSmall),
           const SizedBox(height: 12),
@@ -46,4 +53,34 @@ class _TenantSchoolHomeState extends State<TenantSchoolHome> {
       },
     ),
   );
+}
+
+/* Limited opt-in entry to audited original screens. The old full dashboard
+ * still contains unscoped modules and is not mounted here. Destroying this
+ * subtree when the membership/status gate changes also removes its routes. */
+class _OwnerDirectoryPilot extends StatefulWidget {
+  const _OwnerDirectoryPilot({super.key,required this.schoolId,required this.schoolName});
+  final String schoolId,schoolName;
+  @override
+  State<_OwnerDirectoryPilot> createState()=>_OwnerDirectoryPilotState();
+}
+class _OwnerDirectoryPilotState extends State<_OwnerDirectoryPilot> {
+  late Future<SchoolTenantScope> scope=SchoolTenantScope.verifyOwner(schoolId:widget.schoolId);
+  final navigator=GlobalKey<NavigatorState>();
+  @override
+  Widget build(BuildContext context)=>FutureBuilder<SchoolTenantScope>(future:scope,builder:(context,snapshot){
+    if(snapshot.hasError)return Center(child:TextButton(onPressed:()=>setState(()=>scope=SchoolTenantScope.verifyOwner(schoolId:widget.schoolId)),child:const Text('Verify school access again')));
+    final tenant=snapshot.data;
+    if(tenant==null)return const Center(child:CircularProgressIndicator());
+    return NavigatorPopHandler<void>(
+      onPopWithResult:(_){navigator.currentState?.maybePop();},
+      child:Navigator(key:navigator,onGenerateRoute:(_)=>MaterialPageRoute<void>(builder:(context)=>ListView(padding:const EdgeInsets.all(24),children:[
+        Text(widget.schoolName,style:Theme.of(context).textTheme.headlineSmall),
+        const Text('Directory preview • Original school screens'),
+        ListTile(leading:const Icon(Icons.class_outlined),title:const Text('Classes & subjects'),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>ClassesPage(tenant:tenant)))),
+        ListTile(leading:const Icon(Icons.people_outline),title:const Text('Staff'),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>StaffPage(tenant:tenant)))),
+        ListTile(leading:const Icon(Icons.manage_accounts_outlined),title:const Text('Users & accounts'),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>UsersPage(role:'owner',tenant:tenant)))),
+        for(final name in ['Students','Attendance','Fees','Examinations','Documents'])ListTile(leading:const Icon(Icons.lock_outline),title:Text(name),subtitle:const Text('Tenant integration pending')),
+      ]))));
+  });
 }
