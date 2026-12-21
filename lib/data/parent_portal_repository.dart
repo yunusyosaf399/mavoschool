@@ -1,3 +1,4 @@
+import 'school_tenant_scope.dart';
 import 'database_usage.dart';
 import 'school_sync_session.dart';
 import 'school_download_history.dart';
@@ -311,9 +312,9 @@ class ParentPortalRepository {
     }
   }
 
-  static Future<String> classLabel(FirebaseFirestore db,String id)async{
+  static Future<String> classLabel(FirebaseFirestore db,String id,{SchoolTenantScope? tenant})async{
     if(id.isEmpty)return '';
-    final c=(await db.collection('classes').doc(id).get(server)).data();
+    final c=(await (tenant?.collection('classes') ?? db.collection('classes')).doc(id).get(server)).data();
     if(c==null)return id;
     final name=[c['name'],c['section']].whereType<String>().where((s)=>s.isNotEmpty).join(' – ');
     return name.isEmpty?id:name;
