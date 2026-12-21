@@ -25,6 +25,7 @@ jobs:
         shell: bash
         env:
           TENANT_R2_WORKER_URL: ${{ vars.TENANT_R2_WORKER_URL }}
+          TENANT_DIRECTORY_UI: ${{ vars.TENANT_DIRECTORY_UI }}
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
           FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
           FIREBASE_MESSAGING_SENDER_ID: ${{ vars.FIREBASE_MESSAGING_SENDER_ID }}
@@ -55,6 +56,7 @@ jobs:
           Path('android/app/google-services.json').write_text(json.dumps(data), encoding='utf-8')
           if os.environ.get('TENANT_R2_WORKER_URL'):
               cfg['TENANT_R2_WORKER_URL'] = os.environ['TENANT_R2_WORKER_URL']
+          cfg['TENANT_DIRECTORY_UI'] = os.environ.get('TENANT_DIRECTORY_UI','').lower() == 'true'
           Path('mavo-build-defines.json').write_text(json.dumps(cfg), encoding='utf-8')
           PY
       - name: Restore permanent signing key
