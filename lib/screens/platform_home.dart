@@ -144,7 +144,7 @@ class _ApplicationPageState extends State<_ApplicationPage> {
           return const Center(child: Text('Waiting for server confirmation…'));
         }
         final data = doc.data();
-        if (data != null && data['status'] == 'approved') return TenantSchoolHome(user: widget.user);
+        if (data != null && data['status'] == 'approved') return const Center(child: Text('School approved. Contact support if your owner account is not linked.'));
         return ListView(padding: const EdgeInsets.all(24), children: [
           if (data != null) ...[
             Text((data['name'] ?? '').toString()),
@@ -205,8 +205,31 @@ class _LinkedSchoolGateState extends State<_LinkedSchoolGate> {
         ])));
       }
       final id = doc.data()?['schoolId'];
-      if (id is String && id.isNotEmpty) return TenantSchoolHome(user: widget.user, schoolId: id);
+      if (id is String && id.isNotEmpty) return _LinkedMembershipGate(key: ValueKey('${widget.user.uid}:$id'), user:widget.user, schoolId:id);
       return _ApplicationPage(user: widget.user);
     },
   );
+}
+
+class _LinkedMembershipGate extends StatefulWidget {
+  const _LinkedMembershipGate({super.key,required this.user,required this.schoolId});
+  final User user;
+  final String schoolId;
+  @override
+  State<_LinkedMembershipGate> createState()=>_LinkedMembershipGateState();
+}
+class _LinkedMembershipGateState extends State<_LinkedMembershipGate> {
+  late final membership=FirebaseFirestore.instance.collection('schools').doc(widget.schoolId).collection('members').doc(widget.user.uid).snapshots(includeMetadataChanges:true);
+  static const roles={'owner','principal','teacher','parent','accountant','examiner','clerk','canteen_seller','inventory_manager','it_admin'};
+  Widget status(String message)=>Scaffold(appBar:AppBar(title:const Text('School access')),body:Center(child:Column(mainAxisSize:MainAxisSize.min,children:[Text(message),TextButton(onPressed:()=>FirebaseAuth.instance.signOut(),child:const Text('Sign out'))])));
+  @override
+  Widget build(BuildContext context)=>StreamBuilder<DocumentSnapshot<Map<String,dynamic>>>(
+    stream:membership,builder:(context,snapshot){
+      final d=snapshot.data;
+      if(snapshot.hasError)return status('School membership unavailable.');
+      if(d==null||d.metadata.isFromCache||d.metadata.hasPendingWrites)return status('Verifying school membership…');
+      final data=d.data(),role=d.data()?['role'];
+      if(data==null||data['active']!=true||role is! String||!roles.contains(role))return status('School account is inactive. Contact your school owner.');
+      return TenantSchoolHome(key:ValueKey('${widget.user.uid}:${widget.schoolId}:$role'),user:widget.user,schoolId:widget.schoolId,role:role);
+    });
 }
