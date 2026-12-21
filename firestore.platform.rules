@@ -39,6 +39,14 @@ service cloud.firestore {
     allow list: if admin();
     allow create: if admin() && request.resource.data.keys().hasOnly(['role','active','createdAt']) && request.resource.data.role == 'owner' && request.resource.data.active == true && request.resource.data.createdAt == request.time && getAfter(/databases/$(database)/documents/school_links/$(uid)).data.schoolId == schoolId;
    }
+   // Owner directory reads only. All directory mutations remain trusted API operations.
+   match /staff/{staffId} { allow get, list: if activeSchoolOwner(schoolId); }
+   match /teacher_assignments/{assignmentId} { allow get, list: if activeSchoolOwner(schoolId); }
+   match /teacher_class_links/{linkId} { allow get, list: if activeSchoolOwner(schoolId); }
+   match /classes/{classId} {
+    allow get, list: if activeSchoolOwner(schoolId);
+    match /subjects/{subjectId} { allow get, list: if activeSchoolOwner(schoolId); }
+   }
    match /settings/{settingId} {
     allow get: if settingId == 'public_profile' && activeSchoolOwner(schoolId);
    }
