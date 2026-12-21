@@ -27,3 +27,23 @@ test('class schema and duplicate protection',async()=>{
 test('unsupported action fails closed',async()=>{
  const {scope}=fixture();await assert.rejects(directoryAction(scope,{action:'unknownAction'},stamp),{status:403});
 });
+
+test('original subject create, edit and archive',async()=>{
+ const {scope,records}=fixture();
+ await directoryAction(scope,{action:'directoryCreateClass',name:'Grade 5',section:'A'},stamp);
+ const body={action:'directorySaveSubject',classId:'grade-5-a',name:'Mathematics',code:'math',description:'Original subject',weeklyPeriods:5};
+ const {id}=await directoryAction(scope,body,stamp);
+ assert.equal(id,'mathematics');
+ const path='schools/a/classes/grade-5-a/subjects/'+id;
+ assert.equal(records.get(path).code,'MATH');
+ await assert.rejects(directoryAction(scope,body,stamp),{status:409});
+ await directoryAction(scope,{...body,existingId:id,weeklyPeriods:6},stamp);
+ assert.equal(records.get(path).weeklyPeriods,6);
+ await assert.rejects(directoryAction(scope,{...body,existingId:id,name:'Science'},stamp),{status:409});
+ await directoryAction(scope,{action:'directorySetSubjectActive',classId:'grade-5-a',id,active:false},stamp);
+ assert.equal(records.get(path).active,false);
+});
+test('subject creation requires active class',async()=>{
+ const {scope}=fixture();
+ await assert.rejects(directoryAction(scope,{action:'directorySaveSubject',classId:'grade-5-a',name:'Math',code:'',description:'',weeklyPeriods:5},stamp),{status:409});
+});
