@@ -1,11 +1,13 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import '../data/school_user_service.dart';
+import '../data/school_tenant_scope.dart';
 import '../data/school_errors.dart';
 import '../data/school_admin_client.dart';
 
 class UserAccessPage extends StatefulWidget {
-  const UserAccessPage({super.key,required this.account});
+  const UserAccessPage({super.key,required this.account,this.tenant});
+  final SchoolTenantScope? tenant;
   final SchoolUserAccount account;
   @override
   State<UserAccessPage> createState()=>_UserAccessPageState();
@@ -14,7 +16,7 @@ class _UserAccessPageState extends State<UserAccessPage> {
   late final _account=widget.account;
   late final _permissions={..._account.permissions};
   late final _children=_account.linkedStudentIds.toSet();
-  late final _service=SchoolUserService();
+  late final _service=SchoolUserService(tenant:widget.tenant);
   bool _busy=false;
   String? _error;
   Future<void> _run(Future<void> Function() work,{bool close=true}) async {
@@ -31,7 +33,7 @@ class _UserAccessPageState extends State<UserAccessPage> {
   }
   Future<void> _selectChildren() async {
     await _run(()async{
-      final docs=await FirebaseFirestore.instance.collection('students').get(const GetOptions(source:Source.server));
+      final docs=await (widget.tenant?.collection('students')??FirebaseFirestore.instance.collection('students')).get(const GetOptions(source:Source.server));
       if(!mounted)return;
       final options=docs.docs.where((d)=>d.data()['status']!='draft').map((d)=>
         (id:d.id,name:(d.data()['fullName']??d.id).toString(),classId:(d.data()['classId']??'').toString())).toList()
@@ -49,7 +51,7 @@ class _UserAccessPageState extends State<UserAccessPage> {
         [row.data()['email'],row.data()['alternateEmail']].any((v)=>v is String&&v.trim().toLowerCase()==email)).toList();
       if(!mounted)return;
       if(matches.isEmpty)throw StateError('No active non-teaching staff profile has this account email. Update the staff record first.');
-      final selected=await showDialog<String>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Link staff profile'),
+      final selected=await showDialog<String>(useRootNavigator:widget.tenant==null,context:context,builder:(ctx)=>AlertDialog(title:const Text('Link staff profile'),
         content:SizedBox(width:460,child:Column(mainAxisSize:MainAxisSize.min,children:[
           const Text('Verify the staff identity. This enables private leave requests. Existing links cannot be silently replaced.'),
           for(final row in matches)ListTile(title:Text((row.data()['fullName']??row.id).toString()),
@@ -61,7 +63,7 @@ class _UserAccessPageState extends State<UserAccessPage> {
     },close:false);
   }
   Future<void> _remove(bool deleteAuth)async{
-    final ok=await showDialog<bool>(context:context,builder:(context)=>AlertDialog(
+    final ok=await showDialog<bool>(useRootNavigator:widget.tenant==null,context:context,builder:(context)=>AlertDialog(
       title:Text(deleteAuth?'Delete sign-in account permanently?':'Remove school access?'),
       content:Text(deleteAuth?'School access is removed first. Firebase Authentication deletion requires the deployed backend. Student, staff, financial and historical records are preserved.':'This account can no longer access the school portal. Its historical records are retained. Use Suspend for a temporary restriction.'),
       actions:[TextButton(onPressed:()=>Navigator.pop(context,false),child:const Text('Cancel')),
@@ -107,17 +109,17 @@ class _UserAccessPageState extends State<UserAccessPage> {
                 onPressed:_busy?null:()=>setState(()=>_children.remove(id)),icon:const Icon(Icons.link_off))),
               OutlinedButton.icon(onPressed:_busy?null:_selectChildren,icon:const Icon(Icons.family_restroom),label:const Text('Select linked children')),
             ],
-            if(_account.role!='parent'&&_account.role!='teacher'&&_account.role!='owner'&&_account.active&&_account.staffId.isEmpty)
+            if(widget.tenant==null&&_account.role!='parent'&&_account.role!='teacher'&&_account.role!='owner'&&_account.active&&_account.staffId.isEmpty)
               OutlinedButton.icon(onPressed:_busy?null:_linkStaff,icon:const Icon(Icons.link),label:const Text('Link staff profile for leave')),
             if(_account.staffId.isNotEmpty)Text('Linked staff: ${_account.staffNo.isEmpty?_account.staffId:_account.staffNo}'),
-            if(_account.role=='teacher' && _account.staffId.isNotEmpty)
+            if(widget.tenant==null&&_account.role=='teacher' && _account.staffId.isNotEmpty)
               OutlinedButton.icon(onPressed:_busy?null:_contract,icon:const Icon(Icons.description_outlined),label:const Text('Edit employment contract')),
             FilledButton(onPressed:_busy?null:()=>_run(()=>_service.saveAccess(_account,_permissions,_children.toList())),
               child:const Text('Save permissions & links')),
             const Divider(),
             OutlinedButton(onPressed:_busy?null:()=>_remove(false),child:const Text('Remove school access')),
           ],
-          OutlinedButton(onPressed:_busy?null:()=>_remove(true),child:const Text('Delete Firebase sign-in account')),
+          if(widget.tenant==null)OutlinedButton(onPressed:_busy?null:()=>_remove(true),child:const Text('Delete Firebase sign-in account')),
           if(_error!=null)Text(_error!,style:TextStyle(color:Theme.of(context).colorScheme.error)),
         ]))));
   }
