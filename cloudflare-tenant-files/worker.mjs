@@ -1,0 +1,48 @@
+const kinds=new Set(['birth_certificate','transfer_certificate','previous_school_certificate','medical_report','other']);
+const types=new Set(['application/pdf','image/jpeg','image/png','image/webp']);
+const json=(data,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'private, no-store'}});
+async function authorize(env,token,body){
+ const res=await fetch('https://asia-south1-mavoschool-c37c3.cloudfunctions.net/tenantFileAuthorization',{method:'POST',redirect:'error',headers:{Authorization:token,'Content-Type':'application/json',...(body.action==='register'?{'X-Worker-Secret':env.TENANT_FILE_WORKER_SECRET}:{})},body:JSON.stringify(body)});
+ if(!res.ok)throw new Response(await res.text(),{status:res.status,headers:{'Content-Type':'application/json','Cache-Control':'private, no-store'}});
+ return res.json();
+}
+function signature(bytes,type){
+ const b=new Uint8Array(bytes),ascii=(start,n)=>String.fromCharCode(...b.slice(start,start+n));
+ return type==='image/webp'?ascii(0,4)==='RIFF'&&ascii(8,4)==='WEBP':type==='application/pdf'?ascii(0,5)==='%PDF-':type==='image/jpeg'?b[0]===255&&b[1]===216&&b[2]===255:type==='image/png'&&b[0]===137&&ascii(1,3)==='PNG'&&b[4]===13&&b[5]===10&&b[6]===26&&b[7]===10;
+}
+async function boundedBody(request,max){
+ if(!request.body)throw json({error:'Empty file'},400);
+ const reader=request.body.getReader(),chunks=[];let size=0;
+ try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>max){await reader.cancel();throw json({error:'File too large'},413);}chunks.push(value);}}finally{reader.releaseLock();}
+ if(!size)throw json({error:'Empty file'},400);
+ const out=new Uint8Array(size);let offset=0;for(const c of chunks){out.set(c,offset);offset+=c.length;}return out;
+}
+export default {async fetch(request,env){
+ try{
+  const url=new URL(request.url),schoolId=url.searchParams.get('schoolId'),token=request.headers.get('Authorization');
+  if(!token||!/^Bearer [^\s]+$/.test(token))return json({error:'Sign in required'},401);
+  if(!schoolId||!/^[A-Za-z0-9_-]{1,128}$/.test(schoolId))return json({error:'Invalid school'},400);
+  const match=/^\/v1\/students\/(ST-\d{4}-\d{4})\/(photo|documents\/([a-z_]+))$/.exec(url.pathname);
+  if(request.method==='PUT'&&match){
+   const studentId=match[1],kind=match[3]||'photo',type=request.headers.get('Content-Type');
+   if(!(kind==='photo'||kinds.has(kind))||!types.has(type)||(kind==='photo'&&type!=='image/webp'))return json({error:'Unsupported file'},400);
+   await authorize(env,token,{action:'authorize',schoolId,studentId});
+   const bytes=await boundedBody(request,kind==='photo'?102400:5242880);
+   if(!signature(bytes,type))return json({error:'Invalid file format'},400);
+   const path='schools/'+schoolId+'/'+(kind==='photo'?'student-photos/'+studentId+'/':'student-documents/'+studentId+'/'+kind+'/')+crypto.randomUUID();
+   await env.FILES.put(path,bytes,{httpMetadata:{contentType:type}});
+   try{await authorize(env,token,{action:'register',schoolId,studentId,path,kind,contentType:type,bytes:bytes.length});}
+   catch(e){/* Retain object if registry commit outcome is uncertain; reconcile later. */throw e;}
+   return json({path,bytes:bytes.length,contentType:type},201);
+  }
+  if(request.method==='GET'&&url.pathname==='/v1/files'){
+   const path=url.searchParams.get('path')||'',parts=path.split('/');
+   if(parts[0]!=='schools'||parts[1]!==schoolId||!['student-photos','student-documents'].includes(parts[2]))return json({error:'File not found'},404);
+   const record=await authorize(env,token,{action:'read',schoolId,studentId:parts[3],path});
+   const object=await env.FILES.get(record.path);
+   if(!object)return json({error:'File not found'},404);
+   return new Response(object.body,{headers:{'Content-Type':record.contentType,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});
+  }
+  return json({error:'Operation not enabled'},405);
+ }catch(e){return e instanceof Response?e:json({error:'Storage unavailable'},503);}
+}};
