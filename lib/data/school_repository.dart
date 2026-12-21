@@ -134,6 +134,10 @@ String classDocumentId(String name, String section) {
 class SchoolRepository {
   SchoolRepository({FirebaseFirestore? firestore, SchoolTenantScope? tenant})
       : _db = firestore ?? FirebaseFirestore.instance, _tenant = tenant;
+  Future<Map<String,dynamic>> _adminRequest(String action, Map<String,dynamic> values) {
+    if (_tenant != null) throw StateError('Tenant administration endpoint is not enabled yet');
+    return SchoolAdminClient().request(action, values);
+  }
   final SchoolTenantScope? _tenant;
   CollectionReference<Map<String,dynamic>> _collection(String name) =>
       _tenant?.collection(name) ?? _db.collection(name);
@@ -153,7 +157,7 @@ class SchoolRepository {
     Query<Map<String,dynamic>> query,
     T Function(DocumentSnapshot<Map<String,dynamic>>) decode,
   ) async* {
-    final shared=SchoolSyncSession.instance.watchQuery(query);
+    final shared=_tenant == null ? SchoolSyncSession.instance.watchQuery(query) : null;
     if(shared!=null){
       await for(final docs in shared){
         yield List<T>.unmodifiable(docs.map(decode));
@@ -210,7 +214,7 @@ class SchoolRepository {
       throw ArgumentError('Enter a valid class name.');
     }
     if(SchoolAdminClient.atomicDirectoryWrites){
-      await SchoolAdminClient().request('directoryCreateClass',{'name':cleanName,'section':cleanSection});
+      await _adminRequest('directoryCreateClass',{'name':cleanName,'section':cleanSection});
       return;
     }
     final ref = _classes.doc(id);
@@ -233,7 +237,7 @@ class SchoolRepository {
 
   Future<void> setClassActive(String id, bool active) async {
     if(SchoolAdminClient.atomicDirectoryWrites){
-      await SchoolAdminClient().request('directorySetClassActive',{'id':id,'active':active});
+      await _adminRequest('directorySetClassActive',{'id':id,'active':active});
       return;
     }
     await _classes.doc(id).update({
@@ -339,7 +343,7 @@ class SchoolRepository {
 
     if(SchoolAdminClient.atomicDirectoryWrites){
       if(existingId==null)throw StateError('Use the admission wizard to reserve a new student registration and roll number.');
-      await SchoolAdminClient().request('directoryUpdateLegacyStudent',{
+      await _adminRequest('directoryUpdateLegacyStudent',{
         'id':existingId,'fields':{
           'admissionNo':normalized,'fullName':name,'classId':classId,
           'guardianName':guardianName,'guardianPhone':guardianPhone,
@@ -398,7 +402,7 @@ class SchoolRepository {
 
   Future<void> changeStudentStatus(String id,{required String status,required String expectedStatus,
     required String expectedChangeId,required String reason,required String operationId})async{
-    await SchoolAdminClient().request('directorySetStudentStatus',{
+    await _adminRequest('directorySetStudentStatus',{
       'id':id,'status':status,'expectedStatus':expectedStatus,'expectedChangeId':expectedChangeId,
       'reason':reason.trim(),'operationId':operationId,
     });
@@ -412,7 +416,7 @@ class SchoolRepository {
 
   Future<void> setStudentActive(String id, bool active) async {
     if(SchoolAdminClient.atomicDirectoryWrites){
-      await SchoolAdminClient().request('directorySetStudentActive',{'id':id,'active':active});
+      await _adminRequest('directorySetStudentActive',{'id':id,'active':active});
       return;
     }
     final studentRef = _students.doc(id);
