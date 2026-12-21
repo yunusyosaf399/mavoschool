@@ -1,4 +1,5 @@
 import 'student_photo_cache.dart';
+import 'school_tenant_scope.dart';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -10,10 +11,13 @@ import 'package:http/http.dart' as http;
 /// Student files live in a private R2 bucket. The APK contains only a Worker
 /// URL; every request is authorized with the signed-in user's Firebase token.
 class AdmissionStorage {
-  AdmissionStorage({FirebaseAuth? auth, http.Client? client})
+  AdmissionStorage({FirebaseAuth? auth, http.Client? client, this.tenant})
       : _auth = auth ?? FirebaseAuth.instance,
         _client = client ?? http.Client();
 
+  final SchoolTenantScope? tenant;
+  static const tenantWorkerUrl = String.fromEnvironment('TENANT_R2_WORKER_URL');
+  bool get configured => tenant == null ? isConfigured : tenantWorkerUrl.trim().isNotEmpty;
   static const String workerUrl = String.fromEnvironment('R2_WORKER_URL');
   static const int maxPhotoBytes = 100 * 1024;
   static const int maxDocumentBytes = 5 * 1024 * 1024;
@@ -24,22 +28,24 @@ class AdmissionStorage {
   static bool get isConfigured => workerUrl.trim().isNotEmpty;
 
   Uri _endpoint(String path, [Map<String, String>? query]) {
-    if (!isConfigured) {
+    if (!configured) {
       throw StateError(
         'Cloudflare R2 is not configured in this APK. '
         'Set R2_WORKER_URL and install the updated APK.',
       );
     }
-    final base = Uri.tryParse(workerUrl.trim());
-    if (base == null || base.scheme != 'https' || base.host.isEmpty) {
+    final selectedUrl = tenant == null ? workerUrl : tenantWorkerUrl;
+    final base = Uri.tryParse(selectedUrl.trim());
+    if (base == null || base.scheme != 'https' || base.host.isEmpty || base.userInfo.isNotEmpty) {
       throw StateError('R2_WORKER_URL must be an HTTPS Cloudflare Worker URL.');
     }
-    final cleanBase = workerUrl.trim().replaceAll(RegExp(r'/+$'), '');
-    return Uri.parse(cleanBase + path).replace(queryParameters: query);
+    final cleanBase = selectedUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    return Uri.parse(cleanBase + path).replace(queryParameters: tenant == null ? query : {...?query, 'schoolId':tenant!.schoolId});
   }
 
   Future<Map<String, String>> _headers([String? contentType]) async {
     final user = _auth.currentUser;
+    if (tenant != null && user?.uid != tenant!.uid) throw StateError('School session changed.');
     if (user == null) throw StateError('Sign in before accessing student files.');
     final token = await user.getIdToken();
     if (token == null || token.isEmpty) {
@@ -232,6 +238,7 @@ class AdmissionStorage {
 
   /// The Worker refuses deletion of a still-referenced Firestore file.
   Future<void> deleteFile(String path) async {
+    if (tenant != null) return; // physical cleanup needs reference-aware server job
     if (!isR2Path(path)) return;
     final response = await _client.delete(
       _endpoint('/v1/files', {'path': path}),
@@ -241,7 +248,7 @@ class AdmissionStorage {
   }
 
   static bool isR2Path(String path) =>
-      path.startsWith('student-photos/') || path.startsWith('student-documents/');
+      path.startsWith('student-photos/') || path.startsWith('student-documents/') || RegExp(r'^schools/[^/]+/student-(photos|documents)/').hasMatch(path);
 }
 
 class UploadedProfilePhoto {
