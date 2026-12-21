@@ -1,6 +1,26 @@
 'use strict';
 const {TenantAccessError}=require('./tenant_authorization');
 async function directoryAction(scope,body,stamp){
+ if(body.action==='directoryStartAdmission'){
+  const year=body.year,date=body.date;
+  if(!Number.isInteger(year)||year<2000||year>9999||typeof date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(date)||!date.startsWith(String(year)+'-'))throw new TenantAccessError('Invalid admission date',400);
+  const result=await scope.runTransaction(async(tx,school)=>{
+   const reg=school.collection('counters').doc('student_registration_'+year);
+   const roll=school.collection('counters').doc('student_roll_global');
+   const [r,n]=await Promise.all([tx.get(reg),tx.get(roll)]);
+   const seq=(r.data()?.last??0)+1,number=(n.data()?.last??9999)+1;
+   if(!Number.isInteger(seq)||seq<1||seq>9999||!Number.isInteger(number)||number<10000||number>99999)throw new TenantAccessError('Admission counter exhausted or invalid',409);
+   const id='ST-'+year+'-'+String(seq).padStart(4,'0');
+   const ref=school.collection('students').doc(id);
+   if((await tx.get(ref)).exists)throw new TenantAccessError('Registration number exists. Check the counters.',409);
+   const record={admissionNo:id,rollNo:String(number),fullName:'Draft – '+id,searchName:'',guardianName:'',guardianPhone:'',classId:'',status:'draft',currentStep:0,active:false,parentUids:[],details:{student:{},contact:{},guardian:{},academic:{admissionDate:date,campus:'Main'},health:{}},attachments:{},photoPath:''};
+   tx.set(reg,{last:seq,updatedAt:stamp()});
+   tx.set(roll,{last:number,updatedAt:stamp()});
+   tx.create(ref,{...record,createdAt:stamp(),updatedAt:stamp()});
+   return {id,record};
+  });
+  return result;
+ }
  if(body.action==='directoryCreateClass'){
   if(typeof body.name!=='string'||typeof body.section!=='string')throw new TenantAccessError('Invalid class',400);
   const name=body.name.trim(),section=body.section.trim().toUpperCase();
