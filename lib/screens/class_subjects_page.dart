@@ -2,13 +2,15 @@ import 'package:flutter/material.dart';
 import '../data/class_subject_repository.dart';
 import '../data/school_errors.dart';
 import '../data/school_repository.dart';
+import '../data/school_tenant_scope.dart';
 
 class ClassSubjectsPage extends StatefulWidget {
   const ClassSubjectsPage({
     super.key, required this.schoolClass, this.subjectsStream,
-    this.onSave, this.onSetActive,
+    this.onSave, this.onSetActive, this.tenant,
   });
 
+  final SchoolTenantScope? tenant;
   final SchoolClass schoolClass;
   final Stream<List<ClassSubject>>? subjectsStream;
   final Future<void> Function(ClassSubject? existing, String name, String code,
@@ -20,12 +22,13 @@ class ClassSubjectsPage extends StatefulWidget {
 }
 
 class _ClassSubjectsPageState extends State<ClassSubjectsPage> {
-  late final ClassSubjectRepository _repo = ClassSubjectRepository();
+  late final ClassSubjectRepository _repo = ClassSubjectRepository(tenant:widget.tenant);
   late final Stream<List<ClassSubject>> _stream =
       widget.subjectsStream ?? _repo.watchSubjects(widget.schoolClass.id);
 
   Future<void> _edit({ClassSubject? initial}) async {
     final saved = await showDialog<bool>(
+      useRootNavigator: widget.tenant == null,
       context: context,
       builder: (_) => _SubjectDialog(
         initial: initial,
