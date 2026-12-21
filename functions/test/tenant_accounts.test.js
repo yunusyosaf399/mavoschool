@@ -49,3 +49,18 @@ test('parent linkage requires matching guardian email',async()=>{
  f.records.set('schools/a/students/ST-2026-0001',{status:'admitted',active:true,details:{guardian:{email:'other@example.com'}}});
  await assert.rejects(call(f,{action:'directoryLinkAccount',uid:'parent-a',name:'Parent A',email:'parent@example.com',role:'parent',guardianConfirmed:true,linkedStudentIds:['ST-2026-0001']}),{status:409});
 });
+
+test('original temporary-password flow creates a new identity and tenant role',async()=>{
+ const f=fixture();seed(f);
+ f.auth.createUser=async v=>{assert.equal(v.email,input.email);assert.equal(v.emailVerified,false);assert.equal(v.password.length,16);return {uid:input.uid,email:v.email,emailVerified:false};};
+ f.auth.getUser=async()=>({uid:input.uid,email:input.email,emailVerified:false});
+ const result=await call(f,{...input,action:'directoryCreateAccount',password:'ExamplePass12345'});
+ assert.equal(result.uid,input.uid);
+ assert.equal(f.records.get('schools/a/members/teacher-a').role,'teacher');
+ assert.equal(f.records.get('school_links/teacher-a').schoolId,'a');
+ assert(!Object.hasOwn(f.records.get('schools/a/users/teacher-a'),'password'));
+});
+test('short temporary password rejected before identity creation',async()=>{
+ const f=fixture();let created=false;f.auth.createUser=async()=>{created=true;};
+ await assert.rejects(call(f,{...input,action:'directoryCreateAccount',password:'short'}),{status:400});assert.equal(created,false);
+});
