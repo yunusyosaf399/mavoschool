@@ -7,15 +7,10 @@ class SchoolAdminClient {
   // Never fall back to direct writes after a request has been attempted.
   static const atomicDirectoryWrites=bool.fromEnvironment('ATOMIC_DIRECTORY_WRITES');
   static const _override=String.fromEnvironment('SCHOOL_ADMIN_WORKER_URL');
-  static const _r2=String.fromEnvironment('R2_WORKER_URL');
   static Uri get endpoint {
     if(_override.isNotEmpty){
       final uri=Uri.parse(_override);
       if(uri.scheme=='https'&&uri.userInfo.isEmpty)return uri.replace(path:'/v1',query:null,fragment:null);
-    }
-    final uri=Uri.tryParse(_r2);
-    if(uri!=null&&uri.scheme=='https'&&uri.host.startsWith('suffah-student-files.')&&uri.host.endsWith('.workers.dev')){
-      return Uri.https(uri.host.replaceFirst('suffah-student-files.','suffah-school-admin.'),'/v1');
     }
     throw StateError('Configure SCHOOL_ADMIN_WORKER_URL in the application build.');
   }
