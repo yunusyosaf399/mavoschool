@@ -1,0 +1,46 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/material.dart';
+
+class TenantSchoolHome extends StatefulWidget {
+  const TenantSchoolHome({super.key, required this.user});
+  final User user;
+  @override
+  State<TenantSchoolHome> createState() => _TenantSchoolHomeState();
+}
+
+class _TenantSchoolHomeState extends State<TenantSchoolHome> {
+  late final school = FirebaseFirestore.instance.collection('schools').doc(widget.user.uid);
+  late final stream = school.snapshots(includeMetadataChanges: true);
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('My school'), actions: [
+      IconButton(onPressed: () => FirebaseAuth.instance.signOut(), icon: const Icon(Icons.logout)),
+    ]),
+    body: StreamBuilder<DocumentSnapshot<Map<String,dynamic>>>(
+      stream: stream,
+      builder: (context, snap) {
+        final doc = snap.data;
+        if (snap.hasError) return const Center(child: Text('School access unavailable. Contact support.'));
+        if (doc == null || doc.metadata.isFromCache || doc.metadata.hasPendingWrites) {
+          return const Center(child: Text('Waiting for server verification'));
+        }
+        final data = doc.data();
+        if (data == null || data['applicantUid'] != widget.user.uid) {
+          return const Center(child: Text('No linked school. Contact support.'));
+        }
+        final active = data['status'] == 'active';
+        return ListView(padding: const EdgeInsets.all(24), children: [
+          Text((data['name'] ?? '').toString(), style: Theme.of(context).textTheme.headlineSmall),
+          const SizedBox(height: 12),
+          Text('Status: ${data['status']}'),
+          const SizedBox(height: 12),
+          Text(active ? 'Your school is activated. Operational modules are being migrated to the isolated school database.' : 'Operational access is unavailable until your school is active. Contact platform support.'),
+          const SizedBox(height: 16),
+          for (final name in ['Students','Staff','Attendance','Fees','Examinations','Documents'])
+            ListTile(leading: const Icon(Icons.lock_outline),title: Text(name),subtitle: const Text('Tenant migration pending')),
+        ]);
+      },
+    ),
+  );
+}
