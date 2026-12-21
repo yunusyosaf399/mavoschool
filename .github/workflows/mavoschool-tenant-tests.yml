@@ -1,0 +1,29 @@
+name: MavoSchool tenant backend tests
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'functions/**'
+      - 'cloudflare-tenant-files/**'
+      - '.github/workflows/mavoschool-tenant-tests.yml'
+permissions:
+  contents: read
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install backend dependencies
+        working-directory: functions
+        run: npm ci --ignore-scripts
+      - name: Check tenant backend syntax
+        run: |
+          node --check functions/index.js
+          for file in functions/tenant_*.js; do node --check "$file"; done
+          node --check cloudflare-tenant-files/worker.mjs
+      - name: Test tenant services
+        working-directory: functions
+        run: node --test test/tenant_*.test.js
