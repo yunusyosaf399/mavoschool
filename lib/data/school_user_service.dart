@@ -181,7 +181,19 @@ class SchoolUserService {
     List<ParentChildOption> children=const [],
     bool guardianConfirmed=false,
   }) async {
-    if (_tenant != null) throw StateError('Use verified tenant account linking; temporary-password provisioning is not enabled yet.');
+    final tenant=_tenant;
+    if (tenant != null) {
+      if (_mainAuth.currentUser?.uid != tenant.uid) throw StateError('School session changed.');
+      final result=await SchoolAdminClient().request('directoryCreateAccount',{
+        'name':name,'email':email,'password':password,'role':role,
+        if(staffId!=null)'staffId':staffId,
+        'linkedStudentIds':[for(final child in children)child.id],
+        'guardianConfirmed':guardianConfirmed,
+      },tenant.schoolId);
+      bool sent=false;
+      try{await _mainAuth.sendPasswordResetEmail(email:result['email'] as String);sent=true;}catch(_){}
+      return CreatedSchoolUser(uid:result['uid'] as String,email:result['email'] as String,resetEmailSent:sent);
+    }
     final cleanName = name.trim();
     final cleanEmail = email.trim().toLowerCase();
 
