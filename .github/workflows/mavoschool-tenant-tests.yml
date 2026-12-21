@@ -18,7 +18,12 @@ jobs:
           node-version: '22'
       - name: Install backend dependencies
         working-directory: functions
-        run: npm ci --ignore-scripts
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --ignore-scripts
+          else
+            npm install --ignore-scripts --no-audit --no-fund
+          fi
       - name: Check tenant backend syntax
         run: |
           node --check functions/index.js
