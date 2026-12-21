@@ -3,11 +3,13 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../data/school_errors.dart';
 import '../data/school_repository.dart';
+import '../data/school_tenant_scope.dart';
 import 'class_subjects_page.dart';
 
 /// No nested Expanded/Center chains: always render the toolbar and action bar.
 class ClassesPage extends StatefulWidget {
-  const ClassesPage({super.key, this.classesStream,this.openCreate=false});
+  const ClassesPage({super.key, this.classesStream,this.openCreate=false,this.tenant});
+  final SchoolTenantScope? tenant;
   final bool openCreate;
   final Stream<List<SchoolClass>>? classesStream;
 
@@ -16,7 +18,7 @@ class ClassesPage extends StatefulWidget {
 }
 
 class _ClassesPageState extends State<ClassesPage> {
-  late final SchoolRepository _repository = SchoolRepository();
+  late final SchoolRepository _repository = SchoolRepository(tenant:widget.tenant);
   late Stream<List<SchoolClass>> _stream =
       widget.classesStream ?? _repository.watchClasses();
   Timer? _loadTimer;
@@ -74,6 +76,7 @@ class _ClassesPageState extends State<ClassesPage> {
 
   Future<void> _addClass() async {
     final saved = await showDialog<bool>(
+      useRootNavigator: widget.tenant == null,
       context: context,
       builder: (context) => _CreateClassDialog(
         onSave: ({required String name, required String section}) =>
@@ -221,7 +224,7 @@ class _ClassesPageState extends State<ClassesPage> {
                               child: ListTile(
                                  key: Key('open_class_subjects_${item.id}'),
                                  onTap: () => Navigator.of(context).push(
-                                   MaterialPageRoute(builder: (_) => ClassSubjectsPage(schoolClass: item))),
+                                   MaterialPageRoute(builder: (_) => ClassSubjectsPage(schoolClass: item,tenant:widget.tenant))),
                                 leading: CircleAvatar(
                                   backgroundColor: color.primaryContainer,
                                   foregroundColor: color.onPrimaryContainer,
