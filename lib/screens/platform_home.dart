@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'platform_school_management.dart';
 
 class PlatformHome extends StatefulWidget {
   const PlatformHome({super.key, required this.user});
@@ -55,13 +56,14 @@ class _PlatformDashboard extends StatelessWidget {
     body: ListView(padding: const EdgeInsets.all(16), children: [
       Text('Platform overview', style: Theme.of(context).textTheme.headlineSmall),
       const SizedBox(height: 8),
-      const Text('Super administrator • Read-only foundation'),
+      const Text('Super administrator • School management'),
       const SizedBox(height: 16),
       const _Records(title: 'Registered schools', collection: 'schools', icon: Icons.school_outlined),
       const _Records(title: 'School applications', collection: 'school_applications', icon: Icons.assignment_outlined),
       const SizedBox(height: 16),
+      ListTile(leading: const Icon(Icons.manage_accounts), title: const Text('Registration and activation'), subtitle: const Text('Register, review and manage schools'), onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const PlatformSchoolManagement()))),
       const Text('Upcoming management modules'),
-      for (final name in ['Registration and activation', 'Subscriptions', 'Payments and transactions', 'Modules and usage limits', 'Team and audit logs'])
+      for (final name in ['Subscriptions', 'Payments and transactions', 'Modules and usage limits', 'Team and audit logs'])
         ListTile(leading: const Icon(Icons.lock_outline), title: Text(name), subtitle: const Text('Not implemented yet')),
     ]),
   );
