@@ -1,3 +1,4 @@
+import 'school_tenant_scope.dart';
 import 'database_usage.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
@@ -36,12 +37,15 @@ class ClassSubject {
 }
 
 class ClassSubjectRepository {
-  ClassSubjectRepository({FirebaseFirestore? firestore})
-      : _db = firestore ?? FirebaseFirestore.instance;
+  ClassSubjectRepository({FirebaseFirestore? firestore, SchoolTenantScope? tenant})
+      : _db = firestore ?? FirebaseFirestore.instance, _tenant = tenant;
+  final SchoolTenantScope? _tenant;
+  CollectionReference<Map<String,dynamic>> _collection(String name) =>
+      _tenant?.collection(name) ?? _db.collection(name);
   final FirebaseFirestore _db;
 
   CollectionReference<Map<String, dynamic>> _subjects(String classId) =>
-      _db.collection('classes').doc(classId).collection('subjects');
+      _collection('classes').doc(classId).collection('subjects');
 
   Stream<List<ClassSubject>> watchSubjects(String classId) => _subjects(classId)
       .orderBy('nameKey').limit(100).snapshots()
@@ -64,7 +68,7 @@ class ClassSubjectRepository {
     if (existingId != null && (existingId.isEmpty || existingId.contains('/'))) {
       throw ArgumentError('Invalid subject.');
     }
-    final classRef = _db.collection('classes').doc(classId);
+    final classRef = _collection('classes').doc(classId);
     final ref = _subjects(classId).doc(id);
     await _db.runTransaction((tx) async {
       final schoolClass = await tx.get(classRef);
@@ -102,7 +106,7 @@ class ClassSubjectRepository {
   }
 
   Future<void> setSubjectActive(ClassSubject subject, bool active) async {
-    final classRef = _db.collection('classes').doc(subject.classId);
+    final classRef = _collection('classes').doc(subject.classId);
     final ref = _subjects(subject.classId).doc(subject.id);
     await _db.runTransaction((tx) async {
       final schoolClass = await tx.get(classRef);
