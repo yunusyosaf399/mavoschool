@@ -25,6 +25,11 @@ service cloud.firestore {
   function owner(schoolId) {
    return signed() && exists(/databases/$(database)/documents/schools/$(schoolId)/members/$(request.auth.uid)) && get(/databases/$(database)/documents/schools/$(schoolId)/members/$(request.auth.uid)).data.role == 'owner' && get(/databases/$(database)/documents/schools/$(schoolId)/members/$(request.auth.uid)).data.active == true;
   }
+  function linkedActiveMember(schoolId) {
+   return signed() && request.auth.token.email_verified == true
+    && get(/databases/$(database)/documents/school_links/$(request.auth.uid)).data.schoolId == schoolId
+    && get(/databases/$(database)/documents/schools/$(schoolId)/members/$(request.auth.uid)).data.active == true;
+  }
   function activeSchoolOwner(schoolId) {
    return signed() && request.auth.token.email_verified == true
     && owner(schoolId)
@@ -33,13 +38,18 @@ service cloud.firestore {
   }
   match /schools/{schoolId} {
    allow list: if admin();
-   allow get: if admin() || owner(schoolId) || (signed() && resource.data.applicantUid == request.auth.uid && schoolId == request.auth.uid);
+   allow get: if admin() || linkedActiveMember(schoolId) || owner(schoolId) || (signed() && resource.data.applicantUid == request.auth.uid && schoolId == request.auth.uid);
    match /members/{uid} {
     allow get: if admin() || (signed() && request.auth.uid == uid);
     allow list: if admin();
     allow create: if admin() && request.resource.data.keys().hasOnly(['role','active','createdAt']) && request.resource.data.role == 'owner' && request.resource.data.active == true && request.resource.data.createdAt == request.time && getAfter(/databases/$(database)/documents/school_links/$(uid)).data.schoolId == schoolId;
    }
    // Owner directory reads only. All directory mutations remain trusted API operations.
+   match /users/{uid} {
+    allow get: if activeSchoolOwner(schoolId) || (linkedActiveMember(schoolId) && request.auth.uid == uid && get(/databases/$(database)/documents/schools/$(schoolId)).data.status == 'active');
+    allow list: if activeSchoolOwner(schoolId);
+   }
+   match /students/{studentId} { allow get, list: if activeSchoolOwner(schoolId); }
    match /staff/{staffId} { allow get, list: if activeSchoolOwner(schoolId); }
    match /teacher_assignments/{assignmentId} { allow get, list: if activeSchoolOwner(schoolId); }
    match /teacher_class_links/{linkId} { allow get, list: if activeSchoolOwner(schoolId); }
