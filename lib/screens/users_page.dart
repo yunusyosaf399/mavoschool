@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 
 import '../data/school_errors.dart';
 import '../data/school_user_service.dart';
+import '../data/school_tenant_scope.dart';
 import '../data/staff_repository.dart';
 import '../data/parent_portal_repository.dart';
 import 'user_access_page.dart';
@@ -21,8 +22,10 @@ class UsersPage extends StatefulWidget {
     this.childrenStream,
     this.parentCreateOverride,
     this.openCreate=false,
+    this.tenant,
   });
 
+  final SchoolTenantScope? tenant;
   final bool openCreate;
   final String role;
   final Stream<List<SchoolUserAccount>>? usersStream;
@@ -42,7 +45,7 @@ class UsersPage extends StatefulWidget {
 }
 
 class _UsersPageState extends State<UsersPage> {
-  late final SchoolUserService _service = SchoolUserService();
+  late final SchoolUserService _service = SchoolUserService(tenant:widget.tenant);
   late Stream<List<SchoolUserAccount>> _users =
       widget.usersStream ?? _service.watchUsers();
 
@@ -66,8 +69,9 @@ class _UsersPageState extends State<UsersPage> {
     await showDialog<void>(
       context: context,
       barrierDismissible: false,
+      useRootNavigator: widget.tenant == null,
       builder: (_) => _CreateUserDialog(
-        teacherStreamProvider: () => widget.teachersStream ?? StaffRepository().watchStaff(),
+        teacherStreamProvider: () => widget.teachersStream ?? StaffRepository(tenant:widget.tenant).watchStaff(),
         childStreamProvider:()=>widget.childrenStream??_service.watchParentChildren(),
         onCreateParent:({required name,required email,required password,required children,required guardianConfirmed})=>
           widget.parentCreateOverride?.call(name:name,email:email,password:password,children:children,guardianConfirmed:guardianConfirmed)??
@@ -120,7 +124,7 @@ class _UsersPageState extends State<UsersPage> {
         title: const Text('Users & accounts',
           style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
         actions: [
-          IconButton(tooltip:'Sync parent records',onPressed:_syncing?null:_syncParents,icon:_syncing?const SizedBox(width:20,height:20,child:CircularProgressIndicator(strokeWidth:2)):const Icon(Icons.sync)),
+          IconButton(tooltip:'Sync parent records',onPressed:_syncing||widget.tenant!=null?null:_syncParents,icon:_syncing?const SizedBox(width:20,height:20,child:CircularProgressIndicator(strokeWidth:2)):const Icon(Icons.sync)),
           IconButton(
             tooltip: 'Reload accounts',
             onPressed: _reload,
@@ -220,8 +224,8 @@ class _UsersPageState extends State<UsersPage> {
                           return Card(
                             margin: const EdgeInsets.only(bottom: 8),
                             child: ListTile(
-                              onTap:user.isOwner?null:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>UserAccessPage(account:user))),
-                              leading: AccountPicture(uid:user.uid,name:user.name),
+                              onTap:user.isOwner?null:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>UserAccessPage(account:user,tenant:widget.tenant))),
+                              leading: AccountPicture(uid:widget.tenant==null?user.uid:'',name:user.name),
                               title: Text(user.name,
                                 maxLines: 1, overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
