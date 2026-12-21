@@ -2,6 +2,8 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'school_portal_client.dart';
+import 'school_admin_client.dart';
+import 'school_tenant_scope.dart';
 import 'admission_repository.dart';
 import 'parent_portal_repository.dart';
 
@@ -68,7 +70,7 @@ class SchoolUserAccount {
   final bool removed;
   final List<String> linkedStudentIds;
   final Map<String,bool> permissions;
-  bool get isOwner => role == 'owner' || uid == schoolOwnerUid;
+  bool get isOwner => role == 'owner';
 
   factory SchoolUserAccount.fromSnapshot(
     DocumentSnapshot<Map<String, dynamic>> snapshot,
@@ -149,20 +151,24 @@ class SchoolUserService {
   SchoolUserService({
     FirebaseFirestore? firestore,
     FirebaseAuth? auth,
-  }) : _db = firestore ?? FirebaseFirestore.instance,
+    SchoolTenantScope? tenant,
+  }) : _tenant = tenant, _db = firestore ?? FirebaseFirestore.instance,
        _mainAuth = auth ?? FirebaseAuth.instance;
 
+  final SchoolTenantScope? _tenant;
+  CollectionReference<Map<String,dynamic>> _collection(String name) => _tenant?.collection(name) ?? _db.collection(name);
   final FirebaseFirestore _db;
   final FirebaseAuth _mainAuth;
 
-  Stream<List<SchoolUserAccount>> watchUsers() => _db
-      .collection('users')
+  Stream<List<SchoolUserAccount>> watchUsers() => _collection('users')
       .orderBy('displayName')
-      .snapshots()
+      .snapshots(includeMetadataChanges:true)
+      .where((s)=>_tenant==null||(!s.metadata.isFromCache&&!s.metadata.hasPendingWrites))
       .map((snapshot) =>
           snapshot.docs.map(SchoolUserAccount.fromSnapshot).toList());
 
-  Stream<List<ParentChildOption>> watchParentChildren()=>_db.collection('students').snapshots()
+  Stream<List<ParentChildOption>> watchParentChildren()=>_collection('students').snapshots(includeMetadataChanges:true)
+    .where((s)=>_tenant==null||(!s.metadata.isFromCache&&!s.metadata.hasPendingWrites))
     .map((snapshot)=>snapshot.docs.where((d)=>eligibleParentChild(d.data()))
       .map((d)=>ParentChildOption.fromData(d.id,d.data())).toList()..sort((a,b)=>a.name.compareTo(b.name)));
 
@@ -175,6 +181,7 @@ class SchoolUserService {
     List<ParentChildOption> children=const [],
     bool guardianConfirmed=false,
   }) async {
+    if (_tenant != null) throw StateError('Use verified tenant account linking; temporary-password provisioning is not enabled yet.');
     final cleanName = name.trim();
     final cleanEmail = email.trim().toLowerCase();
 
@@ -197,7 +204,7 @@ class SchoolUserService {
       }
       // Check the selections before creating any Firebase sign-in.
       for(final child in children) {
-        final data=(await _db.collection('students').doc(child.id).get(const GetOptions(source:Source.server))).data();
+        final data=(await _collection('students').doc(child.id).get(const GetOptions(source:Source.server))).data();
         if(data==null || !eligibleParentChild(data) || !child.sameGuardian(ParentChildOption.fromData(child.id,data))) {
           throw StateError('Student or guardian information changed. Reopen the form and select the child again.');
         }
@@ -211,7 +218,7 @@ class SchoolUserService {
       if (staffId == null || staffId.trim().isEmpty) {
         throw ArgumentError('Select an active teacher profile first.');
       }
-      linkedStaffRef = _db.collection('staff').doc(staffId);
+      linkedStaffRef = _collection('staff').doc(staffId);
       final staffSnapshot = await linkedStaffRef.get(
         const GetOptions(source: Source.server),
       );
@@ -228,7 +235,7 @@ class SchoolUserService {
       if (!emails.contains(cleanEmail)) {
         throw StateError('Choose an email address saved on this teacher profile.');
       }
-      final linkedUsers = await _db.collection('users')
+      final linkedUsers = await _collection('users')
           .where('staffId', isEqualTo: staffId)
           .get(const GetOptions(source: Source.server));
       if (linkedUsers.docs.any((doc)=>doc.data()['removed']!=true)) {
@@ -279,13 +286,13 @@ class SchoolUserService {
           'createdAt': FieldValue.serverTimestamp(),
           'updatedAt': FieldValue.serverTimestamp(),
         };
-        final userRef=_db.collection('users').doc(createdUser.uid);
+        final userRef=_collection('users').doc(createdUser.uid);
         if(role=='parent') {
           // All student email updates and the role record commit together.
           await _db.runTransaction((tx) async {
             final records=<String,Map<String,dynamic>>{};
             for(final child in children) {
-              final data=(await tx.get(_db.collection('students').doc(child.id))).data();
+              final data=(await tx.get(_collection('students').doc(child.id))).data();
               if(data==null || !eligibleParentChild(data) ||
                  !child.sameGuardian(ParentChildOption.fromData(child.id,data))) {
                 throw StateError('Guardian information changed while creating the account. Select the child again.');
@@ -296,13 +303,13 @@ class SchoolUserService {
             for(final child in children){
               final classId=records[child.id]!['classId']?.toString()??'';
               if(classId.isNotEmpty&&!labels.containsKey(classId)){
-                final c=(await tx.get(_db.collection('classes').doc(classId))).data()??{};
+                final c=(await tx.get(_collection('classes').doc(classId))).data()??{};
                 labels[classId]=[c['name'],c['section']].whereType<String>().where((v)=>v.isNotEmpty).join(' – ');
               }
             }
             tx.set(userRef,profile);
             for(final child in children) {
-              tx.update(_db.collection('students').doc(child.id),{
+              tx.update(_collection('students').doc(child.id),{
                 ...guardianEmailUpdate(records[child.id]!,cleanEmail),
                 'updatedAt':FieldValue.serverTimestamp(),
               });
@@ -345,14 +352,25 @@ class SchoolUserService {
     );
   }
 
+  Future<CreatedSchoolUser> linkVerifiedAccount({required String uid, required String name, required String email, required String role, String? staffId, List<String> linkedStudentIds=const [], bool guardianConfirmed=false}) async {
+    final tenant=_tenant;
+    if(tenant==null||_mainAuth.currentUser?.uid!=tenant.uid)throw StateError('Verified school session required.');
+    final result=await SchoolAdminClient().request('directoryLinkAccount', {'uid':uid,'name':name,'email':email,'role':role,if(staffId!=null)'staffId':staffId,'linkedStudentIds':linkedStudentIds,'guardianConfirmed':guardianConfirmed},tenant.schoolId);
+    return CreatedSchoolUser(uid:result['uid'] as String,email:result['email'] as String,resetEmailSent:false);
+  }
+
   Future<void> setActive(SchoolUserAccount account, bool active) async {
+    if (_tenant != null) {
+      await SchoolAdminClient().request('directorySetAccountActive', {'uid':account.uid,'active':active}, _tenant.schoolId);
+      return;
+    }
     if (_mainAuth.currentUser?.uid != schoolOwnerUid) {
       throw StateError('Only the school owner may update user accounts.');
     }
     if (account.isOwner || account.removed) {
       throw StateError('The school owner cannot be disabled here.');
     }
-    await _db.collection('users').doc(account.uid).update({
+    await _collection('users').doc(account.uid).update({
       'active': active,
       'updatedAt': FieldValue.serverTimestamp(),
     });
@@ -362,6 +380,10 @@ class SchoolUserService {
   }
 
   Future<void> saveAccess(SchoolUserAccount account,Map<String,bool> permissions,List<String> childIds) async {
+    if (_tenant != null) {
+      await SchoolAdminClient().request('directorySaveAccountAccess', {'uid':account.uid,'permissions':permissions,'linkedStudentIds':childIds}, _tenant.schoolId);
+      return;
+    }
     _requireOwner(account);
     if(account.removed)throw StateError('This account has been removed.');
     final allowed=schoolPermissionLabels[account.role]??{};
@@ -371,21 +393,26 @@ class SchoolUserService {
     final batch=_db.batch();
     if(account.role=='parent') {
       for(final id in ids) {
-        final child=await _db.collection('students').doc(id).get(const GetOptions(source:Source.server));
+        final child=await _collection('students').doc(id).get(const GetOptions(source:Source.server));
         if(!child.exists || child.data()?['status']=='draft')throw StateError('Choose existing admitted children.');
         writeParentChildViews((ref,data)=>batch.set(ref,data,ref.parent.id=='parent_children'?SetOptions(merge:true):null),_db,id,child.data()!,className:await ParentPortalRepository.classLabel(_db,child.data()!['classId']?.toString()??''));
       }
     }
-    batch.update(_db.collection('users').doc(account.uid),{
+    batch.update(_collection('users').doc(account.uid),{
       'permissions':permissions,'linkedStudentIds':ids,'updatedAt':FieldValue.serverTimestamp(),
     });
     await batch.commit();
   }
 
   Future<void> removeAccount(SchoolUserAccount account,{bool deleteAuthentication=false}) async {
+    if (_tenant != null) {
+      if (deleteAuthentication) throw StateError('Global authentication deletion is not allowed for school accounts.');
+      await SchoolAdminClient().request('directoryRemoveAccount', {'uid':account.uid}, _tenant.schoolId);
+      return;
+    }
     _requireOwner(account);
     if(!account.removed) {
-      await _db.collection('users').doc(account.uid).update({
+      await _collection('users').doc(account.uid).update({
         'active':false,'removed':true,'removedAt':FieldValue.serverTimestamp(),
         'updatedAt':FieldValue.serverTimestamp(),
       });
