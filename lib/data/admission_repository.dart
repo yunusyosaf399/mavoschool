@@ -170,7 +170,7 @@ class AdmissionRepository {
       : _db = firestore ?? FirebaseFirestore.instance, _tenant = tenant;
   Future<Map<String,dynamic>> _adminRequest(String action, Map<String,dynamic> values) {
     if (_tenant != null) {
-      if (action != 'directoryStartAdmission') throw StateError('Tenant admission save is not enabled yet');
+      if (!['directoryStartAdmission','directorySaveAdmission'].contains(action)) throw StateError('Tenant admission save is not enabled yet');
       return SchoolAdminClient().request(action, values, _tenant.schoolId);
     }
     return SchoolAdminClient().request(action, values);
