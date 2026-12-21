@@ -1,0 +1,28 @@
+name: MavoSchool platform rules deployment
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/mavoschool-platform-deploy.yml'
+permissions:
+  contents: read
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Deploy only platform Firestore rules
+        env:
+          SERVICE_ACCOUNT: ${{ secrets.FIREBASE_ADMIN_SERVICE_ACCOUNT_JSON }}
+        run: |
+          set -eu
+          umask 077
+          export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/firebase-deploy.json"
+          trap 'rm -f "$GOOGLE_APPLICATION_CREDENTIALS"' EXIT
+          printf '%s' "$SERVICE_ACCOUNT" > "$GOOGLE_APPLICATION_CREDENTIALS"
+          node -e 'const fs=require("fs"); const c=JSON.parse(fs.readFileSync(process.env.GOOGLE_APPLICATION_CREDENTIALS)); if(c.project_id!=="mavoschool-c37c3") throw Error("Wrong Firebase project"); if(require("./firebase.json").firestore.rules!=="firestore.platform.rules") throw Error("Wrong rules file");'
+          npx --yes firebase-tools@14 deploy --only firestore:rules --project mavoschool-c37c3 --non-interactive
