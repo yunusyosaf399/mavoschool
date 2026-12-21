@@ -3,14 +3,15 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
 class TenantSchoolHome extends StatefulWidget {
-  const TenantSchoolHome({super.key, required this.user});
+  const TenantSchoolHome({super.key, required this.user, this.schoolId});
   final User user;
+  final String? schoolId;
   @override
   State<TenantSchoolHome> createState() => _TenantSchoolHomeState();
 }
 
 class _TenantSchoolHomeState extends State<TenantSchoolHome> {
-  late final school = FirebaseFirestore.instance.collection('schools').doc(widget.user.uid);
+  late final school = FirebaseFirestore.instance.collection('schools').doc(widget.schoolId ?? widget.user.uid);
   late final stream = school.snapshots(includeMetadataChanges: true);
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -26,7 +27,7 @@ class _TenantSchoolHomeState extends State<TenantSchoolHome> {
           return const Center(child: Text('Waiting for server verification'));
         }
         final data = doc.data();
-        if (data == null || data['applicantUid'] != widget.user.uid) {
+        if (data == null || (widget.schoolId == null && data['applicantUid'] != widget.user.uid)) {
           return const Center(child: Text('No linked school. Contact support.'));
         }
         final active = data['status'] == 'active';
