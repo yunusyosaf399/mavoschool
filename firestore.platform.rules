@@ -18,12 +18,20 @@ service cloud.firestore {
     && request.resource.data.status == 'pending_review' && request.resource.data.createdAt == request.time;
    allow update: if admin() && resource.data.status == 'pending_review' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','reviewedAt']) && request.resource.data.status in ['approved','rejected'] && request.resource.data.reviewedAt == request.time && (request.resource.data.status == 'rejected' || existsAfter(/databases/$(database)/documents/schools/$(uid)));
   }
+  match /school_links/{uid} {
+   allow get: if admin() || (signed() && request.auth.uid == uid);
+   allow create: if admin() && request.resource.data.keys().hasOnly(['schoolId','createdAt']) && request.resource.data.schoolId is string && request.resource.data.createdAt == request.time && getAfter(/databases/$(database)/documents/schools/$(request.resource.data.schoolId)/members/$(uid)).data.role == 'owner' && getAfter(/databases/$(database)/documents/schools/$(request.resource.data.schoolId)/members/$(uid)).data.active == true;
+  }
+  function owner(schoolId) {
+   return signed() && exists(/databases/$(database)/documents/schools/$(schoolId)/members/$(request.auth.uid)) && get(/databases/$(database)/documents/schools/$(schoolId)/members/$(request.auth.uid)).data.role == 'owner' && get(/databases/$(database)/documents/schools/$(schoolId)/members/$(request.auth.uid)).data.active == true;
+  }
   match /schools/{schoolId} {
    allow list: if admin();
-   allow get: if admin() || (signed() && resource.data.applicantUid == request.auth.uid && schoolId == request.auth.uid);
+   allow get: if admin() || owner(schoolId) || (signed() && resource.data.applicantUid == request.auth.uid && schoolId == request.auth.uid);
    match /members/{uid} {
     allow get: if admin() || (signed() && request.auth.uid == uid);
     allow list: if admin();
+    allow create: if admin() && request.resource.data.keys().hasOnly(['role','active','createdAt']) && request.resource.data.role == 'owner' && request.resource.data.active == true && request.resource.data.createdAt == request.time && getAfter(/databases/$(database)/documents/school_links/$(uid)).data.schoolId == schoolId;
    }
    match /settings/{settingId} {
     allow get: if settingId == 'public_profile' && signed() && get(/databases/$(database)/documents/schools/$(schoolId)).data.status == 'active' && get(/databases/$(database)/documents/schools/$(schoolId)).data.applicantUid == request.auth.uid && schoolId == request.auth.uid;
