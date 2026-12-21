@@ -33,35 +33,6 @@ service cloud.firestore {
     allow list: if admin();
     allow create: if admin() && request.resource.data.keys().hasOnly(['role','active','createdAt']) && request.resource.data.role == 'owner' && request.resource.data.active == true && request.resource.data.createdAt == request.time && getAfter(/databases/$(database)/documents/school_links/$(uid)).data.schoolId == schoolId;
    }
-   function activeOwner() {
-     let school = get(/databases/$(database)/documents/schools/$(schoolId)).data;
-     return signed() && request.auth.token.email_verified == true && school.status == 'active' && (owner(schoolId) || (schoolId == request.auth.uid && school.get('applicantUid','') == request.auth.uid));
-    }
-   match /classes/{classId} {
-    allow get,list: if activeOwner();
-    allow create: if activeOwner() && request.resource.data.keys().hasOnly(['name','createdAt']) && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 100 && request.resource.data.createdAt == request.time;
-   }
-   function personValid(d) {
-    return d.name is string && d.name.size() > 0 && d.name.size() <= 200 && d.contact is string && d.contact.size() > 0 && d.contact.size() <= 200 && d.reference is string && d.reference.size() > 0 && d.reference.size() <= 200 && d.updatedAt == request.time;
-   }
-   match /students/{id} {
-    function valid() {
-     let d = request.resource.data;
-     return d.keys().hasOnly(['name','contact','reference','classId','createdAt','updatedAt']) && personValid(d) && d.classId is string && exists(/databases/$(database)/documents/schools/$(schoolId)/classes/$(d.classId));
-    }
-    allow get,list: if activeOwner();
-    allow create: if activeOwner() && valid() && request.resource.data.createdAt == request.time;
-    allow update: if activeOwner() && valid() && request.resource.data.createdAt == resource.data.createdAt;
-   }
-   match /staff/{id} {
-    function valid() {
-     let d = request.resource.data;
-     return d.keys().hasOnly(['name','contact','reference','designation','createdAt','updatedAt']) && personValid(d) && d.designation is string && d.designation.size() > 0 && d.designation.size() <= 200;
-    }
-    allow get,list: if activeOwner();
-    allow create: if activeOwner() && valid() && request.resource.data.createdAt == request.time;
-    allow update: if activeOwner() && valid() && request.resource.data.createdAt == resource.data.createdAt;
-   }
    match /settings/{settingId} {
     allow get: if settingId == 'public_profile' && signed() && get(/databases/$(database)/documents/schools/$(schoolId)).data.status == 'active' && get(/databases/$(database)/documents/schools/$(schoolId)).data.applicantUid == request.auth.uid && schoolId == request.auth.uid;
    }
