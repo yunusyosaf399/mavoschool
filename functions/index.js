@@ -99,3 +99,22 @@ exports.deliverAcademicNotices=onSchedule({schedule:'30 6 * * *',timeZone:'Asia/
   const result=await runAcademicNotices(getFirestore(),new Date(),()=>FieldValue.serverTimestamp(),'tQt6vca2zuagZipvknBwcmSRcrc2');
   logger.info('Academic notices completed',result);
 });
+
+const {authorizeSchoolOwner,TenantAccessError}=require('./tenant_authorization');
+const {directoryAction}=require('./tenant_directory');
+exports.tenantDirectory=onRequest({region:'asia-south1',timeoutSeconds:60,maxInstances:5},async(req,res)=>{
+ res.set('Cache-Control','private, no-store');
+ if(req.method!=='POST')return res.status(405).json({error:'POST required'});
+ const match=/^Bearer ([^\s]+)$/.exec(req.get('Authorization')||'');
+ if(!match)return res.status(401).json({error:'Sign in required'});
+ const body=req.body;
+ if(!body||typeof body!=='object'||Array.isArray(body))return res.status(400).json({error:'Invalid request'});
+ try{
+  const scope=await authorizeSchoolOwner({auth:getAuth(),db:getFirestore(),token:match[1],schoolId:body.schoolId});
+  return res.json(await directoryAction(scope,body,()=>FieldValue.serverTimestamp()));
+ }catch(error){
+  if(error instanceof TenantAccessError)return res.status(error.status).json({error:error.message});
+  logger.error('Tenant directory failed',{code:String(error.code||'unknown')});
+  return res.status(503).json({error:'School service unavailable'});
+ }
+});
