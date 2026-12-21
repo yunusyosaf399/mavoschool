@@ -14,12 +14,13 @@ class SchoolAdminClient {
     }
     throw StateError('Configure SCHOOL_ADMIN_WORKER_URL in the application build.');
   }
-  Future<Map<String,dynamic>> request(String action,[Map<String,dynamic> values=const {}])async{
+  Future<Map<String,dynamic>> request(String action,[Map<String,dynamic> values=const {}, String? schoolId])async{
     final token=await FirebaseAuth.instance.currentUser?.getIdToken();
     if(token==null||token.isEmpty)throw StateError('Sign in again.');
-    final request=http.Request('POST',endpoint)..followRedirects=false
+    final target=schoolId == null ? endpoint : Uri.https('asia-south1-mavoschool-c37c3.cloudfunctions.net','/tenantDirectory');
+    final request=http.Request('POST',target)..followRedirects=false
       ..headers.addAll({'Authorization':'Bearer '+token,'Content-Type':'application/json'})
-      ..body=jsonEncode({...values,'action':action});
+      ..body=jsonEncode({...values,'action':action,if(schoolId!=null)'schoolId':schoolId});
     final http.Response response;
     try {
       response=await http.Response.fromStream(await request.send().timeout(const Duration(seconds:60))).timeout(const Duration(seconds:60));
