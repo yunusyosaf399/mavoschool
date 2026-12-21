@@ -1,4 +1,5 @@
 import 'school_admin_client.dart';
+import 'school_tenant_scope.dart';
 import 'database_usage.dart';
 import 'dart:async';
 
@@ -131,16 +132,19 @@ String classDocumentId(String name, String section) {
 }
 
 class SchoolRepository {
-  SchoolRepository({FirebaseFirestore? firestore})
-      : _db = firestore ?? FirebaseFirestore.instance;
+  SchoolRepository({FirebaseFirestore? firestore, SchoolTenantScope? tenant})
+      : _db = firestore ?? FirebaseFirestore.instance, _tenant = tenant;
+  final SchoolTenantScope? _tenant;
+  CollectionReference<Map<String,dynamic>> _collection(String name) =>
+      _tenant?.collection(name) ?? _db.collection(name);
 
   final FirebaseFirestore _db;
 
   CollectionReference<Map<String, dynamic>> get _classes =>
-      _db.collection('classes');
+      _collection('classes');
 
   CollectionReference<Map<String, dynamic>> get _students =>
-      _db.collection('students');
+      _collection('students');
 
   // A single listener performs the initial server read and receives changes.
   // Never publish an unverified disk snapshot or a pending local write:
@@ -241,7 +245,7 @@ class SchoolRepository {
 
   DocumentReference<Map<String, dynamic>> _rosterRef(
     String classId, String studentId,
-  ) => _db.collection('class_rosters').doc(classId)
+  ) => _collection('class_rosters').doc(classId)
       .collection('students').doc(studentId);
 
   Map<String, dynamic> _rosterFields({
@@ -264,7 +268,7 @@ class SchoolRepository {
   /// One-time owner migration for existing students. Only the safe roster
   /// projection is copied; guardian/contact/health fields are never exposed.
   Future<int> syncClassRosters() async {
-    final marker = _db.collection('system_migrations').doc('class_rosters_v1');
+    final marker = _collection('system_migrations').doc('class_rosters_v1');
     final markerSnapshot = await marker.get(
       const GetOptions(source: Source.server),
     );
