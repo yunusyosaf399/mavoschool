@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'platform_school_management.dart';
+import 'tenant_school_home.dart';
 
 class PlatformHome extends StatefulWidget {
   const PlatformHome({super.key, required this.user});
@@ -143,6 +144,7 @@ class _ApplicationPageState extends State<_ApplicationPage> {
           return const Center(child: Text('Waiting for server confirmation…'));
         }
         final data = doc.data();
+        if (data != null && data['status'] == 'approved') return TenantSchoolHome(user: widget.user);
         return ListView(padding: const EdgeInsets.all(24), children: [
           if (data != null) ...[
             Text((data['name'] ?? '').toString()),
