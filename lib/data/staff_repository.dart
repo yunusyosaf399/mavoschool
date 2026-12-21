@@ -352,7 +352,7 @@ class StaffRepository {
   StaffRepository({FirebaseFirestore? firestore, SchoolTenantScope? tenant})
       : _db = firestore ?? FirebaseFirestore.instance, _tenant = tenant;
   Future<Map<String,dynamic>> _adminRequest(String action, Map<String,dynamic> values) {
-    if (_tenant != null) throw StateError('Tenant administration endpoint is not enabled yet');
+    if (_tenant != null) return SchoolAdminClient().request(action, values, _tenant.schoolId);
     return SchoolAdminClient().request(action, values);
   }
   final SchoolTenantScope? _tenant;
@@ -361,14 +361,15 @@ class StaffRepository {
 
   final FirebaseFirestore _db;
 
-  Stream<List<StaffMember>> watchStaff() =>
+  Stream<List<StaffMember>> watchStaff() => _tenant != null ? _collection('staff').orderBy('searchName').limit(500).snapshots(includeMetadataChanges:true).where((s)=>!s.metadata.isFromCache&&!s.metadata.hasPendingWrites).map((s)=>s.docs.map(StaffMember.fromSnapshot).toList()) :
       SchoolSyncSession.instance.watchReadOnly(
         _collection('staff').orderBy('searchName').limit(500),
       ).map((docs) => docs.map(StaffMember.fromSnapshot).toList());
 
   Stream<List<TeacherAssignment>> watchAssignments() => _collection('teacher_assignments')
       .limit(1000)
-      .snapshots()
+      .snapshots(includeMetadataChanges:true)
+      .where((s)=>_tenant==null||(!s.metadata.isFromCache&&!s.metadata.hasPendingWrites))
       .map((snapshot) =>
           snapshot.docs.map(TeacherAssignment.fromSnapshot).toList());
 
@@ -376,7 +377,8 @@ class StaffRepository {
       _collection('teacher_assignments')
           .where('staffId', isEqualTo: staffId)
           .limit(1000)
-          .snapshots()
+          .snapshots(includeMetadataChanges:true)
+      .where((s)=>_tenant==null||(!s.metadata.isFromCache&&!s.metadata.hasPendingWrites))
           .map((snapshot) => snapshot.docs
               .map(TeacherAssignment.fromSnapshot)
               .where((assignment) => assignment.active)
@@ -439,7 +441,7 @@ class StaffRepository {
     final error = input.validate();
     if (error != null) throw ArgumentError(error);
     final year = DateTime.now().year;
-    if(SchoolAdminClient.atomicDirectoryWrites){
+    if(_tenant != null || SchoolAdminClient.atomicDirectoryWrites){
       await _adminRequest('directoryCreateStaff',{'year':year,'fields':input.toFirestoreFields()});
       return;
     }
@@ -486,7 +488,7 @@ class StaffRepository {
     final error = input.validate();
     if (error != null) throw ArgumentError(error);
     if (id.isEmpty || id.contains('/')) throw ArgumentError('Invalid staff ID');
-    if(SchoolAdminClient.atomicDirectoryWrites){
+    if(_tenant != null || SchoolAdminClient.atomicDirectoryWrites){
       await _adminRequest('directoryUpdateStaff',{'id':id,'fields':input.toFirestoreFields()});
       return;
     }
@@ -498,7 +500,7 @@ class StaffRepository {
   }
 
   Future<void> setStaffActive(String id, bool active) async {
-    if(SchoolAdminClient.atomicDirectoryWrites){
+    if(_tenant != null || SchoolAdminClient.atomicDirectoryWrites){
       await _adminRequest('directorySetStaffActive',{'id':id,'active':active});
       return;
     }
@@ -553,6 +555,10 @@ class StaffRepository {
           !unique.add('${subject.classId}/${subject.id}')) {
         throw ArgumentError('Select different active subjects from the class catalog.');
       }
+    }
+    if (_tenant != null) {
+      await _adminRequest('directoryAssignTeacherSubjects', {'staffId':staffId,'subjects':[for(final s in subjects) {'classId':s.classId,'id':s.id,'name':s.name}]});
+      return;
     }
     final classIds = subjects.map((item) => item.classId).toSet();
     await _db.runTransaction((tx) async {
@@ -641,6 +647,10 @@ class StaffRepository {
   Future<void> setAssignmentActive(String id, bool active) async {
     if (id.isEmpty || id.contains('/')) {
       throw ArgumentError('Invalid assignment.');
+    }
+    if (_tenant != null) {
+      await _adminRequest('directorySetAssignmentActive', {'id':id,'active':active});
+      return;
     }
     final assignmentRef = _collection('teacher_assignments').doc(id);
     await _db.runTransaction((transaction) async {
