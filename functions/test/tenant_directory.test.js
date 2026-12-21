@@ -24,6 +24,6 @@ test('class schema and duplicate protection',async()=>{
  assert.equal(records.get('schools/a/classes/'+a.id).section,'A');
  await assert.rejects(directoryAction(scope,body,stamp),{status:409});
 });
-test('unsupported admission save fails closed',async()=>{
- const {scope}=fixture();await assert.rejects(directoryAction(scope,{action:'directorySaveAdmission'},stamp),{status:403});
+test('unsupported action fails closed',async()=>{
+ const {scope}=fixture();await assert.rejects(directoryAction(scope,{action:'unknownAction'},stamp),{status:403});
 });
