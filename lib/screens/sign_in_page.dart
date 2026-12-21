@@ -39,7 +39,7 @@ class _SignInPageState extends State<SignInPage> {
     super.dispose();
   }
 
-  Future<void> _signIn() async {
+  Future<void> _signIn({bool register = false}) async {
     if (!_preferencesReady || !_formKey.currentState!.validate() || _busy) return;
     final email=_email.text.trim();
     final password=_password.text;
@@ -47,7 +47,11 @@ class _SignInPageState extends State<SignInPage> {
     setState(() { _busy = true; _message = null; });
     try {
       await prefs.setChoice(_remember);
-      await FirebaseAuth.instance.signInWithEmailAndPassword(email:email,password:password);
+      if (register) {
+        await FirebaseAuth.instance.createUserWithEmailAndPassword(email:email,password:password);
+      } else {
+        await FirebaseAuth.instance.signInWithEmailAndPassword(email:email,password:password);
+      }
       // A failure to remember the email must not turn a successful login
       // into an apparent authentication failure.
       try{await prefs.saveEmail(email);}catch(_){}
@@ -102,9 +106,9 @@ class _SignInPageState extends State<SignInPage> {
     Container(width:wide?92:84,height:wide?92:84,padding:const EdgeInsets.all(9),
       decoration:BoxDecoration(color:Colors.white,borderRadius:BorderRadius.circular(20),
         boxShadow:const [BoxShadow(color:Color(0x220F123A),blurRadius:15,offset:Offset(0,5))]),
-      child:Image.asset('assets/icon/app_icon.png',fit:BoxFit.contain,semanticLabel:'Suffah High School logo')),
+      child:Image.asset('assets/icon/app_icon.png',fit:BoxFit.contain,semanticLabel:'MavoSchool logo')),
     const SizedBox(height:12),
-    Text('Suffah High School',textAlign:TextAlign.center,style:TextStyle(
+    Text('MavoSchool',textAlign:TextAlign.center,style:TextStyle(
       fontSize:wide?30:26,fontWeight:FontWeight.w800,color:const Color(0xFF21194F))),
     const SizedBox(height:3),
     const Text('School Management System',textAlign:TextAlign.center,style:TextStyle(fontSize:15,color:Color(0xFF68647D))),
@@ -153,12 +157,13 @@ class _SignInPageState extends State<SignInPage> {
           child:Text(_message!,style:const TextStyle(fontSize:12)))),
         const SizedBox(height:10),
       ],
-      FilledButton(onPressed:_busy||!_preferencesReady?null:_signIn,
+      FilledButton(onPressed:_busy||!_preferencesReady?null:()=>_signIn(),
         style:FilledButton.styleFrom(backgroundColor:const Color(0xFF6325A6),foregroundColor:Colors.white,
           minimumSize:const Size(0,46),shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(13))),
         child:_busy?const SizedBox(width:18,height:18,child:CircularProgressIndicator(strokeWidth:2)):
           const Row(mainAxisAlignment:MainAxisAlignment.center,children:[Icon(Icons.login_rounded,size:20),SizedBox(width:8),Text('Sign In')])),
       const SizedBox(height:4),
+      TextButton(onPressed: _busy || !_preferencesReady ? null : () => _signIn(register: true), child: const Text('Create school account')),
       const SchoolLegalLinks(),
     ]))),
   );
