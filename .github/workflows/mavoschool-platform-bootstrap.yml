@@ -1,0 +1,20 @@
+name: MavoSchool platform administrator bootstrap
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  bootstrap:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts
+        working-directory: functions
+      - name: Verify and initialize administrator
+        env:
+          FIREBASE_ADMIN_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_ADMIN_SERVICE_ACCOUNT_JSON }}
+          PLATFORM_ADMIN_UID: ${{ vars.PLATFORM_ADMIN_UID }}
+        run: node scripts/bootstrap_platform_admin.cjs
