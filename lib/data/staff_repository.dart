@@ -1,3 +1,4 @@
+import 'school_tenant_scope.dart';
 import 'school_admin_client.dart';
 import 'database_usage.dart';
 import 'school_sync_session.dart';
@@ -348,25 +349,31 @@ class TeacherAssignment {
 
 /// Online-first staff and assignment catalog. Records are soft-archived.
 class StaffRepository {
-  StaffRepository({FirebaseFirestore? firestore})
-      : _db = firestore ?? FirebaseFirestore.instance;
+  StaffRepository({FirebaseFirestore? firestore, SchoolTenantScope? tenant})
+      : _db = firestore ?? FirebaseFirestore.instance, _tenant = tenant;
+  Future<Map<String,dynamic>> _adminRequest(String action, Map<String,dynamic> values) {
+    if (_tenant != null) throw StateError('Tenant administration endpoint is not enabled yet');
+    return SchoolAdminClient().request(action, values);
+  }
+  final SchoolTenantScope? _tenant;
+  CollectionReference<Map<String,dynamic>> _collection(String name) =>
+      _tenant?.collection(name) ?? _db.collection(name);
 
   final FirebaseFirestore _db;
 
   Stream<List<StaffMember>> watchStaff() =>
       SchoolSyncSession.instance.watchReadOnly(
-        _db.collection('staff').orderBy('searchName').limit(500),
+        _collection('staff').orderBy('searchName').limit(500),
       ).map((docs) => docs.map(StaffMember.fromSnapshot).toList());
 
-  Stream<List<TeacherAssignment>> watchAssignments() => _db
-      .collection('teacher_assignments')
+  Stream<List<TeacherAssignment>> watchAssignments() => _collection('teacher_assignments')
       .limit(1000)
       .snapshots()
       .map((snapshot) =>
           snapshot.docs.map(TeacherAssignment.fromSnapshot).toList());
 
   Stream<List<TeacherAssignment>> watchAssignmentsForStaff(String staffId) =>
-      _db.collection('teacher_assignments')
+      _collection('teacher_assignments')
           .where('staffId', isEqualTo: staffId)
           .limit(1000)
           .snapshots()
@@ -379,7 +386,7 @@ class StaffRepository {
   /// This is an owner/principal migration for assignments created before the
   /// teacher portal was enabled.
   Future<int> syncTeacherClassLinks() async {
-    final marker = _db.collection('system_migrations')
+    final marker = _collection('system_migrations')
         .doc('teacher_class_links_v1');
     final markerSnapshot = await marker.get(
       const GetOptions(source: Source.server),
@@ -387,7 +394,7 @@ class StaffRepository {
     if (markerSnapshot.data()?['completed'] == true) {
       return (markerSnapshot.data()?['count'] as num?)?.toInt() ?? 0;
     }
-    final snapshot = await _db.collection('teacher_assignments')
+    final snapshot = await _collection('teacher_assignments')
         .limit(1000).get(const GetOptions(source: Source.server));
     final grouped = <String, Map<String, dynamic>>{};
     for (final doc in snapshot.docs) {
@@ -413,7 +420,7 @@ class StaffRepository {
       final batch = _db.batch();
       for (final entry in entries.skip(start).take(chunkSize)) {
         batch.set(
-          _db.collection('teacher_class_links').doc(entry.key),
+          _collection('teacher_class_links').doc(entry.key),
           entry.value,
           SetOptions(merge: true),
         );
@@ -433,17 +440,17 @@ class StaffRepository {
     if (error != null) throw ArgumentError(error);
     final year = DateTime.now().year;
     if(SchoolAdminClient.atomicDirectoryWrites){
-      await SchoolAdminClient().request('directoryCreateStaff',{'year':year,'fields':input.toFirestoreFields()});
+      await _adminRequest('directoryCreateStaff',{'year':year,'fields':input.toFirestoreFields()});
       return;
     }
-    final counter = _db.collection('counters')
+    final counter = _collection('counters')
         .doc('staff_registration_${year}');
     try {
       await _db.runTransaction((transaction) async {
         final counterSnapshot = await transaction.get(counter);
         final next = ((counterSnapshot.data()?['last'] as num?)?.toInt() ?? 0) + 1;
         final number = staffNumber(year, next);
-        final staffRef = _db.collection('staff').doc(number);
+        final staffRef = _collection('staff').doc(number);
         final existing = await transaction.get(staffRef);
         if (existing.exists) {
           throw StateError(
@@ -480,10 +487,10 @@ class StaffRepository {
     if (error != null) throw ArgumentError(error);
     if (id.isEmpty || id.contains('/')) throw ArgumentError('Invalid staff ID');
     if(SchoolAdminClient.atomicDirectoryWrites){
-      await SchoolAdminClient().request('directoryUpdateStaff',{'id':id,'fields':input.toFirestoreFields()});
+      await _adminRequest('directoryUpdateStaff',{'id':id,'fields':input.toFirestoreFields()});
       return;
     }
-    await _db.collection('staff').doc(id).update({
+    await _collection('staff').doc(id).update({
       ...input.toFirestoreFields(),
       'updatedAt': FieldValue.serverTimestamp(),
     });
@@ -492,10 +499,10 @@ class StaffRepository {
 
   Future<void> setStaffActive(String id, bool active) async {
     if(SchoolAdminClient.atomicDirectoryWrites){
-      await SchoolAdminClient().request('directorySetStaffActive',{'id':id,'active':active});
+      await _adminRequest('directorySetStaffActive',{'id':id,'active':active});
       return;
     }
-    await _db.collection('staff').doc(id).update({
+    await _collection('staff').doc(id).update({
       'active': active,
       'updatedAt': FieldValue.serverTimestamp(),
     });
@@ -516,7 +523,7 @@ class StaffRepository {
   }) async {
     final id = classSubjectId(subject);
     if (id.isEmpty) throw ArgumentError('Choose a class subject.');
-    final doc = await _db.collection('classes').doc(classId)
+    final doc = await _collection('classes').doc(classId)
         .collection('subjects').doc(id).get();
     if (!doc.exists) {
       throw StateError('First create this subject under Classes → Subjects.');
@@ -549,7 +556,7 @@ class StaffRepository {
     }
     final classIds = subjects.map((item) => item.classId).toSet();
     await _db.runTransaction((tx) async {
-      final staffRef = _db.collection('staff').doc(staffId);
+      final staffRef = _collection('staff').doc(staffId);
       final staffSnapshot = await tx.get(staffRef);
       if (staffSnapshot.data()?['active'] != true ||
           staffSnapshot.data()?['roleType'] != 'teacher') {
@@ -559,14 +566,14 @@ class StaffRepository {
       final classes = <String, DocumentSnapshot<Map<String, dynamic>>>{};
       final links = <String, DocumentSnapshot<Map<String, dynamic>>>{};
       for (final classId in classIds) {
-        classes[classId] = await tx.get(_db.collection('classes').doc(classId));
-        links[classId] = await tx.get(_db.collection('teacher_class_links')
+        classes[classId] = await tx.get(_collection('classes').doc(classId));
+        links[classId] = await tx.get(_collection('teacher_class_links')
             .doc('${staffId}__${classId}'));
       }
 
       final assignments = <String, DocumentSnapshot<Map<String, dynamic>>>{};
       for (final subject in subjects) {
-        final catalog = await tx.get(_db.collection('classes').doc(subject.classId)
+        final catalog = await tx.get(_collection('classes').doc(subject.classId)
             .collection('subjects').doc(subject.id));
         if (catalog.data()?['active'] != true ||
             catalog.data()?['name'] != subject.name) {
@@ -574,7 +581,7 @@ class StaffRepository {
         }
         final id = teacherAssignmentId(staffId, subject.classId, subject.name);
         assignments[id] = await tx.get(
-          _db.collection('teacher_assignments').doc(id));
+          _collection('teacher_assignments').doc(id));
       }
 
       for (final classId in classIds) {
@@ -596,7 +603,7 @@ class StaffRepository {
         for (final subject in subjects.where((s) => s.classId == classId)) {
           ids.add(teacherAssignmentId(staffId, classId, subject.name));
         }
-        tx.set(_db.collection('teacher_class_links')
+        tx.set(_collection('teacher_class_links')
             .doc('${staffId}__${classId}'), {
           'staffId': staffId,
           'classId': classId,
@@ -609,7 +616,7 @@ class StaffRepository {
 
       for (final subject in subjects) {
         final id = teacherAssignmentId(staffId, subject.classId, subject.name);
-        final doc = _db.collection('teacher_assignments').doc(id);
+        final doc = _collection('teacher_assignments').doc(id);
         final fields = <String, dynamic>{
           'subjectId': subject.id,
           'className': _classLabel(classes[subject.classId]!.data() ?? {}),
@@ -635,7 +642,7 @@ class StaffRepository {
     if (id.isEmpty || id.contains('/')) {
       throw ArgumentError('Invalid assignment.');
     }
-    final assignmentRef = _db.collection('teacher_assignments').doc(id);
+    final assignmentRef = _collection('teacher_assignments').doc(id);
     await _db.runTransaction((transaction) async {
       final assignmentSnapshot = await transaction.get(assignmentRef);
       if (!assignmentSnapshot.exists) {
@@ -647,9 +654,9 @@ class StaffRepository {
       if (staffId.isEmpty || classId.isEmpty) {
         throw StateError('Teacher assignment is incomplete.');
       }
-      final staffRef = _db.collection('staff').doc(staffId);
-      final classRef = _db.collection('classes').doc(classId);
-      final classLinkRef = _db.collection('teacher_class_links')
+      final staffRef = _collection('staff').doc(staffId);
+      final classRef = _collection('classes').doc(classId);
+      final classLinkRef = _collection('teacher_class_links')
           .doc('${staffId}__${classId}');
       final classLinkSnapshot = await transaction.get(classLinkRef);
       if (active) {
