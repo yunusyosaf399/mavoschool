@@ -19,7 +19,15 @@ service cloud.firestore {
    allow update: if admin() && resource.data.status == 'pending_review' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','reviewedAt']) && request.resource.data.status in ['approved','rejected'] && request.resource.data.reviewedAt == request.time && (request.resource.data.status == 'rejected' || existsAfter(/databases/$(database)/documents/schools/$(uid)));
   }
   match /schools/{schoolId} {
-   allow get,list: if admin();
+   allow list: if admin();
+   allow get: if admin() || (signed() && resource.data.applicantUid == request.auth.uid && schoolId == request.auth.uid);
+   match /members/{uid} {
+    allow get: if admin() || (signed() && request.auth.uid == uid);
+    allow list: if admin();
+   }
+   match /settings/{settingId} {
+    allow get: if settingId == 'public_profile' && signed() && get(/databases/$(database)/documents/schools/$(schoolId)).data.status == 'active' && get(/databases/$(database)/documents/schools/$(schoolId)).data.applicantUid == request.auth.uid && schoolId == request.auth.uid;
+   }
    allow create: if admin() && request.resource.data.keys().hasOnly(['name','contact','address','email','phone','registrationNumber','schoolType','board','country','province','district','city','website','applicantUid','status','createdAt','updatedAt']) && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 200 && request.resource.data.contact is string && request.resource.data.address is string && request.resource.data.status == 'awaiting_payment' && request.resource.data.createdAt == request.time && request.resource.data.updatedAt == request.time;
    allow update: if admin() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','updatedAt']) && request.resource.data.status in ['awaiting_payment','active','suspended','blocked','archived'] && request.resource.data.updatedAt == request.time;
   }
