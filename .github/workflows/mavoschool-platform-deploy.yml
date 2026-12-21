@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/mavoschool-platform-deploy.yml'
+      - 'firestore.platform.rules'
 permissions:
   contents: read
 jobs:
