@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'tenant_classes.dart';
+import 'tenant_people.dart';
 
 class TenantSchoolHome extends StatefulWidget {
   const TenantSchoolHome({super.key, required this.user, this.schoolId});
@@ -40,7 +41,8 @@ class _TenantSchoolHomeState extends State<TenantSchoolHome> {
           Text(active ? 'Your school is activated. Operational modules are being migrated to the isolated school database.' : 'Operational access is unavailable until your school is active. Contact platform support.'),
           const SizedBox(height: 16),
           ListTile(leading: const Icon(Icons.class_outlined), title: const Text('Classes'), enabled: active, onTap: active ? () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => TenantClasses(schoolId: school.id))) : null),
-          for (final name in ['Students','Staff','Attendance','Fees','Examinations','Documents'])
+          for (final students in [true,false]) ListTile(leading: Icon(students ? Icons.school_outlined : Icons.people_outline), title: Text(students ? 'Students' : 'Staff'), enabled: active, onTap: active ? () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => TenantPeople(schoolId: school.id, students: students))) : null),
+          for (final name in ['Attendance','Fees','Examinations','Documents'])
             ListTile(leading: const Icon(Icons.lock_outline),title: Text(name),subtitle: const Text('Tenant migration pending')),
         ]);
       },
