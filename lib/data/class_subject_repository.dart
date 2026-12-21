@@ -1,4 +1,5 @@
 import 'school_tenant_scope.dart';
+import 'school_admin_client.dart';
 import 'database_usage.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
@@ -48,7 +49,8 @@ class ClassSubjectRepository {
       _collection('classes').doc(classId).collection('subjects');
 
   Stream<List<ClassSubject>> watchSubjects(String classId) => _subjects(classId)
-      .orderBy('nameKey').limit(100).snapshots()
+      .orderBy('nameKey').limit(100).snapshots(includeMetadataChanges:true)
+      .where((s)=>_tenant==null||(!s.metadata.isFromCache&&!s.metadata.hasPendingWrites))
       .map((snap) => snap.docs.map(ClassSubject.fromSnapshot).toList());
 
   Future<void> saveSubject({
@@ -67,6 +69,10 @@ class ClassSubjectRepository {
     }
     if (existingId != null && (existingId.isEmpty || existingId.contains('/'))) {
       throw ArgumentError('Invalid subject.');
+    }
+    if (_tenant != null) {
+      await SchoolAdminClient().request('directorySaveSubject', {'classId':classId,'name':cleanName,'code':code,'description':description,'weeklyPeriods':weeklyPeriods,if(existingId!=null)'existingId':existingId}, _tenant.schoolId);
+      return;
     }
     final classRef = _collection('classes').doc(classId);
     final ref = _subjects(classId).doc(id);
@@ -106,6 +112,10 @@ class ClassSubjectRepository {
   }
 
   Future<void> setSubjectActive(ClassSubject subject, bool active) async {
+    if (_tenant != null) {
+      await SchoolAdminClient().request('directorySetSubjectActive', {'classId':subject.classId,'id':subject.id,'active':active}, _tenant.schoolId);
+      return;
+    }
     final classRef = _collection('classes').doc(subject.classId);
     final ref = _subjects(subject.classId).doc(subject.id);
     await _db.runTransaction((tx) async {
