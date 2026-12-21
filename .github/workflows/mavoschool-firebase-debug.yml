@@ -11,7 +11,7 @@ jobs:
         include:
           - os: ubuntu-latest
             platform: android
-          - os: windows-latest
+          - os: windows-2022
             platform: windows
     runs-on: ${{ matrix.os }}
     steps:
@@ -24,6 +24,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: '3.38.5'
       - name: Prepare Firebase client configuration
         shell: bash
         env:
