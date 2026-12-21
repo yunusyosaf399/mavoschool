@@ -5,6 +5,7 @@ import '../data/school_errors.dart';
 import '../data/class_subject_repository.dart';
 import '../data/school_repository.dart';
 import '../data/staff_repository.dart';
+import '../data/school_tenant_scope.dart';
 import 'staff_registration_page.dart';
 import 'attendance_teacher_assignments_page.dart';
 
@@ -25,8 +26,10 @@ class StaffPage extends StatefulWidget {
     this.onSaveStaff,
     this.onAssignTeacher,
     this.subjectsForClass,
+    this.tenant,
   });
 
+  final SchoolTenantScope? tenant;
   final int initialTab;
   final bool openAddStaff;
   final String role;
@@ -43,8 +46,8 @@ class StaffPage extends StatefulWidget {
 
 class _StaffPageState extends State<StaffPage>
     with SingleTickerProviderStateMixin {
-  late final StaffRepository _repo = StaffRepository();
-  late final SchoolRepository _schoolRepo = SchoolRepository();
+  late final StaffRepository _repo = StaffRepository(tenant:widget.tenant);
+  late final SchoolRepository _schoolRepo = SchoolRepository(tenant:widget.tenant);
   late final TabController _tabs = TabController(length: 2, vsync: this,initialIndex:widget.initialTab.clamp(0,1).toInt(), animationDuration: schoolTabDuration);
   late Stream<List<StaffMember>> _staff;
   late Stream<List<TeacherAssignment>> _assignments;
@@ -131,13 +134,14 @@ class _StaffPageState extends State<StaffPage>
       return;
     }
     final saved = await showDialog<bool>(
+      useRootNavigator: widget.tenant == null,
       context: context,
       builder: (_) => _AssignTeacherDialog(
         teachers: teachers,
         classes: classes,
         initialStaffId: initial?.id,
         subjectsForClass: widget.subjectsForClass ??
-            ClassSubjectRepository().watchSubjects,
+            ClassSubjectRepository(tenant:widget.tenant).watchSubjects,
         onSave: (staffId, subjects) async {
           if (widget.onAssignTeacher != null) {
             for (final subject in subjects) {
@@ -158,6 +162,7 @@ class _StaffPageState extends State<StaffPage>
     if (!_canEdit) return;
     if (!active) {
       final confirmed = await showDialog<bool>(
+      useRootNavigator: widget.tenant == null,
         context: context,
         builder: (context) => AlertDialog(
           title: const Text('Archive staff member?'),
@@ -216,6 +221,7 @@ class _StaffPageState extends State<StaffPage>
 
   Future<void> _showProfile(StaffMember staff) async {
     await showModalBottomSheet<void>(
+      useRootNavigator: widget.tenant == null,
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
@@ -275,7 +281,7 @@ class _StaffPageState extends State<StaffPage>
                        width: double.infinity,
                        child: OutlinedButton.icon(
                          key: const Key('assign_profile_attendance'),
-                         onPressed: () {
+                         onPressed: widget.tenant != null ? null : () {
                            Navigator.pop(context);
                            Navigator.of(this.context).push(
                              MaterialPageRoute(builder: (_) =>
