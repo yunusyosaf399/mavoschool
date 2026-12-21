@@ -17,7 +17,21 @@ function childIds(role,ids){
  if(!Array.isArray(ids)||ids.length>50||new Set(ids).size!==ids.length||ids.some(i=>typeof i!=='string'||!/^ST-\d{4}-\d{4}$/.test(i))||(role!=='parent'&&ids.length))fail('Invalid child links');
  return ids;
 }
-async function accountAction(scope,b,auth,db,stamp){
+async function accountAction(scope,b,auth,db,stamp,createdTarget=null){
+ if(b.action==='directoryCreateAccount'){
+  const email=typeof b.email==='string'?b.email.trim().toLowerCase():'';
+  if(!hasRole(b.role)||!email||email.length>254||!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)||typeof b.password!=='string'||b.password.length<12||b.password.length>128||typeof b.name!=='string'||!b.name.trim()||b.name.trim().length>200)fail('Invalid new account');
+  // Only newly created identities may bypass the pre-existing account email-verification check.
+  let target;
+  try{target=await auth.createUser({email,password:b.password,displayName:b.name.trim(),emailVerified:false});}
+  catch(e){if(e.code==='auth/email-already-exists')fail('This email already has a sign-in account',409);throw e;}
+  try{return await accountAction(scope,{...b,action:'directoryLinkAccount',uid:target.uid},auth,db,stamp,target);}
+  catch(e){
+   // Do not delete a newly created identity after an uncertain database commit.
+   // Without a school link it has no operational access. Reconcile manually.
+   throw new TenantAccessError('Account setup could not be confirmed. Contact support with the new account email. '+(e instanceof TenantAccessError?e.message:''),e instanceof TenantAccessError?e.status:503);
+  }
+ }
  if(b.action==='directoryLinkAccount'){
   // Link a pre-created, verified Auth account; do not take over an existing school account.
   const role=b.role,name=typeof b.name==='string'?b.name.trim():'',email=typeof b.email==='string'?b.email.trim().toLowerCase():'';
@@ -27,7 +41,7 @@ async function accountAction(scope,b,auth,db,stamp){
   if(role==='teacher'&&(typeof b.staffId!=='string'||!/^EMP-\d{4}-\d{4}$/.test(b.staffId)))fail('Select an active teacher');
   if(role!=='teacher'&&b.staffId)fail('Only teachers may link a staff profile');
   let target;try{target=await auth.getUser(b.uid);}catch(_){fail('Authentication account unavailable',404);}
-  if(target.disabled||!target.emailVerified||target.email?.toLowerCase()!==email)fail('Account identity is not verified',403);
+  if(target.disabled||(!target.emailVerified&&createdTarget?.uid!==target.uid)||target.email?.toLowerCase()!==email)fail('Account identity is not verified',403);
   return scope.runTransaction(async(tx,school)=>{
    const link=db.collection('school_links').doc(b.uid),member=school.collection('members').doc(b.uid),user=school.collection('users').doc(b.uid);
    const [l,m,u,admin,application]=await Promise.all([tx.get(link),tx.get(member),tx.get(user),tx.get(db.collection('platform_admins').doc(b.uid)),tx.get(db.collection('school_applications').doc(b.uid))]);
