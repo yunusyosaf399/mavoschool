@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../data/school_tenant_scope.dart';
 import '../data/syllabus_repository.dart';
 import '../data/academic_timetable_repository.dart';
 import '../data/teacher_substitution_repository.dart';
@@ -8,12 +9,13 @@ import '../data/teacher_leave_repository.dart';
 import 'teacher_leave_page.dart';
 
 class TeacherSubstitutionPage extends StatefulWidget{
-  const TeacherSubstitutionPage({super.key,required this.yearId,required this.year});
+  const TeacherSubstitutionPage({super.key,required this.yearId,required this.year,this.tenant});
+  final SchoolTenantScope? tenant;
   final String yearId;final SyllabusData year;
   @override State<TeacherSubstitutionPage> createState()=>_TeacherSubstitutionPageState();
 }
 class _TeacherSubstitutionPageState extends State<TeacherSubstitutionPage>{
-  final _repo=SyllabusRepository();
+  late final _repo=SyllabusRepository(tenant:widget.tenant);
   late final _covers=TeacherSubstitutionRepository(_repo);
   late DateTime _date=_initial();
   TimetableSchedule? _schedule;
@@ -40,9 +42,9 @@ class _TeacherSubstitutionPageState extends State<TeacherSubstitutionPage>{
     setState((){_busy=true;_ready=false;_error=null;});
     try{
       final data=await _covers.load(widget.yearId,_date);
-      final staff=await _repo.list(_repo.db.collection('staff'));
+      final staff=await _repo.list(_repo.collection('staff'));
       final approved=await TeacherLeaveRepository(_repo).approved(syllabusDate(_date));
-      final assignments=await _repo.list(_repo.db.collection('teacher_assignments'));
+      final assignments=await _repo.list(_repo.collection('teacher_assignments'));
       final subjects=<String,Set<String>>{};
       for(final a in assignments.map(TeacherAssignment.fromSnapshot).where((a)=>a.active)){
         subjects.putIfAbsent(a.staffId,()=>{}).add(a.subject.trim().toLowerCase());
@@ -117,7 +119,7 @@ class _TeacherSubstitutionPageState extends State<TeacherSubstitutionPage>{
     if(ok==true&&mounted)await _save(_absent,[..._assigned,...proposed]);
   }
   Future<void> _reviewLeave()async{
-    await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>TeacherLeavePage(reviewer:true,initialDate:_date)));
+    await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>TeacherLeavePage(reviewer:true,initialDate:_date,tenantSchoolId:widget.tenant?.schoolId,accountUid:widget.tenant?.uid)));
     if(mounted)await _load();
   }
   String _label(SyllabusData p)=>syllabusText(p['className'])+' · '+syllabusText(p['subject'])+' · '+timetableClock(p['startMinute'] as int)+'–'+timetableClock(p['endMinute'] as int);

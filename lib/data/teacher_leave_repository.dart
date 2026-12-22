@@ -17,7 +17,7 @@ class TeacherLeaveRepository {
     if(tenantSchoolId!=null&&FirebaseAuth.instance.currentUser?.uid!=accountUid)throw StateError('School session changed.');
     return result;
   }
-  DocumentReference<SyllabusData> day(String date)=>repo.db.collection('teacher_leave_days').doc(date);
+  DocumentReference<SyllabusData> day(String date)=>repo.collection('teacher_leave_days').doc(date);
   CollectionReference<SyllabusData> requests(String date)=>day(date).collection('requests');
   static String dateKey(DateTime date)=>syllabusDate(date);
   static DateTime schoolToday(){

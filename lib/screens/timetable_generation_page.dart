@@ -94,6 +94,7 @@ class _TimetableGenerationPageState extends State<TimetableGenerationPage> {
       final problem=_makeProblem();
       TimetableDraft result;
       if(_useAi){
+        if(widget.repository.repo.tenant!=null)throw StateError('AI generation is not connected for registered schools. Use the local generator.');
         if(!AiVault.owner)throw StateError('AI generation is owner-only. Use the local generator.');
         if(!AiVault.instance.unlocked)throw StateError('Open AI settings above and unlock the vault.');
         final data=AiVault.instance.data;
@@ -126,7 +127,7 @@ class _TimetableGenerationPageState extends State<TimetableGenerationPage> {
     final selected=problem.validate([for(var i=0;i<draft.entries.length;i++)if(_selected.contains(i))draft.entries[i]]);
     final ok=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
       title:const Text('Publish selected periods?'),
-      content:Text('Add '+selected.entries.length.toString()+' teaching periods to the active timetable. Existing periods remain unchanged. '+selected.remaining.toString()+' requested periods will remain unscheduled. Saving uses individual versioned writes; if another user changes the timetable, publishing stops.'),
+      content:Text('Add '+selected.entries.length.toString()+' teaching periods to the active timetable. Existing periods remain unchanged. '+selected.remaining.toString()+' requested periods will remain unscheduled. Saving uses versioned writes; registered schools publish in atomic batches of up to 200 periods. If another user changes the timetable, publishing stops.'),
       actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Review')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Publish'))]));
     if(ok!=true||!mounted)return;
     setState((){_busy=true;_saved=0;_error=null;_stage='Publishing…';});
@@ -166,9 +167,9 @@ class _TimetableGenerationPageState extends State<TimetableGenerationPage> {
       appBar:AppBar(title:Text('Generate '+(daily?'daily':'weekly')+' timetable',style:TextStyle(fontSize:compact?17:21))),
       body:ListView(padding:EdgeInsets.all(compact?10:16),children:[
         Text('Choose generation method',style:Theme.of(context).textTheme.titleMedium),
-        RadioGroup<bool>(groupValue:_useAi,onChanged:(v){if(enabled&&v!=null)_changed(()=>_useAi=v);},child:Column(children:[
+        RadioGroup<bool>(groupValue:_useAi,onChanged:(v){if(enabled&&v!=null&&(widget.repository.repo.tenant==null||!v))_changed(()=>_useAi=v);},child:Column(children:[
           const RadioListTile<bool>(value:false,dense:true,title:Text('Automatic local generator'),subtitle:Text('No AI key, API charge or internet generation required.')),
-          const RadioListTile<bool>(value:true,dense:true,title:Text('AI-assisted generator'),subtitle:Text('Uses the configured AI provider and validates the returned timetable.')),
+          if(widget.repository.repo.tenant==null)const RadioListTile<bool>(value:true,dense:true,title:Text('AI-assisted generator'),subtitle:Text('Uses the configured AI provider and validates the returned timetable.')),
         ])),
         if(_useAi)...[
           if(!AiVault.owner)const Text('AI credentials are owner-only. Use the local generator.'),

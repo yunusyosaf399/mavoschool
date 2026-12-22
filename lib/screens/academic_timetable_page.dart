@@ -1,4 +1,8 @@
 import 'package:flutter/material.dart';
+import 'dart:typed_data';
+import '../data/school_tenant_scope.dart';
+import '../data/school_print_identity.dart';
+import '../data/admission_storage.dart';
 import '../data/syllabus_repository.dart';
 import '../data/staff_repository.dart';
 import '../data/academic_timetable_repository.dart';
@@ -12,12 +16,13 @@ import 'teacher_substitution_page.dart';
 
 const _days=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
 class AcademicTimetablePage extends StatefulWidget{
-  const AcademicTimetablePage({super.key,required this.yearId,required this.year,required this.role,this.staffId='',this.classId='',this.teacherName=''});
+  const AcademicTimetablePage({super.key,required this.yearId,required this.year,required this.role,this.staffId='',this.classId='',this.teacherName='',this.tenant});
+  final SchoolTenantScope? tenant;
   final String yearId,role,staffId,classId,teacherName;final SyllabusData year;
   @override State<AcademicTimetablePage> createState()=>_AcademicTimetablePageState();
 }
 class _AcademicTimetablePageState extends State<AcademicTimetablePage>{
-  final repo=SyllabusRepository();
+  late final repo=SyllabusRepository(tenant:widget.tenant);
   late final timetable=AcademicTimetableRepository(repo);
   bool get admin=>widget.role=='owner'||widget.role=='principal';
   bool get editable=>admin&&widget.year['status']!='archived';
@@ -44,10 +49,10 @@ class _AcademicTimetablePageState extends State<AcademicTimetablePage>{
     if((await timetable.active(widget.yearId))?.id!=schedule?.id){rows=[];throw StateError('Timetable changed. Refresh.');}
     if(admin){
       archived=await timetable.archives(widget.yearId);
-      final docs=await repo.list(repo.db.collection('staff'));
+      final docs=await repo.list(repo.collection('staff'));
       staff={for(final d in docs)d.id:StaffMember.fromSnapshot(d)};
       if(editable){
-        assignments=(await repo.list(repo.db.collection('teacher_assignments'))).map(TeacherAssignment.fromSnapshot)
+        assignments=(await repo.list(repo.collection('teacher_assignments'))).map(TeacherAssignment.fromSnapshot)
           .where((a)=>a.active&&a.subjectId.isNotEmpty&&staff[a.staffId]?.active==true&&staff[a.staffId]?.isTeacher==true).toList()
           ..sort((a,b){final c=a.className.compareTo(b.className);return c!=0?c:a.subject.compareTo(b.subject);});
       }
@@ -91,6 +96,7 @@ class _AcademicTimetablePageState extends State<AcademicTimetablePage>{
     });
   }
   Future<void> _archiveSchedule({bool delete=false,TimetableSchedule? target})async{
+    if(delete&&widget.tenant!=null)return;
     final current=target??schedule;
     if(current==null)return;
     final ok=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
@@ -147,7 +153,10 @@ class _AcademicTimetablePageState extends State<AcademicTimetablePage>{
       final staffNames=<String,String>{for(final doc in selected)syllabusText(doc.data()?['staffId']):_pdfTeacherName(syllabusText(doc.data()?['staffId']))};
       final teacherReport=widget.role=='teacher'||teacherFilter.isNotEmpty;
       final scope=widget.role=='teacher'?_teacherLabel(widget.staffId):teacherFilter.isNotEmpty?_teacherLabel(teacherFilter):'';
-      final bytes=await AcademicPrintDocuments.timetable(selected.map((d)=>d.data()!).toList(),widget.year,teacherNames:staffNames,scope:scope,groupByClass:!teacherReport,schedule:config);
+      RegisteredPrintIdentity? branding;Uint8List? logo;
+      final tenant=widget.tenant;
+      if(tenant!=null){final verified=await SchoolTenantScope.verifyOwner(schoolId:tenant.schoolId);if(verified.uid!=tenant.uid)throw StateError('School session changed.');branding=RegisteredPrintIdentity.fromData(await verified.registeredIdentity());final storage=AdmissionStorage(tenant:verified);try{logo=await storage.downloadSchoolLogoIfPresent();}finally{storage.close();}}
+      final bytes=await AcademicPrintDocuments.timetable(selected.map((d)=>d.data()!).toList(),widget.year,teacherNames:staffNames,scope:scope,groupByClass:!teacherReport,schedule:config,branding:branding,registeredLogo:logo);
       if(!mounted)return;
       await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>SchoolPrintWizard(bytes:bytes,name:config.label+' - '+syllabusText(widget.year['title']))));
     });
@@ -251,9 +260,9 @@ class _AcademicTimetablePageState extends State<AcademicTimetablePage>{
       if(admin&&config!=null&&!canCreate&&editable)PopupMenuButton<String>(tooltip:'Manage timetable',enabled:!busy,onSelected:(v){
         if(v=='archive')_archiveSchedule();
         if(v=='delete')_archiveSchedule(delete:true);
-      },itemBuilder:(_)=>const [
-        PopupMenuItem(value:'archive',child:ListTile(dense:true,leading:Icon(Icons.archive_outlined),title:Text('Archive timetable'))),
-        PopupMenuItem(value:'delete',child:ListTile(dense:true,leading:Icon(Icons.delete_outline),title:Text('Delete timetable'))),
+      },itemBuilder:(_)=>[
+        const PopupMenuItem(value:'archive',child:ListTile(dense:true,leading:Icon(Icons.archive_outlined),title:Text('Archive timetable'))),
+        if(widget.tenant==null)const PopupMenuItem(value:'delete',child:ListTile(dense:true,leading:Icon(Icons.delete_outline),title:Text('Delete timetable'))),
       ]),
     ]),body:SafeArea(child:Column(children:[
       if(busy)const LinearProgressIndicator(),
@@ -274,7 +283,7 @@ class _AcademicTimetablePageState extends State<AcademicTimetablePage>{
                 FilledButton.icon(style:buttonStyle,onPressed:busy?null:_generate,icon:const Icon(Icons.auto_awesome),label:const Text('Generate')),
                 OutlinedButton.icon(style:buttonStyle,onPressed:busy||assignments.isEmpty?null:()=>_edit(),icon:const Icon(Icons.add),label:const Text('Add period')),
               ],
-              if(widget.role=='owner'&&editable&&hasRows)OutlinedButton.icon(style:buttonStyle,onPressed:busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>TeacherSubstitutionPage(yearId:widget.yearId,year:widget.year))),icon:const Icon(Icons.swap_horiz),label:const Text('Substitutions')),
+              if(widget.role=='owner'&&editable&&hasRows)OutlinedButton.icon(style:buttonStyle,onPressed:busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>TeacherSubstitutionPage(yearId:widget.yearId,year:widget.year,tenant:widget.tenant))),icon:const Icon(Icons.swap_horiz),label:const Text('Substitutions')),
               if(widget.role=='teacher')OutlinedButton.icon(style:buttonStyle,onPressed:busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>MySubstitutionsPage(yearId:widget.yearId,staffId:widget.staffId))),icon:const Icon(Icons.swap_horiz),label:const Text('My substitutions')),
               if(hasRows)...[
                 OutlinedButton.icon(style:buttonStyle,onPressed:busy||visible.isEmpty?null:_fullScreen,icon:const Icon(Icons.fullscreen),label:const Text('Full screen')),
@@ -323,7 +332,7 @@ class _AcademicTimetablePageState extends State<AcademicTimetablePage>{
             for(final item in archived)ListTile(dense:true,title:Text(item.label+' · '+(item.id=='legacy'?'Original':item.id.substring(0,6))),
               subtitle:Text(item.recurrence),trailing:Wrap(spacing:0,children:[
                 IconButton(tooltip:'Print archive',onPressed:busy?null:()=>_print(all:true,archive:item),icon:const Icon(Icons.picture_as_pdf_outlined)),
-                if(editable)IconButton(tooltip:'Delete archive',onPressed:busy?null:()=>_archiveSchedule(delete:true,target:item),icon:const Icon(Icons.delete_outline)),
+                if(editable&&widget.tenant==null)IconButton(tooltip:'Delete archive',onPressed:busy?null:()=>_archiveSchedule(delete:true,target:item),icon:const Icon(Icons.delete_outline)),
               ])),
           ])),
         ],

@@ -75,6 +75,7 @@ class AcademicTimetableRepository{
   /// Legacy weekly timetables are left untouched until explicitly archived.
   /// A missing pointer means legacy; an empty pointer means no active schedule.
   Future<void> archive(String year,TimetableSchedule schedule)async{
+    if(repo.tenant!=null){await repo.timetableRequest('timetableArchive',{'yearId':year,'scheduleId':schedule.id});return;}
     final state=_state(year),meta=_schedule(year,schedule.id);
     await repo.db.runTransaction((tx)async{
       final pointer=await tx.get(state),current=await tx.get(meta);
@@ -91,6 +92,11 @@ class AcademicTimetableRepository{
 
   Future<TimetableSchedule> create(String year,{required String mode,required Set<int> days,required int fridayEnd})async{
     if(!['daily','weekly'].contains(mode)||days.isEmpty||days.any((d)=>d<1||d>7)||fridayEnd<0||fridayEnd>1440)throw ArgumentError('Choose valid timetable settings.');
+    if(repo.tenant!=null){
+      final id=_schedules(year).doc().id;
+      await repo.timetableRequest('timetableCreate',{'yearId':year,'scheduleId':id,'value':{'mode':mode,'days':days.toList().sortedDays,'fridayEnd':fridayEnd}});
+      return TimetableSchedule(id:id,mode:mode,status:'active',days:days,fridayEnd:fridayEnd);
+    }
     // Initialize an empty legacy timetable only; populated legacy schedules
     // require explicit archive confirmation before another mode is created.
     final previous=await active(year);
@@ -124,6 +130,7 @@ class AcademicTimetableRepository{
   /// Delete only archived timetable periods, not students, academic records
   /// or other schedules. Keep a tiny deleted tombstone for audit and retry.
   Future<int> deleteArchived(String year,TimetableSchedule schedule,{void Function(int)? onDeleted})async{
+    if(repo.tenant!=null)throw StateError('Permanent timetable deletion is not enabled for registered schools.');
     final meta=_schedule(year,schedule.id);
     final record=await repo.get(meta);
     if(!['archived','deleted'].contains(record.data()?['status']))throw StateError('Archive the timetable before deletion.');
@@ -159,6 +166,11 @@ class AcademicTimetableRepository{
   Future<void> save(String year,SyllabusData value,{SyllabusRecord? original,TimetableSchedule? schedule})async{
     final active=await _requireActive(year,schedule);
     _validateEntry(active,value);
+    if(repo.tenant!=null){
+      final ref=original?.reference??entries(year,id:active.id).doc();
+      if(ref.parent.path!=entries(year,id:active.id).path)throw StateError('Period belongs to another timetable.');
+      await repo.timetableRequest('timetableSave',{'yearId':year,'scheduleId':active.id,'itemId':ref.id,'expectedUpdatedAt':SyllabusRepository.version(original?.data()?['updatedAt']),'value':value});return;
+    }
     final lock=_lock(year,active.id);
     final rev=(await repo.get(lock)).data()?['revision'] as int? ?? 0;
     final existing=await load(year);
@@ -182,6 +194,17 @@ class AcademicTimetableRepository{
     required int expectedRevision,TimetableSchedule? schedule,void Function(int)? onSaved,
   })async{
     final active=await _requireActive(year,schedule);
+    if(repo.tenant!=null){
+      if(additions.isEmpty)return 0;
+      // Each bounded batch is atomic; a conflict stops subsequent batches.
+      var saved=0;
+      for(var i=0;i<additions.length;i+=200){
+        final batch=additions.skip(i).take(200).toList();
+        final result=await repo.timetableRequest('timetableAddDraft',{'yearId':year,'scheduleId':active.id,'expectedRevision':expectedRevision+saved,'entries':[for(final value in batch){'id':entries(year,id:active.id).doc().id,'value':value}]});
+        saved+=result['saved'] as int;onSaved?.call(saved);
+      }
+      return saved;
+    }
     final lock=_lock(year,active.id);
     if(await revision(year,schedule:active)!=expectedRevision)throw StateError('Timetable changed. Refresh and generate a new preview.');
     final existing=(await load(year)).map((d)=>d.data()!).toList();
@@ -212,6 +235,7 @@ class AcademicTimetableRepository{
   Future<void> remove(String year,SyllabusRecord original,{TimetableSchedule? schedule})async{
     final active=await _requireActive(year,schedule);
     if(original.reference.parent.path!=entries(year,id:active.id).path)throw StateError('Period belongs to another timetable.');
+    if(repo.tenant!=null){await repo.timetableRequest('timetableRemove',{'yearId':year,'scheduleId':active.id,'itemId':original.id,'expectedUpdatedAt':SyllabusRepository.version(original.data()?['updatedAt'])});return;}
     final lock=_lock(year,active.id);
     await repo.db.runTransaction((tx)async{
       await _ensureActive(tx,year,active);

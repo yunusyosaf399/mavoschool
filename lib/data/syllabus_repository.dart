@@ -70,6 +70,10 @@ class SyllabusRepository{
     if(auth.currentUser?.uid!=t.uid)throw StateError('School session changed.');
     return result;
   }
+  Future<SyllabusData> timetableRequest(String action,SyllabusData data){
+    if(tenant==null||!SchoolTenantScope.timetableEnabled||!action.startsWith('timetable'))throw StateError('School timetable access unavailable.');
+    return _request(action,data);
+  }
   SyllabusData _planKeys(DocumentReference<SyllabusData> ref){
     final p=ref.path.split('/'),t=tenant!;
     if(p.length!=8||p[0]!='schools'||p[1]!=t.schoolId||p[2]!='syllabus_classes'||p[4]!='years'||p[6]!='plans')throw StateError('Invalid school curriculum reference.');

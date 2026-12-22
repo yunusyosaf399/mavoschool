@@ -40,7 +40,7 @@ class _SyllabusCapacityPageState extends State<SyllabusCapacityPage>{
     terms=(await widget.repo.list(year.collection('term_dates'))).map((d)=>d.data()).toList();
     closures=(await widget.repo.list(year.collection('closures'))).map((d)=>d.data()).toList();
     examDates.addAll(widget.linked.where((p)=>p['kind']=='term').map((p)=>syllabusText(p['date'])));
-    if(widget.admin){try{
+    if(widget.admin&&widget.repo.tenant==null){try{
       final docs=await widget.repo.list(widget.repo.db.collection('examinations').where('classId',isEqualTo:widget.plan['classId']));
       examDates.addAll(docs.where((d)=>(d.data()['kind']??'term')=='term'&&(d.data()['active']==true||d.data()['resultStatus']=='released')).map((d)=>syllabusText(d.data()['examDate'])));
       allClassDates=true;
@@ -61,7 +61,7 @@ class _SyllabusCapacityPageState extends State<SyllabusCapacityPage>{
       }
     }catch(_){exact=false;}
     try{
-      final d=(await widget.repo.get(widget.repo.db.collection('classes').doc(syllabusText(widget.plan['classId']))
+      final d=(await widget.repo.get(widget.repo.collection('classes').doc(syllabusText(widget.plan['classId']))
         .collection('subjects').doc(syllabusText(widget.plan['subjectId'])))).data();
       if(mounted)weekly.text=syllabusText(d?['weeklyPeriods']);
     }catch(_){/* The user can enter weekly periods if catalog access is disabled. */}

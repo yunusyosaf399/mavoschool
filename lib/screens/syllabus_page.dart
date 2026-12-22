@@ -204,7 +204,7 @@ class _SyllabusPageState extends State<SyllabusPage>{
       if(widget.role=='parent')(label:'Previous enrollment syllabuses',icon:Icons.history,action:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>_ParentSyllabusHistory(repo:_repo,studentId:widget.studentId)))),
     ];
     Widget actions()=>Wrap(spacing:6,runSpacing:4,crossAxisAlignment:WrapCrossAlignment.center,children:[
-      if(widget.tenant==null&&year!=null)FilledButton.tonalIcon(style:buttonStyle,onPressed:busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>AcademicTimetablePage(yearId:y!,year:year!,role:widget.role,staffId:widget.staffId,classId:c??''))),icon:const Icon(Icons.view_week_outlined),label:const Text('Timetable')),
+      if((widget.tenant==null||SchoolTenantScope.timetableEnabled)&&year!=null)FilledButton.tonalIcon(style:buttonStyle,onPressed:busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>AcademicTimetablePage(yearId:y!,year:year!,role:widget.role,staffId:widget.staffId,classId:c??'',tenant:widget.tenant))),icon:const Icon(Icons.view_week_outlined),label:const Text('Timetable')),
       if(year!=null)OutlinedButton.icon(style:buttonStyle,onPressed:busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>SyllabusTermCalendar(yearId:y!,year:year!,role:widget.role,tenant:widget.tenant))),icon:const Icon(Icons.calendar_month),label:const Text('Term dates & exams')),
       if(admin&&years.isEmpty)FilledButton.icon(style:buttonStyle,onPressed:busy?null:()=>_year(),icon:const Icon(Icons.add),label:const Text('New year')),
       PopupMenuButton<int>(tooltip:'More planning actions',enabled:!busy,onSelected:(i)=>menu[i].action(),
@@ -643,7 +643,7 @@ class _PlanPageState extends State<_PlanPage>{
     final today=syllabusDate(DateTime.now());
     return ListView(padding:const EdgeInsets.all(16),children:[
       const Text('Monthly teaching plan',style:TextStyle(fontWeight:FontWeight.bold)),
-      if(widget.repo.tenant==null&&progressAccess)OutlinedButton.icon(onPressed:busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>SyllabusCapacityPage(repo:widget.repo,plan:plan,year:widget.year,done:done,partial:partial,linked:linked,admin:widget.admin,staffId:widget.staffId))),icon:const Icon(Icons.calculate_outlined),label:const Text('Teaching capacity')),
+      if((widget.repo.tenant==null||SchoolTenantScope.timetableEnabled)&&progressAccess)OutlinedButton.icon(onPressed:busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>SyllabusCapacityPage(repo:widget.repo,plan:plan,year:widget.year,done:done,partial:partial,linked:linked,admin:widget.admin,staffId:widget.staffId))),icon:const Icon(Icons.calculate_outlined),label:const Text('Teaching capacity')),
       const SizedBox(height:8),
       for(final month in months)Card(child:ExpansionTile(
         initiallyExpanded:true,

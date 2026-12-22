@@ -38,14 +38,14 @@ class AcademicPrintDocuments{
   /// from the caller. Wide schedules are split into consecutive slot bands,
   /// repeating the class column only for unusually wide schedules.
   static Future<Uint8List> timetable(List<SyllabusData> periods,SyllabusData year,{
-    Map<String,String> teacherNames=const {},String scope='',bool groupByClass=true,TimetableSchedule schedule=TimetableSchedule.legacy,
+    Map<String,String> teacherNames=const {},String scope='',bool groupByClass=true,TimetableSchedule schedule=TimetableSchedule.legacy,RegisteredPrintIdentity? branding,Uint8List? registeredLogo,
   })async{
     if(periods.isEmpty)throw ArgumentError('No published timetable periods to print.');
-    return compute(_renderTimetable,(periods:periods,year:year,teacherNames:teacherNames,scope:scope,schedule:schedule,assets:await SchoolPrintAssets.standard()),debugLabel:'school-timetable');
+    return compute(_renderTimetable,(periods:periods,year:year,teacherNames:teacherNames,scope:scope,schedule:schedule,assets:await SchoolPrintAssets.standard(),branding:branding,registeredLogo:registeredLogo),debugLabel:'school-timetable');
   }
-  static Future<Uint8List> _renderTimetable(({List<SyllabusData> periods,SyllabusData year,Map<String,String> teacherNames,String scope,TimetableSchedule schedule,_AcademicPrintAssets assets}) input)async{
-    final (periods:periods,year:year,teacherNames:teacherNames,scope:scope,schedule:schedule,assets:assets)=input;
-    final setup=_setup(assets),doc=setup.$1,logo=setup.$2;
+  static Future<Uint8List> _renderTimetable(({List<SyllabusData> periods,SyllabusData year,Map<String,String> teacherNames,String scope,TimetableSchedule schedule,_AcademicPrintAssets assets,RegisteredPrintIdentity? branding,Uint8List? registeredLogo}) input)async{
+    final (periods:periods,year:year,teacherNames:teacherNames,scope:scope,schedule:schedule,assets:assets,branding:branding,registeredLogo:registeredLogo)=input;
+    final setup=_setup(assets),doc=setup.$1,logo=branding==null?setup.$2:registeredLogo==null?null:pw.MemoryImage(registeredLogo);
     // The Friday cutoff is annotated in the repeating daily grid instead
     // of printing a second copy of the same timetable.
     final days=schedule.daily?<int>[0]:TimetableMatrix.days(periods,schedule);
@@ -66,11 +66,11 @@ class AcademicPrintDocuments{
         doc.addPage(pw.MultiPage(pageFormat:PdfPageFormat.a4.landscape,margin:const pw.EdgeInsets.all(15),maxPages:100,
           header:(_)=>pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
             pw.Row(crossAxisAlignment:pw.CrossAxisAlignment.center,children:[
-              pw.Image(logo,width:34,height:34),pw.SizedBox(width:8),
+              if(logo!=null)...[pw.Image(logo,width:34,height:34,fit:pw.BoxFit.contain),pw.SizedBox(width:8)],
               pw.Expanded(child:pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
-                pw.Text(SchoolPrintIdentity.name,style:pw.TextStyle(fontSize:15,fontWeight:pw.FontWeight.bold,color:navy)),
-                pw.Text(SchoolPrintIdentity.address+'  |  '+SchoolPrintIdentity.phones,style:const pw.TextStyle(fontSize:8)),
-                pw.Text(SchoolPrintIdentity.email,style:const pw.TextStyle(fontSize:8)),
+                pw.Text(branding?.name??SchoolPrintIdentity.name,style:pw.TextStyle(fontSize:15,fontWeight:pw.FontWeight.bold,color:navy)),
+                pw.Text(branding==null?SchoolPrintIdentity.address+'  |  '+SchoolPrintIdentity.phones:[branding.address,branding.phones].where((s)=>s.isNotEmpty).join(' | '),style:const pw.TextStyle(fontSize:8)),
+                pw.Text(branding?.email??SchoolPrintIdentity.email,style:const pw.TextStyle(fontSize:8)),
               ])),
               pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.end,children:[
                 pw.Text(schedule.label,style:pw.TextStyle(fontSize:12,fontWeight:pw.FontWeight.bold,color:navy)),

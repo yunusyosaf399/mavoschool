@@ -68,6 +68,10 @@ class TeacherSubstitutionRepository{
   Future<void> save(String year,DateTime date,TimetableSchedule schedule,int timetableRevision,
     int expected,Set<String> absent,List<SyllabusData> covers,{Set<String>? expectedApproved})async{
     if(absent.length>100||covers.length>100)throw StateError('Daily coverage limit is 100.');
+    if(repo.tenant!=null){
+      if(expectedApproved==null)throw StateError('Refresh approved leave first.');
+      await repo.timetableRequest('timetableSaveCoverage',{'yearId':year,'scheduleId':schedule.id,'date':syllabusDate(date),'timetableRevision':timetableRevision,'expectedRevision':expected,'absent':absent.toList(),'covers':covers,'expectedApproved':expectedApproved.toList()});return;
+    }
     final account=repo.uid,dateKey=syllabusDate(date),ref=day(year,dateKey);
     await repo.db.runTransaction((tx)async{
       final y=await tx.get(repo.years.doc(year));
