@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../data/school_tenant_scope.dart';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
@@ -7,7 +8,8 @@ import '../data/examination_repository.dart';
 import '../data/school_errors.dart';
 
 class ExamTermOverview extends StatefulWidget {
-  const ExamTermOverview({super.key,this.onOpen,this.onAddClass,this.onClose,this.onHoliday,this.compact=false,this.showEmpty=false});
+  const ExamTermOverview({super.key,this.onOpen,this.onAddClass,this.onClose,this.onHoliday,this.compact=false,this.showEmpty=false,this.tenant});
+  final SchoolTenantScope? tenant;
   final bool showEmpty;
   final VoidCallback? onOpen,onAddClass;
   final ValueChanged<String>? onClose,onHoliday;
@@ -17,7 +19,7 @@ class ExamTermOverview extends StatefulWidget {
 }
 class _ExamTermOverviewState extends State<ExamTermOverview> {
   late final _db=FirebaseFirestore.instance;
-  late final _control=_db.collection('exam_term_control').doc('current').snapshots();
+  late final _control=(widget.tenant?.collection('exam_term_control')??_db.collection('exam_term_control')).doc('current').snapshots(includeMetadataChanges:widget.tenant!=null).where((s)=>widget.tenant==null||(!s.metadata.isFromCache&&!s.metadata.hasPendingWrites));
   @override
   Widget build(BuildContext context)=>StreamBuilder<DocumentSnapshot<Map<String,dynamic>>>(
     stream:_control,builder:(context,snapshot) {
@@ -38,8 +40,8 @@ class _CycleCard extends StatefulWidget {
 }
 class _CycleCardState extends State<_CycleCard> {
   late final _db=FirebaseFirestore.instance;
-  late final _cycle=_db.collection('exam_term_cycles').doc(widget.id).snapshots();
-  late final _papers=_db.collection('examinations').where('cycleId',isEqualTo:widget.id).snapshots();
+  late final _cycle=(widget.config.tenant?.collection('exam_term_cycles')??_db.collection('exam_term_cycles')).doc(widget.id).snapshots(includeMetadataChanges:widget.config.tenant!=null).where((s)=>widget.config.tenant==null||(!s.metadata.isFromCache&&!s.metadata.hasPendingWrites));
+  late final _papers=(widget.config.tenant?.collection('examinations')??_db.collection('examinations')).where('cycleId',isEqualTo:widget.id).snapshots(includeMetadataChanges:widget.config.tenant!=null).where((s)=>widget.config.tenant==null||(!s.metadata.isFromCache&&!s.metadata.hasPendingWrites));
   Timer? _clock;
   @override
   void initState(){

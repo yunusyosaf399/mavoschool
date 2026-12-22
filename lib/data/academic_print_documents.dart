@@ -158,13 +158,13 @@ class AcademicPrintDocuments{
       ]));
     return doc.save();
   }
-  static Future<Uint8List> dateSheet(List<SyllabusData> papers)async{
+  static Future<Uint8List> dateSheet(List<SyllabusData> papers,{RegisteredPrintIdentity? branding,Uint8List? registeredLogo})async{
     if(papers.isEmpty)throw ArgumentError('No published papers to print.');
-    return compute(_renderDateSheet,(papers:papers,assets:await SchoolPrintAssets.standard()),debugLabel:'school-date-sheet');
+    return compute(_renderDateSheet,(papers:papers,assets:await SchoolPrintAssets.standard(),branding:branding,registeredLogo:registeredLogo),debugLabel:'school-date-sheet');
   }
-  static Future<Uint8List> _renderDateSheet(({List<SyllabusData> papers,_AcademicPrintAssets assets}) input)async{
+  static Future<Uint8List> _renderDateSheet(({List<SyllabusData> papers,_AcademicPrintAssets assets,RegisteredPrintIdentity? branding,Uint8List? registeredLogo}) input)async{
     final papers=input.papers;
-    final setup=_setup(input.assets),doc=setup.$1,logo=setup.$2;
+    final setup=_setup(input.assets),doc=setup.$1,logo=input.branding==null?setup.$2:input.registeredLogo==null?null:pw.MemoryImage(input.registeredLogo!);
     final sorted=[...papers]..sort((a,b){
       final klass=syllabusText(a['className']??a['classId']).compareTo(syllabusText(b['className']??b['classId']));
       return klass!=0?klass:syllabusText(a['examDate']).compareTo(syllabusText(b['examDate']));
@@ -175,7 +175,7 @@ class AcademicPrintDocuments{
     for(final group in groups.entries){
       final range=scheduledExamDates(group.value.map((p)=>syllabusText(p['examDate'])));
       doc.addPage(pw.MultiPage(pageFormat:PdfPageFormat.a4,margin:const pw.EdgeInsets.all(32),maxPages:100,
-        header:(_)=>_header(logo,title,group.key+' | '+(range==null?'Date sheet':range.$1+' – '+range.$2)),
+        header:(_)=>_header(logo,title,group.key+' | '+(range==null?'Date sheet':range.$1+' – '+range.$2),branding:input.branding),
         footer:_footer,build:(_)=>[
           pw.TableHelper.fromTextArray(
             headers:['Date','Subject / Paper','Time (PKT)','Marks'],

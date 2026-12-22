@@ -222,6 +222,14 @@ class ExaminationRepository {
   FirebaseFirestore get db=>tenant==null?_db:throw StateError('Legacy examination database unavailable for registered schools.');
   final FirebaseAuth _auth;
   bool parentSyncPending=false;
+  CollectionReference<Map<String,dynamic>> collection(String name)=>tenant?.collection(name)??_db.collection(name);
+  static String? examVersion(Timestamp? t){if(t==null)return null;final second=DateTime.fromMillisecondsSinceEpoch(t.seconds*1000,isUtc:true).toIso8601String().split('.').first;return '$second.${t.nanoseconds.toString().padLeft(9,'0')}Z';}
+  Future<Map<String,dynamic>> examRequest(String action,Map<String,dynamic> body)async{
+    final t=tenant!;
+    if(!SchoolTenantScope.examsEnabled||_auth.currentUser?.uid!=t.uid)throw StateError('School examination access unavailable.');
+    final result=await SchoolAdminClient().request(action,body,t.schoolId);
+    if(_auth.currentUser?.uid!=t.uid)throw StateError('School session changed.');return result;
+  }
   Future<void> syncParentPaper(String id)async{
     try{await ParentPortalRepository.syncPaper(db,id);}catch(_){parentSyncPending=true;}
   }
@@ -229,10 +237,10 @@ class ExaminationRepository {
     try{await ParentPortalRepository.syncCycle(db,id);}catch(_){parentSyncPending=true;}
   }
 
-  DocumentReference<Map<String,dynamic>> get termControl => db.collection('exam_term_control').doc('current');
-  CollectionReference<Map<String,dynamic>> get terms => db.collection('exam_term_cycles');
+  DocumentReference<Map<String,dynamic>> get termControl => collection('exam_term_control').doc('current');
+  CollectionReference<Map<String,dynamic>> get terms => collection('exam_term_cycles');
 
-  CollectionReference<Map<String,dynamic>> get termDrafts => db.collection('exam_term_drafts');
+  CollectionReference<Map<String,dynamic>> get termDrafts => collection('exam_term_drafts');
 
   Future<List<Map<String,dynamic>>> loadTermDrafts()async{
     final snapshot=await termDrafts.get(const GetOptions(source:Source.server)).timeout(const Duration(seconds:20));
@@ -245,6 +253,7 @@ class ExaminationRepository {
     if(!examTerms.contains(term)||year<2000||year>2100)throw ArgumentError('Invalid examination term.');
     final uid=_auth.currentUser?.uid??(throw StateError('Sign in again.'));
     final id=termCycleId(year,term),ref=termDrafts.doc(termCycleId(year,term));
+    if(tenant!=null){final saved=await examRequest('examSaveDraft',{'year':year,'category':term,'value':data,'expectedUpdatedAt':examVersion(expectedUpdate)});return {...data,'id':id,'updatedAt':Timestamp(saved['seconds'] as int,saved['nanoseconds'] as int)};}
     final editId=termDrafts.doc().id;
     await db.runTransaction((tx)async{
       final existing=await tx.get(ref);
@@ -268,6 +277,7 @@ class ExaminationRepository {
   }
 
   Future<void> discardTermDraft(String id,Timestamp? expected)async{
+    if(tenant!=null){final parts=id.split('_');final year=int.tryParse(parts.first);final term=const {'first':'First Term','mid':'Mid Term','final':'Final Term'}[parts.last];if(year==null||term==null)throw ArgumentError('Invalid term');await examRequest('examDiscardDraft',{'year':year,'category':term,'expectedUpdatedAt':examVersion(expected)});return;}
     final ref=termDrafts.doc(id);
     await db.runTransaction((tx)async{
       final old=await tx.get(ref);
@@ -297,6 +307,11 @@ class ExaminationRepository {
     if (error != null) throw ArgumentError(error);
     final user = _auth.currentUser;
     if (user == null) throw StateError('Sign in again.');
+    if(tenant!=null){
+      var year=academicYear??start.year;
+      if(kind=='test'){final years=await collection('academic_years').get(const GetOptions(source:Source.server));final matches=years.docs.where((r){final d=r.data();return d['status']=='active'&&(d['start'] as String).compareTo(examDateKey(start))<=0&&(d['end'] as String).compareTo(examDateKey(end))>=0;}).toList();if(matches.length!=1)throw StateError('Choose a date in the active academic year.');year=academicSessionStart(matches.single.data()['title'] as String)??year;}
+      await examRequest('examPublish',{'kind':kind,'category':category,'title':title,'year':year,'startDate':examDateKey(start),'endDate':examDateKey(end),'activeCycleId':activeCycleId,'plannedClassIds':plannedClassIds,'excludedDates':excludedDates,'skipSunday':skipSunday,'expectedUpdatedAt':examVersion(draftUpdatedAt),'papers':[for(final p in papers){'assignmentId':p.assignment.id,'date':examDateKey(p.date),'type':p.type,'maxMarks':p.maxMarks,'durationMinutes':p.durationMinutes,'startMinute':p.startMinute,'instructions':p.instructions,'syllabusCoverage':p.syllabusCoverage}]});return;
+    }
     final exams = db.collection('examinations');
     final sessionId = exams.doc().id;
     final refs = kind=='test'
@@ -442,6 +457,7 @@ class ExaminationRepository {
   }
 
   Future<void> setTermResult(String examId,{required bool release}) async {
+    if(tenant!=null){await examRequest('examSetResult',{'examId':examId,'release':release});return;}
     final paperRef=db.collection('examinations').doc(examId);
     await db.runTransaction((tx) async {
       final paper=(await tx.get(paperRef)).data();
@@ -469,6 +485,7 @@ class ExaminationRepository {
   }
 
   Future<void> closeTerm(String id) async {
+    if(tenant!=null){await examRequest('examClose',{'cycleId':id});return;}
     final user=_auth.currentUser;
     if(user==null) throw StateError('Sign in again.');
     await db.runTransaction((tx) async {

@@ -110,7 +110,7 @@ class _ExamCreationWizardState extends State<ExamCreationWizard> {
     if(_saving||!_formal)return;
     setState((){_saving=true;_error=null;});
     try{
-      await _persistDraft(ExaminationRepository());
+      await _persistDraft(ExaminationRepository(tenant:widget.tenant));
       if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Saved '+_sheets.length.toString()+' class date sheets. Resume from either section.')));
     }catch(e){if(mounted)setState(()=>_error=schoolErrorMessage(e));}
     finally{if(mounted)setState(()=>_saving=false);}
@@ -125,7 +125,7 @@ class _ExamCreationWizardState extends State<ExamCreationWizard> {
     if(ok!=true||!mounted)return;
     setState(()=>_saving=true);
     try{
-      await ExaminationRepository().discardTermDraft(termCycleId(_academicYear,_term),expected);
+      await ExaminationRepository(tenant:widget.tenant).discardTermDraft(termCycleId(_academicYear,_term),expected);
       if(mounted)Navigator.pop(context,false);
     }catch(e){if(mounted)setState(()=>_error=schoolErrorMessage(e));}
     finally{if(mounted)setState(()=>_saving=false);}
@@ -158,7 +158,7 @@ class _ExamCreationWizardState extends State<ExamCreationWizard> {
       actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Publish'))]));
     if(confirm!=true||!mounted)return;
     setState((){_saving=true;_error=null;});
-    final repo=ExaminationRepository();var count=0;
+    final repo=ExaminationRepository(tenant:widget.tenant);var count=0;
     try{
       if(_title.text.trim().isEmpty)_title.text=_term;
       await _persistDraft(repo);
@@ -365,7 +365,7 @@ class _ExamCreationWizardState extends State<ExamCreationWizard> {
     if(validation!=null) { setState(()=>_error=validation); return; }
     setState(() { _saving = true; _error = null; });
     try {
-      if(widget.tenant!=null&&!_assignment)throw StateError('Formal examinations and class tests are not connected yet.');
+      if(widget.tenant!=null&&!_assignment&&!SchoolTenantScope.examsEnabled)throw StateError('Formal examinations and class tests are not connected yet.');
       final repo = ExaminationRepository(tenant:widget.tenant);
       if (_assignment) {
         await repo.createAssignment(assignment: _papers.single.assignment,
@@ -400,12 +400,12 @@ class _ExamCreationWizardState extends State<ExamCreationWizard> {
       initialValue: _kind, isExpanded: true,
       decoration: const InputDecoration(labelText: 'Assessment type'),
       items: [
-        if (widget.tenant==null&&canScheduleFormalExams(widget.role))
+        if ((widget.tenant==null||SchoolTenantScope.examsEnabled)&&canScheduleFormalExams(widget.role))
           const DropdownMenuItem(value: 'term', child: Text('Term Examination')),
-        if(widget.tenant==null)const DropdownMenuItem(value: 'test', child: Text('Classwise Test')),
-        if (canManageExamCentre(widget.role))
+        if(widget.tenant==null||SchoolTenantScope.examsEnabled)const DropdownMenuItem(value: 'test', child: Text('Classwise Test')),
+        if (canManageExamCentre(widget.role)&&(widget.tenant==null||SchoolTenantScope.classworkEnabled))
           const DropdownMenuItem(value: 'assignment', child: Text('Class Assignment')),
-        if(widget.tenant!=null)...[const DropdownMenuItem(value:'homework',child:Text('Homework')),const DropdownMenuItem(value:'activity',child:Text('Class Activity'))],
+        if(widget.tenant!=null&&SchoolTenantScope.classworkEnabled)...[const DropdownMenuItem(value:'homework',child:Text('Homework')),const DropdownMenuItem(value:'activity',child:Text('Class Activity'))],
       ],
       onChanged: _fixedTerm ? null : (v) {
         if (v != null) setState(() {

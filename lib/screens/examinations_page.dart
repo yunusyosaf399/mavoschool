@@ -1,5 +1,8 @@
 import '../data/school_sync_session.dart';
 import '../data/school_tenant_scope.dart';
+import '../data/school_print_identity.dart';
+import '../data/admission_storage.dart';
+import 'dart:typed_data';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
@@ -48,8 +51,9 @@ class _ExaminationsPageState extends State<ExaminationsPage> with SingleTickerPr
     _tabStreams.putIfAbsent(filter,(){
       final tenant=widget.tenant;
       if(tenant!=null){
-        if(!['assignment','homework','activity'].contains(filter))throw StateError('Examination module not connected yet.');
-        return tenant.collection('classwork').where('kind',isEqualTo:filter).snapshots(includeMetadataChanges:true).where((s)=>!s.metadata.isFromCache&&!s.metadata.hasPendingWrites&&FirebaseAuth.instance.currentUser?.uid==tenant.uid).map((s)=>s.docs);
+        final isWork=['assignment','homework','activity'].contains(filter);
+        if(isWork?!SchoolTenantScope.classworkEnabled:!SchoolTenantScope.examsEnabled)throw StateError('Assessment module unavailable.');
+        return tenant.collection(isWork?'classwork':'examinations').where('kind',isEqualTo:filter).snapshots(includeMetadataChanges:true).where((s)=>!s.metadata.isFromCache&&!s.metadata.hasPendingWrites&&FirebaseAuth.instance.currentUser?.uid==tenant.uid).map((s)=>s.docs);
       }
       return SchoolSyncSession.instance.watchReadOnly(_db.collection(filter=='assignment'||filter=='homework'?'classwork':'examinations'));
     });
@@ -95,8 +99,8 @@ class _ExaminationsPageState extends State<ExaminationsPage> with SingleTickerPr
     });
   }
   bool _busy = false;
-  late String _filter = widget.tenant!=null?(['assignment','homework','activity'].contains(widget.initialFilter)?widget.initialFilter:'assignment'):const ['term','test','assignment','homework','dmc','policy','paper','marks_sheet','exam_attendance','roll_slips'].contains(widget.initialFilter) && (widget.initialFilter!='paper'||canCreateExamPaper(widget.role))?widget.initialFilter:'term';
-  late final _tabItems=widget.tenant!=null?const [('assignment','Assignments'),('homework','Homework'),('activity','Activities')]:[
+  late String _filter = widget.tenant!=null?(_tabItems.any((t)=>t.$1==widget.initialFilter)?widget.initialFilter:_tabItems.first.$1):const ['term','test','assignment','homework','dmc','policy','paper','marks_sheet','exam_attendance','roll_slips'].contains(widget.initialFilter) && (widget.initialFilter!='paper'||canCreateExamPaper(widget.role))?widget.initialFilter:'term';
+  late final _tabItems=widget.tenant!=null?[if(SchoolTenantScope.examsEnabled)...const [('term','Term Exams'),('test','Class Tests')],if(SchoolTenantScope.classworkEnabled)...const [('assignment','Assignments'),('homework','Homework'),('activity','Activities')]]:[
     for(final item in const [('term','Term Exams'),('test','Class Tests'),('assignment','Assignments'),('homework','Homework'),('dmc','DMC'),('policy','Grade Policy'),('paper','Create Paper'),('marks_sheet','Marks Sheet'),('exam_attendance','Exam Attendance'),('roll_slips','Roll No. Slips')])
       if(item.$1!='paper'||canCreateExamPaper(widget.role))item,
   ];
@@ -159,7 +163,12 @@ class _ExaminationsPageState extends State<ExaminationsPage> with SingleTickerPr
     try {
       if(widget.tenant!=null){
         final tenant=widget.tenant!;
-        if(!SchoolTenantScope.classworkEnabled||widget.role!='owner'||FirebaseAuth.instance.currentUser?.uid!=tenant.uid)throw StateError('Classwork access unavailable.');
+        final isWork=['assignment','homework','activity'].contains(filter);
+        if((isWork?!SchoolTenantScope.classworkEnabled:!SchoolTenantScope.examsEnabled)||widget.role!='owner'||FirebaseAuth.instance.currentUser?.uid!=tenant.uid)throw StateError('Assessment access unavailable.');
+        final cycle=filter=='term'?await _repo.loadActiveTerm():null;
+        if(cycle!=null&&!addClass&&draft==null)throw StateError('Close the active examination or add a class to its date sheet.');
+        if(addClass&&cycle==null)throw StateError('No active examination.');
+        if(cycle!=null&&draft==null){final saved=await _repo.termDrafts.doc(cycle['id'] as String).get(const GetOptions(source:Source.server));if(saved.exists)draft={...saved.data()!,'id':saved.id};}
         final assignmentDocs=await tenant.collection('teacher_assignments').get(const GetOptions(source:Source.server));
         final classDocs=await tenant.collection('classes').get(const GetOptions(source:Source.server));
         final staffDocs=await tenant.collection('staff').get(const GetOptions(source:Source.server));
@@ -172,8 +181,8 @@ class _ExaminationsPageState extends State<ExaminationsPage> with SingleTickerPr
         if(assignments.isEmpty)throw StateError('Create an active class subject and teacher assignment first.');
         if(!mounted||FirebaseAuth.instance.currentUser?.uid!=tenant.uid)return;
         setState(()=>_busy=false);
-        final saved=await Navigator.of(context).push<bool>(MaterialPageRoute(builder:(_)=>ExamCreationWizard(role:widget.role,assignments:assignments,teacherNames:names,classNames:classNames,classSubjects:catalog,initialKind:filter,tenant:tenant)));
-        if(saved==true&&mounted)_message('Classwork published.');
+        final saved=await Navigator.of(context).push<bool>(MaterialPageRoute(builder:(_)=>ExamCreationWizard(role:widget.role,assignments:assignments,teacherNames:names,classNames:classNames,classSubjects:catalog,initialKind:filter,tenant:tenant,activeCycle:cycle,initialDraft:draft,initialTerm:filter=='term'&&cycle==null?widget.initialTerm:null,initialYear:filter=='term'&&cycle==null?widget.initialYear:null,initialDateRange:filter=='term'&&cycle==null?widget.initialDateRange:null)));
+        if(saved==true&&mounted)_message('Assessment published.');
         return;
       }
       if(filter=='term' && !canScheduleFormalExams(widget.role)) {_message('Only the owner or principal can create formal examinations.');return;}
@@ -254,7 +263,7 @@ class _ExaminationsPageState extends State<ExaminationsPage> with SingleTickerPr
     try {
       if (action == 'results' || action == 'enterMarks') {
         await Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) =>
-          TeacherExamMarksPage(examId: doc.id, exam: doc.data(), readOnly: action!='enterMarks')));
+          TeacherExamMarksPage(examId: doc.id, exam: doc.data(), readOnly: action!='enterMarks',tenant:widget.tenant)));
         if(_showMarkStatus)_invalidateMarkStatus(doc.reference,'marks');
         return;
       }
@@ -383,9 +392,9 @@ class _ExaminationsPageState extends State<ExaminationsPage> with SingleTickerPr
           if(active&&status=='draft')const PopupMenuItem(value:'enterMarks',child:Text('Enter / update marks')),
           if (active && status == 'submitted') const PopupMenuItem(value: 'release', child: Text('Release results')),
           if (active && status != 'draft') const PopupMenuItem(value: 'reopen', child: Text('Reopen marks')),
-          if (managed && active && status=='draft' && examStrings(d['markedStudentIds']).isEmpty)
+          if (widget.tenant==null&&managed && active && status=='draft' && examStrings(d['markedStudentIds']).isEmpty)
             const PopupMenuItem(value:'reschedule',child:Text('Reschedule paper')),
-          if (!managed) PopupMenuItem(value: active ? 'archive' : 'restore', child: Text(active ? 'Archive paper' : 'Restore paper')),
+          if (widget.tenant==null&&!managed) PopupMenuItem(value: active ? 'archive' : 'restore', child: Text(active ? 'Archive paper' : 'Restore paper')),
         ]),
     );
   }
@@ -394,7 +403,10 @@ class _ExaminationsPageState extends State<ExaminationsPage> with SingleTickerPr
     if(_busy)return;
     setState(()=>_busy=true);
     try{
-      final bytes=await AcademicPrintDocuments.dateSheet(group.map((d)=>d.data()).where((p)=>p['active']==true||p['resultStatus']=='released').toList());
+      RegisteredPrintIdentity? branding;Uint8List? logo;
+      final tenant=widget.tenant;
+      if(tenant!=null){final verified=await SchoolTenantScope.verifyOwner(schoolId:tenant.schoolId);if(verified.uid!=tenant.uid)throw StateError('School session changed.');branding=RegisteredPrintIdentity.fromData(await verified.registeredIdentity());final storage=AdmissionStorage(tenant:verified);try{logo=await storage.downloadSchoolLogoIfPresent();}finally{storage.close();}}
+      final bytes=await AcademicPrintDocuments.dateSheet(group.map((d)=>d.data()).where((p)=>p['active']==true||p['resultStatus']=='released').toList(),branding:branding,registeredLogo:logo);
       if(mounted)await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>SchoolPrintWizard(bytes:bytes,name:'Examination date sheet')));
     }catch(e){_message(schoolErrorMessage(e));}
     finally{if(mounted)setState(()=>_busy=false);}
@@ -458,7 +470,7 @@ class _ExaminationsPageState extends State<ExaminationsPage> with SingleTickerPr
   Widget build(BuildContext context) {
     if (!canManageExamCentre(widget.role)) return const Scaffold(body: Center(child: Text('Access denied.')));
     return Scaffold(
-      appBar: AppBar(title: Text(widget.tenant==null?'Examinations':'Classwork & homework'),
+      appBar: AppBar(title: Text(widget.tenant==null||SchoolTenantScope.examsEnabled?'Examinations':'Classwork & homework'),
         actions: [
           IconButton(tooltip:'Previous examination tab',onPressed:_busy||_tabs.index==0?null:()=>_changeTab(_tabs.index-1),icon:const Icon(Icons.chevron_left)),
           IconButton(tooltip:'Next examination tab',onPressed:_busy||_tabs.index==_tabs.length-1?null:()=>_changeTab(_tabs.index+1),icon:const Icon(Icons.chevron_right)),
@@ -483,7 +495,11 @@ class _ExaminationsPageState extends State<ExaminationsPage> with SingleTickerPr
     );
   }
   Widget _tabContent(String filter){
-    if(widget.tenant!=null)return Column(children:[Align(alignment:Alignment.centerRight,child:TextButton.icon(onPressed:_refreshMarkStatus,icon:const Icon(Icons.refresh),label:const Text('Refresh marks status'))),Expanded(child:_workList(filter))]);
+    if(widget.tenant!=null){final isWork=['assignment','homework','activity'].contains(filter);return Column(children:[
+      Align(alignment:Alignment.centerRight,child:TextButton.icon(onPressed:_refreshMarkStatus,icon:const Icon(Icons.refresh),label:const Text('Refresh marks status'))),
+      if(filter=='term')TextButton.icon(onPressed:_busy?null:_resumeDraft,icon:const Icon(Icons.edit_calendar),label:const Text('Resume saved term draft')),
+      if(filter=='term')ExamTermOverview(tenant:widget.tenant,onAddClass:_busy?null:()=>_create(addClass:true),onClose:_closeTerm,compact:true),
+      Expanded(child:isWork?_workList(filter):_paperList(filter))]);}
     if(filter=='marks_sheet')return ExamDocumentsPanel(key:const ValueKey('marks-sheet'),role:widget.role,kind:ExamDocumentKind.marks);
     if(filter=='exam_attendance')return ExamDocumentsPanel(key:const ValueKey('exam-attendance'),role:widget.role,kind:ExamDocumentKind.attendance);
     if(filter=='roll_slips')return ExamDocumentsPanel(key:const ValueKey('roll-slips'),role:widget.role,kind:ExamDocumentKind.slips);

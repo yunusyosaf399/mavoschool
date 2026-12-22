@@ -1,4 +1,5 @@
 import 'dart:ui' show PointerDeviceKind;
+import '../data/school_tenant_scope.dart';
 import '../data/school_repository.dart';
 import 'student_avatar.dart';
 import 'school_data_admin_page.dart';
@@ -101,8 +102,9 @@ class _TeacherExaminationsPageState extends State<TeacherExaminationsPage>{
 
 class TeacherExamMarksPage extends StatefulWidget {
   const TeacherExamMarksPage({
-    super.key, required this.examId, required this.exam, this.readOnly = false,this.teacherRequests=false,
+    super.key, required this.examId, required this.exam, this.readOnly = false,this.teacherRequests=false,this.tenant,
   });
+  final SchoolTenantScope? tenant;
   final String examId;
   final Map<String, dynamic> exam;
   final bool readOnly,teacherRequests;
@@ -121,7 +123,8 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
   bool get _offlineTeacher=>widget.teacherRequests&&OfflineAttendance.supported;
   late Future<List<_ExamStudent>> _rosterFuture;
   Stream<List<QueryDocumentSnapshot<Map<String,dynamic>>>>? _readOnlyMarks;
-  bool get _managed => widget.exam['cycleId'] is String;
+  bool get _managed => widget.tenant!=null||widget.exam['cycleId'] is String;
+  CollectionReference<Map<String,dynamic>> _collection(String name)=>widget.tenant?.collection(name)??_db.collection(name);
   bool _saving = false;
   String? _error;
   late bool _locked = widget.readOnly || (widget.exam['resultStatus'] ?? 'draft') != 'draft';
@@ -133,8 +136,8 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
   void initState() {
     super.initState();
     if(widget.readOnly){
-      _readOnlyMarks=SchoolSyncSession.instance.watchExamMarks(
-        _db.collection('examinations').doc(widget.examId).collection('marks'));
+      final ref=_collection('examinations').doc(widget.examId).collection('marks');
+      _readOnlyMarks=widget.tenant==null?SchoolSyncSession.instance.watchExamMarks(ref):ref.snapshots(includeMetadataChanges:true).where((s)=>!s.metadata.isFromCache&&!s.metadata.hasPendingWrites).map((s)=>s.docs);
     }
     _rosterFuture = _loadRoster();
   }
@@ -155,7 +158,7 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
     }
     // Older locked exam rosters lack the guardian name. Enrich only from the
     // currently authorized class roster; never change the historical snapshot.
-    if(students.any((s)=>s.guardianName.isEmpty)){
+    if(widget.tenant==null&&students.any((s)=>s.guardianName.isEmpty)){
       try{
         final current=await AttendanceRepository().loadSafeRoster(_classId,preferLocal:_offlineTeacher);
         final names={for(final student in current)student.id:student.guardianName};
@@ -189,7 +192,7 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
         }
       }
     }else{
-      final marks=await _db.collection('examinations').doc(widget.examId)
+      final marks=await _collection('examinations').doc(widget.examId)
         .collection('marks').get(const GetOptions(source:Source.server));
       saved={for(final mark in marks.docs)mark.id:mark.data()};
     }
@@ -268,6 +271,13 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
     }
     setState(() { _saving = true; _error = null; });
     try {
+      if(widget.tenant!=null){
+        final repo=ExaminationRepository(tenant:widget.tenant);
+        final entries=scores.entries.where((e)=>_loadedScores[e.key]!=e.value).toList();
+        for(var i=0;i<entries.length;i+=200){final chunk=entries.skip(i).take(200).toList();await repo.examRequest('examSaveMarks',{'examId':widget.examId,'scores':Map<String,double>.fromEntries(chunk),'expected':{for(final e in chunk)e.key:_loadedScores[e.key]}});for(final e in chunk)_loadedScores[e.key]=e.value;}
+        if(submit)await repo.examRequest('examSubmit',{'examId':widget.examId});
+        if(mounted){if(submit)setState(()=>_locked=true);ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(submit?'Results submitted for review.':'Examination marks saved.')));}return;
+      }
       final ref = _db.collection('examinations').doc(widget.examId);
       if(_offlineTeacher){
         final fresh={for(final entry in scores.entries)
@@ -382,7 +392,7 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
               return Card(
                 margin:const EdgeInsets.only(bottom:7),
                 child:ListTile(
-                  leading:StudentAvatar(studentId:student.id,name:student.name),
+                  leading:StudentAvatar(studentId:student.id,name:student.name,tenant:widget.tenant),
                   title:Text(studentListName(student.name,student.guardianName),
                     maxLines:2,overflow:TextOverflow.ellipsis,
                     style:const TextStyle(fontSize:12,fontWeight:FontWeight.w700)),
@@ -443,7 +453,7 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
               return Card(
                 margin: const EdgeInsets.only(bottom: 7),
                 child: ListTile(
-                  leading: StudentAvatar(studentId:student.id,name:student.name),
+                  leading: StudentAvatar(studentId:student.id,name:student.name,tenant:widget.tenant),
                   title: Text(studentListName(student.name,student.guardianName),maxLines:2,overflow:TextOverflow.ellipsis,
                     style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
                   onLongPress:widget.teacherRequests&&!_closedTerm&&(_loadedScores.containsKey(student.id)||_queuedScores.containsKey(student.id))&&!_saving?()=>_requestScore(student.id):null,
