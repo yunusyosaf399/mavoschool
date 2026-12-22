@@ -2,7 +2,7 @@ const kinds=new Set(['birth_certificate','transfer_certificate','previous_school
 const types=new Set(['application/pdf','image/jpeg','image/png','image/webp']);
 const json=(data,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'private, no-store'}});
 async function authorize(env,token,body){
- const res=await fetch('https://asia-south1-mavoschool-c37c3.cloudfunctions.net/tenantFileAuthorization',{method:'POST',redirect:'error',headers:{Authorization:token,'Content-Type':'application/json',...(['register','assetRegister'].includes(body.action)?{'X-Worker-Secret':env.TENANT_FILE_WORKER_SECRET}:{})},body:JSON.stringify(body)});
+ const res=await fetch('https://asia-south1-mavoschool-c37c3.cloudfunctions.net/tenantFileAuthorization',{method:'POST',redirect:'error',headers:{Authorization:token,'Content-Type':'application/json',...(['register','assetRegister','authorizationRegister'].includes(body.action)?{'X-Worker-Secret':env.TENANT_FILE_WORKER_SECRET}:{})},body:JSON.stringify(body)});
  if(!res.ok)throw new Response(await res.text(),{status:res.status,headers:{'Content-Type':'application/json','Cache-Control':'private, no-store'}});
  return res.json();
 }
@@ -22,6 +22,34 @@ export default {async fetch(request,env){
   const url=new URL(request.url),schoolId=url.searchParams.get('schoolId'),token=request.headers.get('Authorization');
   if(!token||!/^Bearer [^\s]+$/.test(token))return json({error:'Sign in required'},401);
   if(!schoolId||!/^[A-Za-z0-9_-]{1,128}$/.test(schoolId))return json({error:'Invalid school'},400);
+  if(url.pathname==='/v1/authorization-images'&&request.method==='GET')return json(await authorize(env,token,{action:'authorizationList',schoolId}));
+  const auth=/^\/v1\/authorization-images\/(signature|badge)\/([1-4])$/.exec(url.pathname);
+  if(auth&&['GET','PUT','DELETE'].includes(request.method)){
+   const kind=auth[1],slot=Number(auth[2]),version=url.searchParams.get('version')??'';
+   if(kind==='badge'&&slot>3)return json({error:'Invalid slot'},400);
+   if(request.method==='DELETE'){
+    await authorize(env,token,{action:'authorizationRemove',schoolId,kind,slot,version});
+    return new Response(null,{status:204,headers:{'Cache-Control':'private, no-store'}});
+   }
+   if(request.method==='GET'){
+    const item=await authorize(env,token,{action:'authorizationRead',schoolId,kind,slot,version});
+    const object=await env.FILES.get(item.path);
+    if(!object)return json({error:'File not found'},404);
+    return new Response(object.body,{headers:{'Content-Type':'image/png','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});
+   }
+   if(request.headers.get('Content-Type')!=='image/png')return json({error:'Choose PNG'},400);
+   const name=url.searchParams.get('name')??'',role=url.searchParams.get('role')??'';
+   const current=await authorize(env,token,{action:'authorizationPrepare',schoolId,kind,slot});
+   const expectedVersion=url.searchParams.get('expectedVersion')??'';
+   if(expectedVersion!==current.version)return json({error:'Authorization image changed. Refresh.'},409);
+   const bytes=await boundedBody(request,10485760);
+   if(!signature(bytes,'image/png')||bytes.length<33||String.fromCharCode(...bytes.slice(12,16))!=='IHDR')return json({error:'Invalid PNG'},400);
+   const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),width=view.getUint32(16),height=view.getUint32(20);
+   if(!width||!height||width>4096||height>4096)return json({error:'Invalid PNG dimensions'},400);
+   const next=crypto.randomUUID(),path='schools/'+schoolId+'/authorization-images/'+kind+'/'+slot+'/'+next;
+   await env.FILES.put(path,bytes,{httpMetadata:{contentType:'image/png'}});
+   return json(await authorize(env,token,{action:'authorizationRegister',schoolId,kind,slot,version:next,expectedVersion,path,name,role,bytes:bytes.length,contentType:'image/png'}),201);
+  }
   const asset=/^\/v1\/(?:staff-contracts\/(EMP-\d{4}-\d{4})|branding\/logo)$/.exec(url.pathname);
   if(asset&&['PUT','GET'].includes(request.method)){
    const kind=asset[1]?'contract':'logo',assetId=asset[1]??'school',type=kind==='contract'?'application/pdf':'image/png';

@@ -62,7 +62,45 @@ async function changeAttachment(scope,b){
   return {id:b.id};
  });
 }
+const roles=['Director','Principal','Accountant','Controller of Examination','Other authorized officer','School seal'];
+function authSlot(kind,slot){
+ if(!['signature','badge'].includes(kind)||!Number.isInteger(slot)||slot<1||slot>(kind==='signature'?4:3))fail('Invalid authorization image slot');
+ return kind+'_'+slot;
+}
+function authPublic(d){return {kind:d.kind,slot:d.slot,name:d.name,role:d.role,version:d.version};}
+function authPath(school,kind,slot){return 'schools/'+school+'/authorization-images/'+kind+'/'+slot+'/';}
+async function authorizationImageAction(scope,b,secret,provided){
+ return scope.runTransaction(async(tx,school)=>{
+  const col=school.collection('private_assets');
+  if(b.action==='authorizationList'){
+   const slots=[...Array.from({length:4},(_,i)=>'signature_'+(i+1)),...Array.from({length:3},(_,i)=>'badge_'+(i+1))];
+   const rows=await Promise.all(slots.map(k=>tx.get(col.doc(k))));
+   return {items:rows.map(r=>r.data()).filter(d=>d&&d.version&&d.path).map(authPublic)};
+  }
+  const {kind,slot}=b,key=authSlot(kind,slot),prefix=authPath(scope.schoolId,kind,slot),ref=col.doc(key),current=(await tx.get(ref)).data();
+  if(b.action==='authorizationPrepare')return {version:current?.version??''};
+  if(b.action==='authorizationRead'){
+   if(!current||current.version!==b.version||current.kind!==kind||current.slot!==slot||!uuid.test(current.version)||current.path!==prefix+current.version)fail('Authorization image changed or not found',404);
+   const item=(await tx.get(school.collection('file_registry').doc(registryId(current.path)))).data();
+   if(!item||item.path!==current.path||item.kind!==kind||item.slot!==slot||item.version!==current.version)fail('Authorization image not found',404);
+   return item;
+  }
+  if(b.action==='authorizationRemove'){
+   if(!current||current.version!==b.version)fail('Authorization image changed. Refresh.',409);
+   tx.delete(ref);return {};
+  }
+  if(b.action!=='authorizationRegister'||!secretMatches(secret,provided))fail('Worker authorization required',403);
+  const {name,role,version,path,bytes,expectedVersion}=b;
+  if(typeof name!=='string'||!name.trim()||name.trim().length>80||/[\x00-\x1f]/.test(name)||!roles.includes(role)||(kind==='signature'&&role==='School seal')||!uuid.test(version??'')||path!==prefix+version||!Number.isInteger(bytes)||bytes<1||bytes>10485760||b.contentType!=='image/png')fail('Invalid authorization image');
+  if(typeof expectedVersion!=='string'||expectedVersion!==(current?.version??''))fail('Authorization image changed. Refresh.',409);
+  const item={kind,slot,name:name.trim(),role,version,path,bytes,contentType:'image/png'};
+  tx.create(school.collection('file_registry').doc(registryId(path)),item);
+  tx.set(ref,item);
+  return authPublic(item);
+ });
+}
 async function fileAction(scope,b,secret,provided){
+ if(['authorizationList','authorizationPrepare','authorizationRegister','authorizationRead','authorizationRemove'].includes(b.action))return authorizationImageAction(scope,b,secret,provided);
  if(['assetAuthorize','assetRegister','assetRead'].includes(b.action))return assetAction(scope,b,secret,provided);
  if(!validId(b.studentId))fail('Invalid student');
  const id=b.studentId;
