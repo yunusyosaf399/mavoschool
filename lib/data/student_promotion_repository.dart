@@ -12,6 +12,17 @@ class StudentPromotionRepository {
   StudentPromotionRepository({FirebaseFirestore? db,FirebaseAuth? auth,this.tenant})
       :db=db??FirebaseFirestore.instance,auth=auth??FirebaseAuth.instance;
   final SchoolTenantScope? tenant;
+  static const tenantPromotionEnabled=bool.fromEnvironment('TENANT_PROMOTION_UI');
+  static const tenantYearClosingEnabled=bool.fromEnvironment('TENANT_YEAR_CLOSING_UI');
+  bool get canPromote=>tenant==null||tenantPromotionEnabled;
+  bool get canCloseYear=>tenant==null||(tenantPromotionEnabled&&tenantYearClosingEnabled);
+  Future<Map<String,dynamic>> reviewYearClosing({required String sourceYearId,required String targetYearId,bool finalize=false}){
+    _owner();
+    if(!canCloseYear)throw StateError('Academic-year closing is not enabled.');
+    return SchoolAdminClient().request(finalize?'academicYearClosingFinalize':'academicYearClosingPreview',{
+      'sourceYearId':sourceYearId,'targetYearId':targetYearId,if(finalize)'confirm':true,
+    },tenant?.schoolId);
+  }
   final FirebaseFirestore db;
   CollectionReference<Map<String,dynamic>> _collection(String name)=>tenant?.collection(name)??db.collection(name);
   final FirebaseAuth auth;
@@ -59,15 +70,15 @@ class StudentPromotionRepository {
     required String toClass,required String academicYear,required String term,
     required String operationId,required List<QueryDocumentSnapshot<Map<String,dynamic>>> classwork,String? sourceYearId,String? targetYearId})async{
     _owner();
-    if(tenant!=null)throw StateError('Tenant promotion writes are not enabled until historical record integration is verified.');
+    if(!canPromote||((sourceYearId!=null||targetYearId!=null)&&!canCloseYear))throw StateError('Tenant placement changes are not enabled.');
     if(!validYear(academicYear)||!['Annual','Term 1','Term 2','Term 3'].contains(term)||(fromClass==toClass&&sourceYearId==null)||fromClass.isEmpty||toClass.isEmpty)throw ArgumentError('Choose different classes and a valid academic year.');
-    if(SchoolAdminClient.atomicDirectoryWrites||sourceYearId!=null){
+    if(tenant!=null||SchoolAdminClient.atomicDirectoryWrites||sourceYearId!=null){
       await SchoolAdminClient().request('directoryPromoteStudent',{
         'studentId':studentId,'fromClass':fromClass,'toClass':toClass,
         'academicYear':academicYear,'term':term,'operationId':operationId,
         if(sourceYearId!=null)'sourceYearId':sourceYearId,
         if(targetYearId!=null)'targetYearId':targetYearId,
-      });
+      },tenant?.schoolId);
       return;
     }
     final student=db.collection('students').doc(studentId);

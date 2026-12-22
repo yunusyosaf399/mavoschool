@@ -21,7 +21,7 @@ class _StudentPromotionPanelState extends State<StudentPromotionPanel>{
   late final _repo=StudentPromotionRepository(tenant:widget.tenant);
   late Future<(List<SchoolClass>,List<StudentRecord>)> _data=_repo.loadPlacement();
   String? _from,_to;
-  late bool _closing=widget.tenant==null&&widget.openYearClosing;
+  late bool _closing=_repo.canCloseYear&&widget.openYearClosing;
   QueryDocumentSnapshot<SyllabusData>? get _sourceYear=>_sessions.where((r)=>r.data()['status']=='active').firstOrNull;
   QueryDocumentSnapshot<SyllabusData>? get _targetYear=>_sessions.where((r)=>r.data()['status']=='planning'&&syllabusYearKey(r.data()['title'])==syllabusYearKey(_year.text)).firstOrNull;
   final _year=TextEditingController();
@@ -55,7 +55,7 @@ class _StudentPromotionPanelState extends State<StudentPromotionPanel>{
   @override void dispose(){_year.dispose();super.dispose();}
   void _reload(){setState((){_data=_repo.loadPlacement();_selected.clear();});}
   Future<void> _promote(List<SchoolClass> classes,List<StudentRecord> students)async{
-    if(widget.tenant!=null)return;
+    if(!_repo.canPromote||(_closing&&!_repo.canCloseYear))return;
     final from=_from,to=_to,year=_year.text.trim(),term=_term;
     if(from==null||to==null||(!_closing&&from==to)||!_validSession||_selected.isEmpty)return;
     final picked=students.where((s)=>s.classId==from&&s.active&&!s.isDraft&&_eligible(s)&&_selected.contains(s.id)).toList();
@@ -72,14 +72,15 @@ class _StudentPromotionPanelState extends State<StudentPromotionPanel>{
     widget.onBusyChanged?.call(true);
     int done=0;
     try{
-      final calendar=SyllabusRepository();
       final sourceId=_closing?_sourceYear?.id:null,targetId=_closing?_targetYear?.id:null;
       if(_closing&&(sourceId==null||targetId==null))throw StateError('Select the planned next session.');
-      final current=await calendar.list(calendar.years);
+      final List<QueryDocumentSnapshot<SyllabusData>> current;
+      if(widget.tenant!=null){current=await _repo.loadAcademicYears();}
+      else{final calendar=SyllabusRepository();current=await calendar.list(calendar.years);}
       if(current.isNotEmpty&&!current.any((r)=>r.data()['status']==(_closing?'planning':'active')&&syllabusYearKey(r.data()['title'])==syllabusYearKey(year))){
         throw StateError('The selected session is no longer active. Refresh the academic calendar.');
       }
-      final work=_closing?<QueryDocumentSnapshot<Map<String,dynamic>>>[]:await _repo.loadClasswork(from);
+      final work=_closing||widget.tenant!=null?<QueryDocumentSnapshot<Map<String,dynamic>>>[]:await _repo.loadClasswork(from);
       final op=_repo.operationId();
       for(final student in picked){
         if(!mounted)break;
@@ -125,13 +126,12 @@ class _StudentPromotionPanelState extends State<StudentPromotionPanel>{
     }
   }
   Future<void> _closeYear()async{
-    if(widget.tenant!=null)return;
+    if(!_repo.canCloseYear)return;
     final source=_sourceYear,target=_targetYear;
     if(source==null||target==null)return;
     setState(()=>_busy=true);widget.onBusyChanged?.call(true);
     try{
-      final args={'sourceYearId':source.id,'targetYearId':target.id};
-      final report=await SchoolAdminClient().request('academicYearClosingPreview',args);
+      final report=await _repo.reviewYearClosing(sourceYearId:source.id,targetYearId:target.id);
       if(!mounted)return;
       final ready=report['ready']==true;
       final pending=(report['pending'] as List? ?? []);
@@ -146,7 +146,7 @@ class _StudentPromotionPanelState extends State<StudentPromotionPanel>{
         if(ready)const Text('Finalize permanently archives the old session and activates the next session. Existing financial and academic records remain unchanged.')
       ])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Close')),if(ready)FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Finalize year closing'))]));
       if(confirmed==true&&mounted){
-        await SchoolAdminClient().request('academicYearClosingFinalize',{...args,'confirm':true});
+        await _repo.reviewYearClosing(sourceYearId:source.id,targetYearId:target.id,finalize:true);
         if(mounted){setState((){_closing=false;_progress='Academic year closed and next session activated.';_selected.clear();});await _loadSessions();_reload();widget.onChanged?.call();}
       }
     }catch(e){if(mounted)setState(()=>_progress=schoolErrorMessage(e));}
@@ -165,8 +165,9 @@ class _StudentPromotionPanelState extends State<StudentPromotionPanel>{
       final dest=destinations.any((c)=>c.id==_to)?_to:null;
       return Column(children:[
         Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-          if(widget.tenant!=null)const Padding(padding:EdgeInsets.only(bottom:8),child:Text('School-scoped promotion preview. Placement changes and year closing remain disabled until historical record integration is verified.')),
-          SwitchListTile(dense:true,contentPadding:EdgeInsets.zero,title:const Text('Academic year closing'),subtitle:const Text('Final results, promotion, repetition and graduation clearance'),value:_closing,onChanged:widget.tenant!=null||_busy?null:(v)=>setState((){_closing=v;_term='Annual';_to=null;_selected.clear();final session=_sessions.where((r)=>r.data()['status']==(v?'planning':'active')).firstOrNull;_year.text=session==null?'':syllabusYearKey(session.data()['title']);})),
+          if(widget.tenant!=null&&!_repo.canPromote)const Padding(padding:EdgeInsets.only(bottom:8),child:Text('School-scoped promotion preview. Placement changes remain disabled until deployment and integration testing.')),
+          if(widget.tenant!=null&&_closing)const Padding(padding:EdgeInsets.only(bottom:8),child:Text('Graduation clearance remains disabled until student exit and departmental clearance are connected.')),
+          SwitchListTile(dense:true,contentPadding:EdgeInsets.zero,title:const Text('Academic year closing'),subtitle:const Text('Final results, promotion, repetition and graduation clearance'),value:_closing,onChanged:!_repo.canCloseYear||_busy?null:(v)=>setState((){_closing=v;_term='Annual';_to=null;_selected.clear();final session=_sessions.where((r)=>r.data()['status']==(v?'planning':'active')).firstOrNull;_year.text=session==null?'':syllabusYearKey(session.data()['title']);})),
           if(_closing)Text('Closing session: ${_sourceYear?.data()['title']??'No active session'}'),
           LayoutBuilder(builder:(context,c){
             final fields=[
@@ -202,7 +203,7 @@ class _StudentPromotionPanelState extends State<StudentPromotionPanel>{
             const Expanded(child:Text('Select all shown')),
             Text('${_selected.length} selected'),
           ]),
-          if(_closing)Wrap(spacing:8,children:[TextButton(onPressed:_busy?null:_loadSessions,child:const Text('Refresh sessions')),OutlinedButton(onPressed:_busy||_selected.isEmpty||_sourceYear==null?null:()=>_graduation(students),child:const Text('Request graduation clearance')),OutlinedButton(onPressed:_busy||!_validSession?null:_closeYear,child:const Text('Review / finalize year closing'))]),
+          if(_closing)Wrap(spacing:8,children:[TextButton(onPressed:_busy?null:_loadSessions,child:const Text('Refresh sessions')),OutlinedButton(onPressed:widget.tenant!=null||_busy||_selected.isEmpty||_sourceYear==null?null:()=>_graduation(students),child:const Text('Request graduation clearance')),OutlinedButton(onPressed:_busy||!_validSession?null:_closeYear,child:const Text('Review / finalize year closing'))]),
           if(_busy)const LinearProgressIndicator(),
           if(_progress.isNotEmpty)Text(_progress,maxLines:2),
           if(_failures.isNotEmpty)TextButton(onPressed:()=>showDialog<void>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Promotion errors'),
@@ -216,7 +217,7 @@ class _StudentPromotionPanelState extends State<StudentPromotionPanel>{
               onChanged:_busy?null:(v)=>setState((){if(v==true){_selected.add(s.id);}else{_selected.remove(s.id);}}));
           })),
         Padding(padding:const EdgeInsets.all(12),child:SizedBox(width:double.infinity,child:FilledButton.icon(
-          onPressed:widget.tenant!=null||_busy||source==null||dest==null||_selected.isEmpty||!_validSession?null:()=>_promote(classes,students),
+          onPressed:!_repo.canPromote||(_closing&&!_repo.canCloseYear)||_busy||source==null||dest==null||_selected.isEmpty||!_validSession?null:()=>_promote(classes,students),
           icon:const Icon(Icons.upgrade),label:Text(_busy?'Processing…':_closing&&source==dest?'Review class repetition (${_selected.length})':'Review promotion (${_selected.length})')))),
       ]);
     }));
