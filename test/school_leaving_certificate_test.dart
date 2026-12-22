@@ -76,6 +76,18 @@ void main() {
     expect(RegExp(r'/Type\s*/Page\b').allMatches(String.fromCharCodes(bytes)).length, 1);
   });
 
+  test('registered school certificate preserves school branding and numbers',()async{
+    final saved=IssuedLeavingCertificate.fromData({
+      'sequence':1,'branding':{'name':'Example Academy','address':'School address'},
+      'values':{'certificateNo':'SLC-2026-000001','serialNo':'MVS-SLC-000001','issued':'2026-12-10','leaving':'2026-12-09','name':'Example Student','admissionNo':'1001','reason':'Transfer'}
+    });
+    expect(saved.branding?.name,'Example Academy');
+    expect(saved.values['serialNo'],'MVS-SLC-000001');
+    final bytes=await LeavingCertificatePdf.buildRegistered(saved);
+    expect(bytes.take(4),[37,80,68,70]);
+    expect(RegExp(r'/Type\s*/Page\b').allMatches(String.fromCharCodes(bytes)).length,1);
+  });
+
   test('rejects a portrait or unrelated aspect ratio background', () async {
     final wrong = Uint8List.fromList(img.encodePng(img.Image(width: 700, height: 1000)));
     await expectLater(LeavingCertificatePdf.build({}, wrong), throwsA(isA<StateError>()));

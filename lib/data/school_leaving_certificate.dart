@@ -4,6 +4,8 @@ import 'package:firebase_auth/firebase_auth.dart';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'school_admin_client.dart';
+import 'school_tenant_scope.dart';
+import 'school_print_identity.dart';
 import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/services.dart';
 import 'package:image/image.dart' as img;
@@ -101,7 +103,8 @@ String leavingCertificateNumber(int sequence, String issued) =>
     'SLC-' + issued.substring(0, 4) + '-' + sequence.toString().padLeft(6, '0');
 
 class IssuedLeavingCertificate {
-  const IssuedLeavingCertificate(this.sequence, this.values);
+  const IssuedLeavingCertificate(this.sequence, this.values,{this.branding});
+  final RegisteredPrintIdentity? branding;
   final int sequence;
   final Map<String, String> values;
   factory IssuedLeavingCertificate.fromData(Map<String, dynamic> data) {
@@ -114,6 +117,13 @@ class IssuedLeavingCertificate {
     final values = Map<String,String>.from(raw);
     final issued = values['issued'] ?? '';
     if (parseLeavingDate(issued) == null) throw StateError('Invalid saved issue date.');
+    final branding=data['branding'];
+    if(branding is Map){
+      final identity=RegisteredPrintIdentity.fromData(Map<String,dynamic>.from(branding));
+      final num=sequence.toString().padLeft(6,'0');
+      if(values['certificateNo']!=leavingCertificateNumber(sequence,issued)||values['serialNo']!='MVS-SLC-'+num)throw StateError('Invalid school certificate sequence.');
+      return IssuedLeavingCertificate(sequence,Map.unmodifiable(values),branding:identity);
+    }
     values['certificateNo'] = leavingCertificateNumber(sequence, issued);
     values['serialNo'] = leavingSerial(sequence);
     return IssuedLeavingCertificate(sequence, Map.unmodifiable(values));
@@ -121,7 +131,19 @@ class IssuedLeavingCertificate {
 }
 
 class LeavingCertificateRepository {
-  LeavingCertificateRepository({FirebaseFirestore? db}) : _db = db ?? FirebaseFirestore.instance;
+  LeavingCertificateRepository({FirebaseFirestore? db,this.tenant}) : _db = db ?? FirebaseFirestore.instance;
+  final SchoolTenantScope? tenant;
+  CollectionReference<Map<String,dynamic>> _collection(String name)=>tenant?.collection(name)??_db.collection(name);
+  Future<Map<String,dynamic>> _tenantRequest(String action,Map<String,dynamic> values){
+    final t=tenant;
+    if(t==null||!SchoolTenantScope.certificateEnabled||!SchoolTenantScope.studentExitEnabled||t.uid!=FirebaseAuth.instance.currentUser?.uid)throw StateError('School certificate access unavailable.');
+    return SchoolAdminClient().request(action,values,t.schoolId);
+  }
+  IssuedLeavingCertificate _tenantRecord(Map<String,dynamic> data){
+    final saved=IssuedLeavingCertificate.fromData(data);
+    if(saved.branding==null)throw StateError('Registered school certificate identity missing.');
+    return saved;
+  }
   final FirebaseFirestore _db;
   static const _server = GetOptions(source: Source.server);
 
@@ -130,6 +152,10 @@ class LeavingCertificateRepository {
 
   Future<List<IssuedLeavingCertificate>> issuedFor(String studentId, {required String role}) async {
     if (!canManageStudentDocuments(role)) throw StateError('Certificate access denied.');
+    if(tenant!=null){
+      final result=await _tenantRequest('leavingCertificateHistory',{'id':studentId});
+      return (result['rows'] as List).map((v)=>_tenantRecord(Map<String,dynamic>.from(v as Map))).toList();
+    }
     final query = await _db.collection(_records).where('studentId', isEqualTo: studentId)
         .limit(101).get(_server).timeout(const Duration(seconds: 20));
     if (query.metadata.isFromCache || query.metadata.hasPendingWrites || query.docs.length > 100) {
@@ -140,7 +166,7 @@ class LeavingCertificateRepository {
   }
 
   Future<Map<String,dynamic>> _verifiedClearance(String id)async{
-    final result=await SchoolAdminClient().request('studentExitGet',{'id':id});
+    final result=tenant==null?await SchoolAdminClient().request('studentExitGet',{'id':id}):await _tenantRequest('studentExitGet',{'id':id});
     final raw=result['case'],balances=result['balances'];
     if(raw is! Map||balances is! Map||raw['state']!='approved'||
       raw['approvedStatusChangeId']!=result['lastChangeId']||raw['target']!=result['currentStatus']){
@@ -170,6 +196,10 @@ class LeavingCertificateRepository {
     if (parseLeavingDate(date) == null || parseLeavingDate(issued) == null ||
         values['reason']!.isEmpty || date.compareTo(issued) > 0) {
       throw StateError('Enter a verified leaving date, issue date and reason.');
+    }
+    if(tenant!=null){
+      final result=await _tenantRequest('leavingCertificateIssue',{'id':student.id,'values':values});
+      return _tenantRecord(Map<String,dynamic>.from(result['record'] as Map));
     }
     final recordId = student.id + '_' + date;
     final record = _db.collection(_records).doc(recordId);
@@ -232,7 +262,7 @@ class LeavingCertificateRepository {
 
   Future<LeavingDraft> load(StudentDocumentFolder folder, {required String role}) async {
     if (!canManageStudentDocuments(role)) throw StateError('Certificate access denied.');
-    final snapshot = await _db.collection('students').doc(folder.id).get(_server)
+    final snapshot = await _collection('students').doc(folder.id).get(_server)
         .timeout(const Duration(seconds: 20));
     final data = snapshot.data();
     if (data == null || data['status'] == 'draft' ||
@@ -265,7 +295,7 @@ class LeavingCertificateRepository {
       () async {
         if (classId.isEmpty) return;
         try {
-          final c = (await _db.collection('classes').doc(classId).get(_server)
+          final c = (await _collection('classes').doc(classId).get(_server)
               .timeout(const Duration(seconds: 12))).data();
           if (c != null) {
             values['class'] = s(c['name']); values['lastClass'] = s(c['name']);
@@ -275,12 +305,12 @@ class LeavingCertificateRepository {
       }(),
       () async {
         try {
-          final history = await StudentPromotionRepository(db: _db).history(folder.id)
+          final history = await StudentPromotionRepository(db: _db,tenant:tenant).history(folder.id)
               .timeout(const Duration(seconds: 15));
           if (history.isNotEmpty) values['firstClass'] = s(history.last['fromClassName']);
         } catch (_) { warnings.add('Enrollment history unavailable. Check class admitted.'); }
       }(),
-      () async {
+      if(tenant==null) () async {
         try {
           final invoice = StudentInvoiceRepository(firestore: _db);
           final bills = (await invoice.loadBills({folder.id})
@@ -291,7 +321,7 @@ class LeavingCertificateRepository {
           if(due>0)warnings.add('Financial balance changed after approval. Issuance will recheck the balances.');
         } catch (_) { warnings.add('Fee balances unavailable. Verify dues manually.'); }
       }(),
-      () async {
+      if(tenant==null) () async {
         try {
           final report = await SearchReportRepository(firestore: _db)
               .attendance(SearchReportPeriod(now.year, 0), folder.id, folder.name, owner: role == 'owner')
@@ -300,7 +330,7 @@ class LeavingCertificateRepository {
           if (rate != null && rate != '—') values['attendance'] = now.year.toString() + ': $rate (recorded days)';
         } catch (_) { warnings.add('Attendance unavailable. Check the attendance report.'); }
       }(),
-      () async {
+      if(tenant==null) () async {
         try {
           final report = await SearchReportRepository(firestore: _db)
               .studentResults(SearchReportPeriod(now.year, 0), folder.id, folder.name, owner: role == 'owner')
@@ -312,6 +342,7 @@ class LeavingCertificateRepository {
         } catch (_) { warnings.add('Released exam records unavailable. Check results manually.'); }
       }(),
     ]);
+    if(tenant!=null)warnings.add('Attendance and latest released result require manual verification until their school-specific modules are connected.');
     return (values: values, warnings: warnings);
   }
 }
@@ -329,6 +360,32 @@ const leavingCertificationDetail =
     'The following particulars are certified in accordance with the official school records.';
 
 class LeavingCertificatePdf {
+  static Future<Uint8List> buildRegistered(IssuedLeavingCertificate saved)async{
+    final branding=saved.branding;
+    if(branding==null)throw StateError('Registered school identity missing.');
+    final font=await rootBundle.load('assets/fonts/NotoSans-Regular.ttf');
+    final bold=await rootBundle.load('assets/fonts/NotoSans-Bold.ttf');
+    final arabic=await rootBundle.load('assets/fonts/NotoSansArabic-Regular.ttf');
+    final doc=pw.Document(title:'School Leaving Certificate',author:branding.name,theme:pw.ThemeData.withFont(base:pw.Font.ttf(font),bold:pw.Font.ttf(bold),fontFallback:[pw.Font.ttf(arabic)]));
+    final values=saved.values;
+    final fields=leavingFields.where((f)=>!['bodyRoll','bodySession'].contains(f.key)).toList();
+    const navy=PdfColor.fromInt(0xff102b50);
+    pw.Widget cell(LeavingField f)=>pw.Expanded(child:pw.Container(height:21,padding:const pw.EdgeInsets.symmetric(horizontal:4,vertical:2),child:pw.Row(children:[
+      pw.Text(f.label+': ',style:pw.TextStyle(fontSize:8,fontWeight:pw.FontWeight.bold)),
+      pw.Expanded(child:pw.Container(alignment:pw.Alignment.centerLeft,decoration:const pw.BoxDecoration(border:pw.Border(bottom:pw.BorderSide(color:PdfColors.grey500,width:.4))),child:pw.FittedBox(fit:pw.BoxFit.scaleDown,alignment:pw.Alignment.centerLeft,child:pw.Text(values[f.key]??'',style:const pw.TextStyle(fontSize:9)))))
+    ])));
+    doc.addPage(pw.Page(pageFormat:PdfPageFormat.a4.landscape,margin:const pw.EdgeInsets.all(24),build:(_)=>pw.Container(
+      padding:const pw.EdgeInsets.all(16),decoration:pw.BoxDecoration(border:pw.Border.all(color:navy,width:1.6)),child:pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.stretch,children:[
+      pw.Center(child:pw.Text(branding.name,style:pw.TextStyle(fontSize:20,fontWeight:pw.FontWeight.bold,color:navy))),
+      pw.Center(child:pw.Text([branding.address,branding.phones,branding.email].where((s)=>s.isNotEmpty).join(' | '),style:const pw.TextStyle(fontSize:9))),
+      pw.Divider(color:navy),pw.Center(child:pw.Text('SCHOOL LEAVING CERTIFICATE',style:pw.TextStyle(fontSize:17,fontWeight:pw.FontWeight.bold,color:navy))),
+      pw.SizedBox(height:8),pw.Text('This is to certify that '+(values['name']??'')+' was enrolled at '+branding.name+'.',style:const pw.TextStyle(fontSize:11)),
+      pw.Text(leavingCertificationDetail,style:const pw.TextStyle(fontSize:9)),pw.SizedBox(height:9),
+      for(var i=0;i<fields.length;i+=2)pw.Row(children:[for(final f in fields.skip(i).take(2))cell(f),if(i+1==fields.length)pw.Expanded(child:pw.SizedBox())]),
+      pw.Spacer(),pw.Row(mainAxisAlignment:pw.MainAxisAlignment.spaceBetween,children:[pw.Text('Class teacher: __________________'),pw.Text('Principal: __________________'),pw.Text('School stamp: __________________')])
+    ]))));
+    return doc.save();
+  }
   static Future<Uint8List> build(Map<String,String> values, Uint8List background) async {
     final font = await rootBundle.load('assets/fonts/NotoSans-Regular.ttf');
     final arabic = await rootBundle.load('assets/fonts/NotoSansArabic-Regular.ttf');

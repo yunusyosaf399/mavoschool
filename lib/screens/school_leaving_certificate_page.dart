@@ -4,12 +4,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../data/school_errors.dart';
+import '../data/school_tenant_scope.dart';
 import '../data/school_leaving_certificate.dart';
 import '../data/student_documents_repository.dart';
 import 'school_print_wizard.dart';
 
 class SchoolLeavingCertificatePage extends StatefulWidget {
-  const SchoolLeavingCertificatePage({super.key, required this.student, required this.role});
+  const SchoolLeavingCertificatePage({super.key, required this.student, required this.role,this.tenant});
+  final SchoolTenantScope? tenant;
   final StudentDocumentFolder student;
   final String role;
 
@@ -43,10 +45,12 @@ class _SchoolLeavingCertificatePageState extends State<SchoolLeavingCertificateP
     }
     setState(() { _loading = true; _error = null; _confirmed = false; });
     try {
-      final repository = LeavingCertificateRepository();
-      final data = await rootBundle.load(leavingTemplateAsset);
-      if (!mounted) return;
-      _template = Uint8List.fromList(data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes));
+      final repository = LeavingCertificateRepository(tenant:widget.tenant);
+      if(widget.tenant==null){
+        final data = await rootBundle.load(leavingTemplateAsset);
+        if (!mounted) return;
+        _template = Uint8List.fromList(data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes));
+      }
       final history = await repository.issuedFor(widget.student.id, role: widget.role);
       if (!mounted) return;
       _history = history;
@@ -144,7 +148,7 @@ class _SchoolLeavingCertificatePageState extends State<SchoolLeavingCertificateP
   );
 
   Future<void> _preview() async {
-    if (_busy || (_saved == null && !_confirmed) || _template == null ||
+    if (_busy || (_saved == null && !_confirmed) || (widget.tenant==null&&_template == null) ||
         !canManageStudentDocuments(widget.role)) return;
     if (_saved == null && !(_form.currentState?.validate() ?? false)) return;
     final values = {for (final entry in _inputs.entries) entry.key: entry.value.text.trim()};
@@ -152,7 +156,7 @@ class _SchoolLeavingCertificatePageState extends State<SchoolLeavingCertificateP
     values['bodySession'] = values['session']!;
     setState(() => _busy = true);
     try {
-      final saved = _saved ?? await LeavingCertificateRepository().issue(
+      final saved = _saved ?? await LeavingCertificateRepository(tenant:widget.tenant).issue(
         widget.student, values, role: widget.role);
       if (!mounted) return;
       if (_saved == null) {
@@ -162,7 +166,7 @@ class _SchoolLeavingCertificatePageState extends State<SchoolLeavingCertificateP
         _showSaved(saved);
         _message('Certificate saved. Reprints use its original number, serial and details.');
       }
-      final pdf = await LeavingCertificatePdf.build(saved.values, _template!);
+      final pdf = widget.tenant==null?await LeavingCertificatePdf.build(saved.values,_template!):await LeavingCertificatePdf.buildRegistered(saved);
       if (!mounted) return;
       await Navigator.of(context).push<void>(MaterialPageRoute(
         builder: (_) => SchoolPrintWizard(bytes: pdf, name: 'School-Leaving-Certificate-' + saved.values['serialNo']!),
@@ -209,6 +213,7 @@ class _SchoolLeavingCertificatePageState extends State<SchoolLeavingCertificateP
                 icon: const Icon(Icons.add), label: const Text('New departure certificate'))),
             ],
             const SizedBox(height: 12),
+            if(widget.tenant!=null)const Text('Certificate uses the registered school name and contact details, without the original Suffah logo or letterhead.'),
             if (_template != null) Center(child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 520, maxHeight: 240),
               child: Image.memory(_template!, fit: BoxFit.contain,
@@ -232,7 +237,7 @@ class _SchoolLeavingCertificatePageState extends State<SchoolLeavingCertificateP
               onChanged: _busy ? null : (value) => setState(() => _confirmed = value ?? false),
               title: const Text('I have checked the certificate against the official school records.')),
             FilledButton.icon(
-              onPressed: _busy || (_saved == null && !_confirmed) || _template == null ? null : _preview,
+              onPressed: _busy || (_saved == null && !_confirmed) || (widget.tenant==null&&_template == null) ? null : _preview,
               icon: _busy ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.picture_as_pdf_outlined),
               label: Text(_saved == null ? 'Issue certificate & preview' : 'Reprint saved certificate')),
             const SizedBox(height: 16),
