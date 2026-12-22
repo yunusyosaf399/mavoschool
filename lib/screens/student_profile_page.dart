@@ -41,6 +41,7 @@ class StudentProfilePage extends StatefulWidget {
 }
 
 class _StudentProfilePageState extends State<StudentProfilePage> {
+  bool get _exitEnabled=>widget.tenant==null||SchoolTenantScope.studentExitEnabled;
   late final AdmissionRepository _repository = AdmissionRepository(tenant:widget.tenant);
   late final AdmissionStorage _storage = AdmissionStorage(tenant:widget.tenant);
   late Future<AdmissionRecord> _recordFuture = widget.initialRecord != null
@@ -298,15 +299,15 @@ class _StudentProfilePageState extends State<StudentProfilePage> {
             if(canEditAdmittedStudent(widget.role)&&!record.isDraft)Card(child:Column(children:[
               ListTile(leading:const Icon(Icons.school_outlined),title:Text(studentEnrollmentLabels[record.lifecycle]??record.lifecycle),
                 subtitle:Text(record.enrollmentStatusDate.isEmpty?'Enrollment status':'Effective: '+record.enrollmentStatusDate),
-                trailing:widget.tenant!=null||studentStatusChoices(widget.role,record.lifecycle).isEmpty?null:TextButton(onPressed:()async{
-                  final changed=await editStudentStatus(context,id:record.id,name:name,role:widget.role,current:record.lifecycle,lastChangeId:record.lastStatusChangeId);
+                trailing:!_exitEnabled||studentStatusChoices(widget.role,record.lifecycle).isEmpty?null:TextButton(onPressed:()async{
+                  final changed=await editStudentStatus(context,id:record.id,name:name,role:widget.role,current:record.lifecycle,lastChangeId:record.lastStatusChangeId,tenant:widget.tenant);
                   if(changed&&mounted)_reload();
                 },child:const Text('Change status'))),
-              if(widget.tenant==null) ListTile(leading:const Icon(Icons.assignment_turned_in_outlined),title:const Text('Exit clearance'),subtitle:const Text('Fees, advances, departments and leaving certificate approval'),trailing:const Icon(Icons.chevron_right),onTap:()async{
-                await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentExitPage(id:record.id,name:name,role:widget.role)));
+              if(_exitEnabled) ListTile(leading:const Icon(Icons.assignment_turned_in_outlined),title:const Text('Exit clearance'),subtitle:const Text('Fees, advances, departments and leaving certificate approval'),trailing:const Icon(Icons.chevron_right),onTap:()async{
+                await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentExitPage(id:record.id,name:name,role:widget.role,tenant:widget.tenant)));
                 if(mounted)_reload();
               }),
-              if(widget.tenant==null) ListTile(leading:const Icon(Icons.assignment_outlined),title:const Text('Discipline & behavioral history'),subtitle:const Text('Confidential incidents, warnings and parent meetings'),trailing:const Icon(Icons.chevron_right),onTap:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentDisciplinePage(role:widget.role,studentId:record.id,studentName:name)))),
+              if(_exitEnabled) ListTile(leading:const Icon(Icons.assignment_outlined),title:const Text('Discipline & behavioral history'),subtitle:const Text('Confidential incidents, warnings and parent meetings'),trailing:const Icon(Icons.chevron_right),onTap:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentDisciplinePage(role:widget.role,studentId:record.id,studentName:name,tenant:widget.tenant)))),
               ListTile(leading:const Icon(Icons.history),title:const Text('Status history'),subtitle:const Text('Confidential enrollment decisions'),trailing:const Icon(Icons.chevron_right),
                 onTap:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentStatusHistoryPage(studentId:record.id,name:name,tenant:widget.tenant)))),
             ])),

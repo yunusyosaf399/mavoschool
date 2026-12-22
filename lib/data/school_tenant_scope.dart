@@ -5,6 +5,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 /// collections. Firestore rules and server endpoints must enforce access.
 class SchoolTenantScope {
   SchoolTenantScope._(this.schoolId, this.uid, this._db);
+  static const studentExitEnabled=bool.fromEnvironment('TENANT_STUDENT_EXIT_UI');
   final String schoolId;
   final String uid;
   final FirebaseFirestore _db;

@@ -203,10 +203,11 @@ class _StudentsPageState extends State<StudentsPage> {
     if (mounted) _refreshStudents();
   }
 
+  bool get _exitEnabled=>widget.tenant==null||SchoolTenantScope.studentExitEnabled;
   Future<void> _changeStatus(StudentRecord student)async{
-    if(widget.tenant!=null)return;
+    if(!_exitEnabled)return;
     final changed=await editStudentStatus(context,id:student.id,name:student.fullName,
-      role:widget.role,current:student.lifecycle,lastChangeId:student.lastStatusChangeId);
+      role:widget.role,current:student.lifecycle,lastChangeId:student.lastStatusChangeId,tenant:widget.tenant);
     if(changed&&mounted){_refreshStudents();ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content:Text('Student record refreshed. Check clearance for approval status.')));}
   }
@@ -263,9 +264,9 @@ class _StudentsPageState extends State<StudentsPage> {
         actions: [
           if(widget.tenant==null&&['owner','principal'].contains(widget.role))IconButton(tooltip:'Library management',icon:const Icon(Icons.menu_book_outlined),onPressed:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>LibraryPage(role:widget.role)))),
           if(widget.tenant==null&&['owner','principal'].contains(widget.role))IconButton(tooltip:'Alumni management',icon:const Icon(Icons.school_outlined),onPressed:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>const AlumniPage()))),
-          if(widget.tenant==null&&_canEdit)IconButton(tooltip:'Discipline management',icon:const Icon(Icons.assignment_outlined),onPressed:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentDisciplinePage(role:widget.role)))),
-          if(widget.tenant==null&&_canEdit)IconButton(tooltip:'Student exit clearance',icon:const Icon(Icons.assignment_turned_in_outlined),onPressed:()async{
-            await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentExitRegisterPage(role:widget.role)));
+          if(_exitEnabled&&_canEdit)IconButton(tooltip:'Discipline management',icon:const Icon(Icons.assignment_outlined),onPressed:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentDisciplinePage(role:widget.role,tenant:widget.tenant)))),
+          if(_exitEnabled&&_canEdit)IconButton(tooltip:'Student exit clearance',icon:const Icon(Icons.assignment_turned_in_outlined),onPressed:()async{
+            await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentExitRegisterPage(role:widget.role,tenant:widget.tenant)));
             if(mounted)_refreshStudents();
           }),
           if(widget.tenant==null&&_canEdit) IconButton(tooltip:'Sync student photos and names',icon:const Icon(Icons.photo_library_outlined),
@@ -526,14 +527,14 @@ class _StudentsPageState extends State<StudentsPage> {
                                             }
                                           } else if(action=='history') {
                                             Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentStatusHistoryPage(studentId:student.id,name:student.fullName,tenant:widget.tenant)));
-                                          } else if(widget.tenant!=null) {
+                                          } else if(!_exitEnabled) {
                                             return; // No legacy student actions in tenant routes.
                                           } else if(action=='status') {
                                             _changeStatus(student);
                                           } else if(action=='discipline') {
-                                            Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentDisciplinePage(role:widget.role,studentId:student.id,studentName:student.fullName)));
+                                            Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentDisciplinePage(role:widget.role,studentId:student.id,studentName:student.fullName,tenant:widget.tenant)));
                                           } else if(action=='exit') {
-                                            Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentExitPage(id:student.id,name:student.fullName,role:widget.role))).then((_) {if(mounted)_refreshStudents();});
+                                            Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentExitPage(id:student.id,name:student.fullName,role:widget.role,tenant:widget.tenant))).then((_) {if(mounted)_refreshStudents();});
 
                                           }
                                         },
@@ -543,11 +544,11 @@ class _StudentsPageState extends State<StudentsPage> {
                                             child: Text(student.isDraft
                                                 ? 'Resume draft'
                                                 : 'View profile')),
-                                          if(widget.tenant==null&&studentStatusChoices(widget.role,student.lifecycle).isNotEmpty)
+                                          if(_exitEnabled&&studentStatusChoices(widget.role,student.lifecycle).isNotEmpty)
                                             const PopupMenuItem(value:'status',child:Text('Change student status')),
-                                          if(widget.tenant==null&&_canEdit&&!student.isDraft)
+                                          if(_exitEnabled&&_canEdit&&!student.isDraft)
                                             const PopupMenuItem(value:'exit',child:Text('Exit clearance')),
-                                          if(widget.tenant==null&&_canEdit&&!student.isDraft)
+                                          if(_exitEnabled&&_canEdit&&!student.isDraft)
                                             const PopupMenuItem(value:'discipline',child:Text('Discipline & behavior')),
                                           if(!student.isDraft)
                                             const PopupMenuItem(value:'history',child:Text('Status history')),

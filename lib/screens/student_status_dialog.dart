@@ -13,25 +13,27 @@ List<String> studentStatusChoices(String role,String current){
 }
 
 Future<bool> editStudentStatus(BuildContext context,{
-  required String id,required String name,required String role,required String current,required String lastChangeId,
+  required String id,required String name,required String role,required String current,required String lastChangeId,SchoolTenantScope? tenant,
 })async{
+  if(tenant!=null&&!SchoolTenantScope.studentExitEnabled)return false;
   final choices=studentStatusChoices(role,current);
   if(choices.isEmpty)return false;
-  final repository=SchoolRepository();
+  final repository=SchoolRepository(tenant:tenant);
   final operationId=repository.newStudentStatusOperation(id);
   final result=await showDialog<String>(context:context,barrierDismissible:false,builder:(_)=>_StatusDialog(
-    repository:repository,id:id,name:name,current:current,lastChangeId:lastChangeId,operationId:operationId,choices:choices));
+    repository:repository,id:id,name:name,current:current,lastChangeId:lastChangeId,operationId:operationId,choices:choices,tenant:tenant));
   if(result=='discipline'&&context.mounted){
-    await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentDisciplinePage(role:role,studentId:id,studentName:name)));
+    await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentDisciplinePage(role:role,studentId:id,studentName:name,tenant:tenant)));
   }
   if(result=='exit'&&context.mounted){
-    await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentExitPage(id:id,name:name,role:role)));
+    await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentExitPage(id:id,name:name,role:role,tenant:tenant)));
   }
   return result!=null;
 }
 
 class _StatusDialog extends StatefulWidget{
-  const _StatusDialog({required this.repository,required this.id,required this.name,required this.current,required this.lastChangeId,required this.operationId,required this.choices});
+  const _StatusDialog({required this.repository,required this.id,required this.name,required this.current,required this.lastChangeId,required this.operationId,required this.choices,this.tenant});
+  final SchoolTenantScope? tenant;
   final SchoolRepository repository;
   final String id,name,current,lastChangeId,operationId;
   final List<String> choices;
@@ -52,7 +54,7 @@ class _StatusDialogState extends State<_StatusDialog>{
       }
       if(_status!='active'){
         await SchoolAdminClient().request('studentExitCreate',{'id':widget.id,'target':_status,'expectedStatus':widget.current,
-          'expectedChangeId':widget.lastChangeId,'reason':_reason.text.trim(),'operationId':widget.operationId});
+          'expectedChangeId':widget.lastChangeId,'reason':_reason.text.trim(),'operationId':widget.operationId},widget.tenant?.schoolId);
         if(mounted){setState(()=>_busy=false);Navigator.pop(context,'exit');}
         return;
       }

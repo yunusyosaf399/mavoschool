@@ -9,6 +9,7 @@ const {Timestamp}=require('firebase-admin/firestore');
 async function directoryAction(scope,body,stamp){
  if(studentActions.includes(body.action)){
   if(process.env.TENANT_STUDENT_EXIT_ENABLED!=='true')throw new TenantAccessError('Tenant exit and discipline are not enabled yet',403);
+  if(body.action==='studentExitCreate'&&body.yearClosingSourceId!==undefined&&process.env.TENANT_YEAR_CLOSING_ENABLED!=='true')throw new TenantAccessError('Tenant academic-year closing is not enabled yet',403);
   return studentAction(scope,body);
  }
  if(['directoryCreateStaff','directoryUpdateStaff','directorySetStaffActive','directoryAssignTeacherSubjects','directorySetAssignmentActive'].includes(body.action))return staffAction(scope,body,stamp);

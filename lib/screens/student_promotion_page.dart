@@ -100,8 +100,9 @@ class _StudentPromotionPanelState extends State<StudentPromotionPanel>{
       }
     }
   }
+  bool get _graduationEnabled=>widget.tenant==null||(_repo.canCloseYear&&SchoolTenantScope.studentExitEnabled);
   Future<void> _graduation(List<StudentRecord> students)async{
-    if(widget.tenant!=null)return;
+    if(!_graduationEnabled)return;
     final source=_sourceYear;
     final picked=students.where((s)=>s.classId==_from&&_eligible(s)&&_selected.contains(s.id)).toList();
     if(source==null||picked.isEmpty)return;
@@ -117,7 +118,7 @@ class _StudentPromotionPanelState extends State<StudentPromotionPanel>{
       for(final student in picked){
         if(!mounted)break;
         try{
-          await SchoolAdminClient().request('studentExitCreate',{'id':student.id,'operationId':op,'target':'graduated','reason':'Academic year closing: '+syllabusYearKey(source.data()['title']),'expectedStatus':student.lifecycle,'expectedChangeId':student.lastStatusChangeId,'yearClosingSourceId':source.id});
+          await SchoolAdminClient().request('studentExitCreate',{'id':student.id,'operationId':op,'target':'graduated','reason':'Academic year closing: '+syllabusYearKey(source.data()['title']),'expectedStatus':student.lifecycle,'expectedChangeId':student.lastStatusChangeId,'yearClosingSourceId':source.id},widget.tenant?.schoolId);
           done++;_selected.remove(student.id);
         }catch(e){_failures.add('${student.fullName}: ${schoolErrorMessage(e)}');}
       }
@@ -166,7 +167,7 @@ class _StudentPromotionPanelState extends State<StudentPromotionPanel>{
       return Column(children:[
         Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
           if(widget.tenant!=null&&!_repo.canPromote)const Padding(padding:EdgeInsets.only(bottom:8),child:Text('School-scoped promotion preview. Placement changes remain disabled until deployment and integration testing.')),
-          if(widget.tenant!=null&&_closing)const Padding(padding:EdgeInsets.only(bottom:8),child:Text('Graduation clearance remains disabled until student exit and departmental clearance are connected.')),
+          if(widget.tenant!=null&&_closing&&!_graduationEnabled)const Padding(padding:EdgeInsets.only(bottom:8),child:Text('Graduation clearance remains disabled until student exit and departmental clearance are connected.')),
           SwitchListTile(dense:true,contentPadding:EdgeInsets.zero,title:const Text('Academic year closing'),subtitle:const Text('Final results, promotion, repetition and graduation clearance'),value:_closing,onChanged:!_repo.canCloseYear||_busy?null:(v)=>setState((){_closing=v;_term='Annual';_to=null;_selected.clear();final session=_sessions.where((r)=>r.data()['status']==(v?'planning':'active')).firstOrNull;_year.text=session==null?'':syllabusYearKey(session.data()['title']);})),
           if(_closing)Text('Closing session: ${_sourceYear?.data()['title']??'No active session'}'),
           LayoutBuilder(builder:(context,c){
@@ -203,7 +204,7 @@ class _StudentPromotionPanelState extends State<StudentPromotionPanel>{
             const Expanded(child:Text('Select all shown')),
             Text('${_selected.length} selected'),
           ]),
-          if(_closing)Wrap(spacing:8,children:[TextButton(onPressed:_busy?null:_loadSessions,child:const Text('Refresh sessions')),OutlinedButton(onPressed:widget.tenant!=null||_busy||_selected.isEmpty||_sourceYear==null?null:()=>_graduation(students),child:const Text('Request graduation clearance')),OutlinedButton(onPressed:_busy||!_validSession?null:_closeYear,child:const Text('Review / finalize year closing'))]),
+          if(_closing)Wrap(spacing:8,children:[TextButton(onPressed:_busy?null:_loadSessions,child:const Text('Refresh sessions')),OutlinedButton(onPressed:!_graduationEnabled||_busy||_selected.isEmpty||_sourceYear==null?null:()=>_graduation(students),child:const Text('Request graduation clearance')),OutlinedButton(onPressed:_busy||!_validSession?null:_closeYear,child:const Text('Review / finalize year closing'))]),
           if(_busy)const LinearProgressIndicator(),
           if(_progress.isNotEmpty)Text(_progress,maxLines:2),
           if(_failures.isNotEmpty)TextButton(onPressed:()=>showDialog<void>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Promotion errors'),

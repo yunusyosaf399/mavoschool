@@ -136,7 +136,7 @@ class SchoolRepository {
       : _db = firestore ?? FirebaseFirestore.instance, _tenant = tenant;
   Future<Map<String,dynamic>> _adminRequest(String action, Map<String,dynamic> values) {
     if (_tenant != null) {
-      if (!['directoryCreateClass','directorySetClassActive'].contains(action)) throw StateError('Tenant administration action is not enabled yet');
+      if (!(<String>['directoryCreateClass','directorySetClassActive',if(SchoolTenantScope.studentExitEnabled)'directorySetStudentStatus']).contains(action)) throw StateError('Tenant administration action is not enabled yet');
       return SchoolAdminClient().request(action, values, _tenant.schoolId);
     }
     return SchoolAdminClient().request(action, values);

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:uuid/uuid.dart';
 import '../data/school_admin_client.dart';
+import '../data/school_tenant_scope.dart';
 import '../data/school_errors.dart';
 import '../data/school_repository.dart';
 import '../data/finance_models.dart';
@@ -18,23 +19,29 @@ String _money(Map<String,dynamic> b,String k)=>financeMoney((b[k] as num? ?? 0).
 bool _allowed(String role)=>role=='owner'||role=='principal';
 
 class StudentExitRegisterPage extends StatefulWidget{
-  const StudentExitRegisterPage({super.key,required this.role});
+  const StudentExitRegisterPage({super.key,required this.role,this.tenant});
+  final SchoolTenantScope? tenant;
   final String role;
   @override State<StudentExitRegisterPage> createState()=>_StudentExitRegisterPageState();
 }
 class _StudentExitRegisterPageState extends State<StudentExitRegisterPage>{
   final _client=SchoolAdminClient();
+  Future<Map<String,dynamic>> _request(String action,Map<String,dynamic> values){
+    final tenant=widget.tenant;
+    if(tenant!=null&&(!SchoolTenantScope.studentExitEnabled||tenant.uid!=FirebaseAuth.instance.currentUser?.uid))throw StateError('School session or exit access unavailable.');
+    return _client.request(action,values,tenant?.schoolId);
+  }
   final _rows=<Map<String,dynamic>>[];
   String _cursor='',_error='',_query='';
   bool _busy=false,_loaded=false;
   final _uid=FirebaseAuth.instance.currentUser?.uid;
-  bool get _same=>mounted&&_uid!=null&&FirebaseAuth.instance.currentUser?.uid==_uid;
+  bool get _same=>mounted&&_uid!=null&&FirebaseAuth.instance.currentUser?.uid==_uid&&(widget.tenant==null||(SchoolTenantScope.studentExitEnabled&&widget.tenant!.uid==_uid));
   @override void initState(){super.initState();if(_allowed(widget.role))_load(reset:true);}
   Future<void> _load({bool reset=false})async{
     if(!_same||_busy)return;
     setState((){_busy=true;_error='';});
     try{
-      final r=await _client.request('studentExitList',{'cursor':reset?'':_cursor});
+      final r=await _request('studentExitList',{'cursor':reset?'':_cursor});
       if(!_same)return;
       setState((){if(reset)_rows.clear();_rows.addAll((r['rows'] as List).map(_map));_cursor=_s(r['cursor']);_loaded=true;});
     }catch(e){if(_same)setState(()=>_error=schoolErrorMessage(e));}
@@ -57,7 +64,7 @@ class _StudentExitRegisterPageState extends State<StudentExitRegisterPage>{
             title:Text(_s(r['studentName'])+' · '+_s(r['admissionNo'])),
             subtitle:Text(_status(r['target'])+' · '+_s(r['state']).toUpperCase()+' · '+_s(r['requestedDate'])),
             trailing:const Icon(Icons.chevron_right),onTap:()async{
-              await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>StudentExitPage(id:_s(r['studentId']),name:_s(r['studentName']),role:widget.role)));
+              await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>StudentExitPage(id:_s(r['studentId']),name:_s(r['studentName']),role:widget.role,tenant:widget.tenant)));
               if(_same)await _load(reset:true);
             })),
           if(_cursor.isNotEmpty)TextButton(onPressed:_busy?null:()=>_load(),child:const Text('Load more')),
@@ -67,17 +74,23 @@ class _StudentExitRegisterPageState extends State<StudentExitRegisterPage>{
 }
 
 class StudentExitPage extends StatefulWidget{
-  const StudentExitPage({super.key,required this.id,required this.name,required this.role});
+  const StudentExitPage({super.key,required this.id,required this.name,required this.role,this.tenant});
+  final SchoolTenantScope? tenant;
   final String id,name,role;
   @override State<StudentExitPage> createState()=>_StudentExitPageState();
 }
 class _StudentExitPageState extends State<StudentExitPage>{
   final _client=SchoolAdminClient();
+  Future<Map<String,dynamic>> _request(String action,Map<String,dynamic> values){
+    final tenant=widget.tenant;
+    if(tenant!=null&&(!SchoolTenantScope.studentExitEnabled||tenant.uid!=FirebaseAuth.instance.currentUser?.uid))throw StateError('School session or exit access unavailable.');
+    return _client.request(action,values,tenant?.schoolId);
+  }
   final _uid=FirebaseAuth.instance.currentUser?.uid;
   Map<String,dynamic> _data={};
   bool _busy=false,_loaded=false;
   String _error='';
-  bool get _same=>mounted&&_uid!=null&&FirebaseAuth.instance.currentUser?.uid==_uid;
+  bool get _same=>mounted&&_uid!=null&&FirebaseAuth.instance.currentUser?.uid==_uid&&(widget.tenant==null||(SchoolTenantScope.studentExitEnabled&&widget.tenant!.uid==_uid));
   bool get _owner=>widget.role=='owner';
   Map<String,dynamic> get _case=>_map(_data['case']);
   Map<String,dynamic> get _balances=>_map(_data['balances']);
@@ -89,7 +102,7 @@ class _StudentExitPageState extends State<StudentExitPage>{
   bool get _zero=>_balances.isNotEmpty&&['feeMinor','materialMinor','advanceMinor'].every((k)=>_balances[k]==0);
   @override void initState(){super.initState();if(_allowed(widget.role))_run(_load);}
   Future<void> _load()async{
-    final r=await _client.request('studentExitGet',{'id':widget.id});
+    final r=await _request('studentExitGet',{'id':widget.id});
     if(_same)setState((){_data=r;_loaded=true;});
   }
   Future<void> _run(Future<void> Function() f)async{
@@ -99,7 +112,7 @@ class _StudentExitPageState extends State<StudentExitPage>{
     finally{if(mounted)setState(()=>_busy=false);}
   }
   Future<void> _change(String action,Map<String,dynamic> values)=>_run(()async{
-    await _client.request(action,{'id':widget.id,'operationId':_case['operationId'],'revision':_case['revision'],...values});
+    await _request(action,{'id':widget.id,'operationId':_case['operationId'],'revision':_case['revision'],...values});
     await _load();
   });
   Future<void> _create()async{
@@ -133,11 +146,12 @@ class _StudentExitPageState extends State<StudentExitPage>{
     if(r!=null&&_same)await _change('studentExitRefundAdvance',{'confirmed':true,'expectedAdvanceMinor':amount,'method':r['choice'],'reference':r['reference'],'note':r['note'],'refundId':const Uuid().v4()});
   }
   Future<void> _certificate()async{
-    if(!_validApproval||!_zero||!_libraryZero)return;
+    if(widget.tenant!=null||!_validApproval||!_zero||!_libraryZero)return;
     await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>SchoolLeavingCertificatePage(student:StudentDocumentFolder(id:widget.id,name:widget.name,registrationNo:_s(_case['admissionNo']),active:false),role:widget.role)));
     if(_same)await _run(_load);
   }
   Future<void> _print()=>_run(()async{
+    if(widget.tenant!=null)return;
     final r=_case,financial=_map(r['financialClearance']);
     final pdf=await FinanceReportPdf.build(FinancePrintData(title:'Student exit clearance statement',
       subtitle:widget.name+' · '+_s(r['admissionNo']),intro:'Confidential school clearance record. All balances below were checked when the owner approved the exit.',
@@ -184,8 +198,8 @@ class _StudentExitPageState extends State<StudentExitPage>{
               FilledButton(onPressed:_busy||!all||!_zero||!_libraryZero?null:()=>_finalize(true),child:const Text('Approve exit & change status')),
             ]),
             if(_validApproval)Wrap(spacing:8,children:[
-              OutlinedButton.icon(onPressed:_busy?null:_print,icon:const Icon(Icons.print_outlined),label:const Text('Print clearance')),
-              FilledButton.icon(onPressed:_busy||!_zero||!_libraryZero?null:_certificate,icon:const Icon(Icons.description_outlined),label:const Text('Leaving certificate')),
+              OutlinedButton.icon(onPressed:widget.tenant!=null||_busy?null:_print,icon:const Icon(Icons.print_outlined),label:const Text('Print clearance')),
+              FilledButton.icon(onPressed:widget.tenant!=null||_busy||!_zero||!_libraryZero?null:_certificate,icon:const Icon(Icons.description_outlined),label:const Text('Leaving certificate')),
             ]),
           ]))),
           if(canCreate)FilledButton.icon(onPressed:_busy?null:_create,icon:const Icon(Icons.assignment_outlined),label:const Text('Start exit clearance')),

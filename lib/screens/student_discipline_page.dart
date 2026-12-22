@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:uuid/uuid.dart';
 import '../data/school_admin_client.dart';
+import '../data/school_tenant_scope.dart';
 import '../data/school_errors.dart';
 import '../data/school_repository.dart';
 import '../data/finance_document_reports.dart';
@@ -18,24 +19,30 @@ String _today()=>DateTime.now().toUtc().add(const Duration(hours:5)).toIso8601St
 bool _allowed(String role)=>role=='owner'||role=='principal';
 
 class StudentDisciplinePage extends StatefulWidget{
-  const StudentDisciplinePage({super.key,required this.role,this.studentId,this.studentName});
+  const StudentDisciplinePage({super.key,required this.role,this.studentId,this.studentName,this.tenant});
+  final SchoolTenantScope? tenant;
   final String role;
   final String? studentId,studentName;
   @override State<StudentDisciplinePage> createState()=>_StudentDisciplinePageState();
 }
 class _StudentDisciplinePageState extends State<StudentDisciplinePage>{
   final _client=SchoolAdminClient();
+  Future<Map<String,dynamic>> _request(String action,Map<String,dynamic> values){
+    final tenant=widget.tenant;
+    if(tenant!=null&&(!SchoolTenantScope.studentExitEnabled||tenant.uid!=FirebaseAuth.instance.currentUser?.uid))throw StateError('School session or exit access unavailable.');
+    return _client.request(action,values,tenant?.schoolId);
+  }
   final _uid=FirebaseAuth.instance.currentUser?.uid;
   final _rows=<Map<String,dynamic>>[];
   String _query='',_filter='',_cursor='',_error='';
   bool _busy=false,_loaded=false;
-  bool get _same=>mounted&&_uid!=null&&FirebaseAuth.instance.currentUser?.uid==_uid;
+  bool get _same=>mounted&&_uid!=null&&FirebaseAuth.instance.currentUser?.uid==_uid&&(widget.tenant==null||(SchoolTenantScope.studentExitEnabled&&widget.tenant!.uid==_uid));
   @override void initState(){super.initState();if(_allowed(widget.role))_load(reset:true);}
   Future<void> _load({bool reset=false})async{
     if(!_same||_busy)return;
     setState((){_busy=true;_error='';});
     try{
-      final r=await _client.request('disciplineList',{if(widget.studentId!=null)'studentId':widget.studentId,'cursor':reset?'':_cursor});
+      final r=await _request('disciplineList',{if(widget.studentId!=null)'studentId':widget.studentId,'cursor':reset?'':_cursor});
       if(_same)setState((){
         if(reset)_rows.clear();
         _rows.addAll((r['rows'] as List).map(_map));_cursor=_s(r['cursor']);_loaded=true;
@@ -44,14 +51,14 @@ class _StudentDisciplinePageState extends State<StudentDisciplinePage>{
     finally{if(mounted)setState(()=>_busy=false);}
   }
   Future<void> _open(String id)async{
-    await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>_DisciplineCasePage(id:id,role:widget.role)));
+    await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>_DisciplineCasePage(id:id,role:widget.role,tenant:widget.tenant)));
     if(_same)await _load(reset:true);
   }
   Future<void> _create()async{
     String? id=widget.studentId;
     String name=widget.studentName??'';
     if(id==null){
-      final student=await showDialog<StudentRecord>(context:context,builder:(_)=>const _ChooseStudent());
+      final student=await showDialog<StudentRecord>(context:context,builder:(_)=>_ChooseStudent(tenant:widget.tenant));
       if(student==null||!_same)return;
       id=student.id;name=student.fullName;
     }
@@ -61,7 +68,7 @@ class _StudentDisciplinePageState extends State<StudentDisciplinePage>{
     final caseId=const Uuid().v4();
     setState((){_busy=true;_error='';});
     try{
-      await _client.request('disciplineCreate',{'id':caseId,'studentId':id,'category':r['choice'],'incidentDate':r['date'],'report':r['note'],'source':r['source']});
+      await _request('disciplineCreate',{'id':caseId,'studentId':id,'category':r['choice'],'incidentDate':r['date'],'report':r['note'],'source':r['source']});
       if(_same){setState(()=>_busy=false);await _open(caseId);}
     }catch(e){if(_same)setState(()=>_error=schoolErrorMessage(e));}
     finally{if(mounted)setState(()=>_busy=false);}
@@ -98,11 +105,12 @@ class _StudentDisciplinePageState extends State<StudentDisciplinePage>{
 }
 
 class _ChooseStudent extends StatefulWidget{
-  const _ChooseStudent();
+  const _ChooseStudent({this.tenant});
+  final SchoolTenantScope? tenant;
   @override State<_ChooseStudent> createState()=>_ChooseStudentState();
 }
 class _ChooseStudentState extends State<_ChooseStudent>{
-  late final _students=SchoolRepository().watchStudents();
+  late final _students=SchoolRepository(tenant:widget.tenant).watchStudents();
   String _query='';
   @override Widget build(BuildContext context)=>AlertDialog(title:const Text('Select admitted student'),content:SizedBox(width:520,height:440,child:Column(children:[
     TextField(autofocus:true,decoration:const InputDecoration(prefixIcon:Icon(Icons.search),hintText:'Student name, admission or roll number'),onChanged:(v)=>setState(()=>_query=v.trim().toLowerCase())),
@@ -116,17 +124,23 @@ class _ChooseStudentState extends State<_ChooseStudent>{
 }
 
 class _DisciplineCasePage extends StatefulWidget{
-  const _DisciplineCasePage({required this.id,required this.role});
+  const _DisciplineCasePage({required this.id,required this.role,this.tenant});
+  final SchoolTenantScope? tenant;
   final String id,role;
   @override State<_DisciplineCasePage> createState()=>_DisciplineCasePageState();
 }
 class _DisciplineCasePageState extends State<_DisciplineCasePage>{
   final _client=SchoolAdminClient();
+  Future<Map<String,dynamic>> _request(String action,Map<String,dynamic> values){
+    final tenant=widget.tenant;
+    if(tenant!=null&&(!SchoolTenantScope.studentExitEnabled||tenant.uid!=FirebaseAuth.instance.currentUser?.uid))throw StateError('School session or exit access unavailable.');
+    return _client.request(action,values,tenant?.schoolId);
+  }
   final _uid=FirebaseAuth.instance.currentUser?.uid;
   Map<String,dynamic> _case={};
   String _error='';
   bool _busy=false;
-  bool get _same=>mounted&&_uid!=null&&FirebaseAuth.instance.currentUser?.uid==_uid;
+  bool get _same=>mounted&&_uid!=null&&FirebaseAuth.instance.currentUser?.uid==_uid&&(widget.tenant==null||(SchoolTenantScope.studentExitEnabled&&widget.tenant!.uid==_uid));
   bool get _owner=>widget.role=='owner';
   bool get _open=>_case['state']=='open';
   List<Map<String,dynamic>> get _history=>(_case['events'] as List? ?? const []).map(_map).toList();
@@ -134,7 +148,7 @@ class _DisciplineCasePageState extends State<_DisciplineCasePage>{
     _history.any((e)=>['guardian_contact','parent_meeting'].contains(e['type']))&&_history.any((e)=>['warning','corrective_action'].contains(e['type']));
   @override void initState(){super.initState();if(_allowed(widget.role))_run(_load);}
   Future<void> _load()async{
-    final r=await _client.request('disciplineGet',{'id':widget.id});
+    final r=await _request('disciplineGet',{'id':widget.id});
     if(_same)setState(()=>_case=_map(r['case']));
   }
   Future<void> _run(Future<void> Function() f)async{
@@ -144,7 +158,7 @@ class _DisciplineCasePageState extends State<_DisciplineCasePage>{
     finally{if(mounted)setState(()=>_busy=false);}
   }
   Future<void> _change(String action,Map<String,dynamic> values)=>_run(()async{
-    final r=await _client.request(action,{'id':widget.id,'revision':_case['revision'],...values});
+    final r=await _request(action,{'id':widget.id,'revision':_case['revision'],...values});
     if(_same)setState(()=>_case=_map(r['case']));
   });
   Future<void> _event()async{
@@ -164,17 +178,18 @@ class _DisciplineCasePageState extends State<_DisciplineCasePage>{
   }
   Future<void> _exit()=>_run(()async{
     final id=_s(_case['studentId']);
-    final current=await _client.request('studentExitGet',{'id':id});
+    final current=await _request('studentExitGet',{'id':id});
     final existing=_map(current['case']);
     if(existing['state']=='pending'&&existing['disciplineId']!=widget.id)throw StateError('Another exit request is pending. Review or reject it first.');
     if(existing['state']!='pending'){
-      await _client.request('studentExitCreate',{'id':id,'operationId':const Uuid().v4(),'target':'dismissed','expectedStatus':current['currentStatus'],'expectedChangeId':current['lastChangeId'],
+      await _request('studentExitCreate',{'id':id,'operationId':const Uuid().v4(),'target':'dismissed','expectedStatus':current['currentStatus'],'expectedChangeId':current['lastChangeId'],
         'disciplineId':widget.id,'reason':'Owner-approved discipline case '+widget.id});
     }
-    if(_same)await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>StudentExitPage(id:id,name:_s(_case['studentName']),role:widget.role)));
+    if(_same)await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>StudentExitPage(id:id,name:_s(_case['studentName']),role:widget.role,tenant:widget.tenant)));
     if(_same)await _load();
   });
   Future<void> _print()=>_run(()async{
+    if(widget.tenant!=null)return;
     final c=_case;
     final pdf=await FinanceReportPdf.build(FinancePrintData(title:'Confidential discipline case report',subtitle:_s(c['studentName'])+' · '+_s(c['admissionNo']),
       intro:'Restricted internal record. Reported facts are not findings. '+_s(c['report'])+'\nReporting source: '+_s(c['source']),
@@ -220,7 +235,7 @@ class _DisciplineCasePageState extends State<_DisciplineCasePage>{
             FilledButton(onPressed:_busy?null:_exit,child:const Text('Start / open dismissal clearance')),
             OutlinedButton(onPressed:_busy?null:_revoke,child:const Text('Revoke authorization')),
           ]),
-          OutlinedButton.icon(onPressed:_busy?null:_print,icon:const Icon(Icons.print_outlined),label:const Text('Print confidential case report')),
+          OutlinedButton.icon(onPressed:widget.tenant!=null||_busy?null:_print,icon:const Icon(Icons.print_outlined),label:const Text('Print confidential case report')),
         ],
       ]));
   }
