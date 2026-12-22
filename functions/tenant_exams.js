@@ -1,0 +1,133 @@
+'use strict';
+const {TenantAccessError}=require('./tenant_authorization');
+const {Timestamp}=require('firebase-admin/firestore');
+const {version}=require('./tenant_admission');
+const {createHash,randomUUID}=require('node:crypto');
+const fail=(m,s=400)=>{throw new TenantAccessError(m,s);};
+const id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,250}$/.test(x);
+const date=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x))&&new Date(x).toISOString().slice(0,10)===x;
+const map=x=>x&&typeof x==='object'&&!Array.isArray(x);
+const text=(x,max,required=false)=>{if(typeof x!=='string'||x.length>max||required&&!x.trim())fail('Invalid examination text');return x.trim();};
+const termNames={'First Term':'first','Mid Term':'mid','Final Term':'final'};
+const testNames=['Monthly Test','Weekly Test','Unit Test','Quiz','Other Test'];
+const actions=['examPublish','examSaveMarks','examSubmit','examSetResult','examClose','examSaveDraft','examDiscardDraft'];
+const list=(v,n)=>Array.isArray(v)&&v.length<=n&&v.every(id)&&new Set(v).size===v.length;
+const same=(a,b)=>a.length===b.length&&a.every(x=>b.includes(x));
+const mark=(n,m)=>typeof n==='number'&&Number.isFinite(n)&&n>=0&&n<=m;
+async function rows(tx,q,n){const s=await tx.get(q.limit(n+1));if(s.docs.length>n)fail('Examination exceeds safe record limit',409);return s.docs;}
+function identity(year,term){if(!Number.isInteger(year)||year<2000||year>2100||!Object.hasOwn(termNames,term))fail('Invalid term');return year+'_'+termNames[term];}
+function calendar(v){
+ if(!v||!date(v.startDate)||!date(v.endDate)||v.startDate>v.endDate||Date.parse(v.endDate)-Date.parse(v.startDate)>366*86400000||typeof v.skipSunday!=='boolean'||!map(v.excludedDates)||Object.keys(v.excludedDates).length>366)fail('Invalid calendar');
+ for(const [d,r] of Object.entries(v.excludedDates)){if(!date(d)||d<v.startDate||d>v.endDate)fail('Invalid closure date');text(r,200,true);}
+ return {startDate:v.startDate,endDate:v.endDate,skipSunday:v.skipSunday,excludedDates:v.excludedDates};
+}
+async function session(tx,school,v,year){
+ const y=(await rows(tx,school.collection('academic_years'),100)).filter(r=>r.data().start<=v.startDate&&r.data().end>=v.endDate);
+ if(y.length!==1||y[0].data().status!=='active'||Number(String(y[0].data().title).trim().slice(0,4))!==year)fail('Select the matching active academic year',409);
+ return y[0].id;
+}
+async function paper(tx,school,p,cal){
+ if(!p||!id(p.assignmentId)||!date(p.date)||p.date<cal.startDate||p.date>cal.endDate||Object.hasOwn(cal.excludedDates,p.date)||cal.skipSunday&&new Date(p.date+'T00:00:00Z').getUTCDay()===0||!Number.isInteger(p.startMinute)||p.startMinute<0||!Number.isInteger(p.durationMinutes)||p.durationMinutes<1||p.durationMinutes>600||p.startMinute+p.durationMinutes>=1440||!['Theory','Practical / Lab','Oral'].includes(p.type)||!mark(p.maxMarks,1000)||p.maxMarks===0)fail('Invalid paper');
+ const a=(await tx.get(school.collection('teacher_assignments').doc(p.assignmentId))).data();
+ if(!a||a.active!==true||!id(a.staffId)||!id(a.classId)||!id(a.subjectId))fail('Invalid assignment',409);
+ const cls=school.collection('classes').doc(a.classId);
+ const [c,s,t]=(await Promise.all([tx.get(cls),tx.get(cls.collection('subjects').doc(a.subjectId)),tx.get(school.collection('staff').doc(a.staffId))])).map(x=>x.data());
+ if(c?.active!==true||s?.active!==true||t?.active!==true||t.roleType!=='teacher')fail('Inactive teacher, class or subject',409);
+ const endMinute=p.startMinute+p.durationMinutes;
+ return {assignmentId:p.assignmentId,staffId:a.staffId,classId:a.classId,className:a.className??c.name??'',subjectId:a.subjectId,subject:s.name,examDate:p.date,paperType:p.type,startMinute:p.startMinute,endMinute,durationMinutes:p.durationMinutes,endAt:Timestamp.fromMillis(Date.parse(p.date+'T00:00:00Z')+(endMinute-300)*60000),maxMarks:p.maxMarks,instructions:text(p.instructions??'',1000),syllabusCoverage:text(p.syllabusCoverage??'',20000)};
+}
+async function complete(tx,ref,p){
+ const expected=p.expectedStudentIds;
+ if(!list(expected,1000)||!expected.length||!list(p.markedStudentIds,1000)||!same(expected,p.markedStudentIds))fail('Enter all student marks first',409);
+ const marks=await rows(tx,ref.collection('marks'),1000);
+ if(!same(marks.map(r=>r.id),expected)||marks.some(r=>{const m=r.data();return m.examId!==ref.id||m.studentId!==r.id||m.classId!==p.classId||!mark(m.score,p.maxMarks);}))fail('Incomplete or inconsistent marks',409);
+}
+async function examAction(scope,b){
+ if(!actions.includes(b.action))fail('Invalid action');
+ return scope.runTransaction(async(tx,school)=>{
+  const exams=school.collection('examinations'),terms=school.collection('exam_term_cycles'),drafts=school.collection('exam_term_drafts'),control=school.collection('exam_term_control').doc('current'),now=Timestamp.now();
+  if(['examPublish','examSaveDraft','examDiscardDraft'].includes(b.action)){
+   const test=b.action==='examPublish'&&b.kind==='test';
+   if(b.action==='examPublish'&&!test&&b.kind!=='term')fail('Invalid assessment kind');
+   const cid=test?null:identity(b.year,b.category),cref=test?null:terms.doc(cid),dref=test?null:drafts.doc(cid);
+   const [c,d,ctrl]=test?[null,null,null]:(await Promise.all([tx.get(cref),tx.get(dref),tx.get(control)])).map(s=>s.data());
+   if(!test&&version(d?.updatedAt)!==b.expectedUpdatedAt)fail('Draft changed. Refresh.',409);
+   if(b.action==='examDiscardDraft'){if(!d)fail('Draft not found',404);tx.delete(dref);return {};}
+   if(c&&c.status!=='active')fail('Examination closed',409);
+   if(b.action==='examSaveDraft'){
+    const v=b.value;if(!map(v)||!map(v.classSchedules)||Object.keys(v.classSchedules).length>100||Buffer.byteLength(JSON.stringify(v))>700000)fail('Invalid draft');
+    const cal=calendar(v);await session(tx,school,cal,b.year);
+    if(c&&(c.startDate!==cal.startDate||c.endDate!==cal.endDate))fail('Use active window',409);
+    for(const [k,s] of Object.entries(v.classSchedules)){
+     if(!id(k)||!map(s)||!Array.isArray(s.papers)||s.papers.length>15||!Array.isArray(s.pendingDates)||s.pendingDates.length>15||c&&(!c.plannedClassIds.includes(k)||c.classIds.includes(k)))fail('Invalid class sheet',409);
+     if((await tx.get(school.collection('classes').doc(k))).data()?.active!==true)fail('Inactive class',409);
+    }
+    tx.set(dref,{...cal,title:text(v.title,100,true),classSchedules:v.classSchedules,classId:'',papers:[],pendingDates:[],academicYear:b.year,category:b.category,updatedBy:scope.uid,updatedAt:now});
+    return {seconds:now.seconds,nanoseconds:now.nanoseconds};
+   }
+   const cal=calendar(c??b),academicYearId=await session(tx,school,cal,b.year),title=text(b.title,100,true);
+   if(!Array.isArray(b.papers)||!b.papers.length||b.papers.length>15||test&&(!testNames.includes(b.category)||b.papers.length!==1))fail('Invalid paper list');
+   if(!test){
+    if(c&&(ctrl?.cycleId!==cid||b.activeCycleId!==cid)||!c&&b.activeCycleId!=null)fail('Active examination changed',409);
+    if(!c&&ctrl?.cycleId){const prev=(await tx.get(terms.doc(ctrl.cycleId))).data();if(prev?.status!=='closed')fail('Close active examination first',409);}
+   }
+   const fields=[];for(const p of b.papers)fields.push(await paper(tx,school,p,cal));
+   const classId=fields[0].classId,keys=fields.map(p=>p.subjectId+'|'+p.paperType);
+   if(fields.some(p=>p.classId!==classId)||new Set(keys).size!==keys.length||!test&&new Set(fields.map(p=>p.examDate)).size!==fields.length)fail('Duplicate subject/type or class/day conflict',409);
+   const catalog=await rows(tx,school.collection('classes').doc(classId).collection('subjects'),100);
+   if(!test&&catalog.some(s=>s.data().active===true&&!fields.some(p=>p.subjectId===s.id)))fail('Schedule all active subjects',409);
+   const planned=c?.plannedClassIds??(await rows(tx,school.collection('classes'),300)).filter(r=>r.data().active===true).map(r=>r.id).sort();
+   if(!test&&(!list(planned,300)||!planned.includes(classId)||c?.classIds.includes(classId)||!c&&(!list(b.plannedClassIds,300)||!same(planned,b.plannedClassIds))))fail('Class plan changed or already scheduled',409);
+   const roster=await rows(tx,school.collection('students').where('classId','==',classId),1000);
+   const students=Object.fromEntries(roster.filter(r=>r.data().active===true&&r.data().status==='admitted').map(r=>[r.id,{fullName:r.data().fullName??'Student',guardianName:r.data().guardianName??'',rollNo:r.data().rollNo??''}]));
+   const expected=Object.keys(students);if(!list(expected,1000)||!expected.length||Buffer.byteLength(JSON.stringify(students))>300000)fail('Roster unavailable or too large',409);
+   const ids=fields.map(p=>test?'EX-'+createHash('sha256').update(JSON.stringify([classId,p.subjectId,b.category,p.examDate])).digest('hex'):'EX-'+randomUUID());
+   if(test&&(await tx.get(exams.doc(ids[0]))).data())fail('Test already exists',409);
+   const slots={...c?.slots};
+   if(!test)for(const [i,p] of fields.entries()){const key=classId+'__'+p.examDate;if(Object.hasOwn(slots,key))fail('Class date conflict',409);slots[key]=ids[i];}
+   if(!test&&(c?.paperIds?.length??0)+ids.length>1200)fail('Term paper limit reached',409);
+   const sessionId=randomUUID();
+   fields.forEach((p,i)=>tx.create(exams.doc(ids[i]),{...p,sessionId,kind:test?'test':'term',category:b.category,sessionTitle:c?.title??title,title:(c?.title??title)+' – '+p.subject,startDate:cal.startDate,endDate:cal.endDate,academicYearId,academicYear:b.year,...(!test?{cycleId:cid}:{}),expectedStudentIds:expected,rosterSnapshot:students,markedStudentIds:[],active:true,resultStatus:'draft',createdBy:scope.uid,createdAt:now,updatedAt:now}));
+   if(!test){
+    const cycle={...cal,academicYear:b.year,academicYearId,category:b.category,title:c?.title??title,status:'active',plannedClassIds:planned,classIds:[...c?.classIds??[],classId],paperIds:[...c?.paperIds??[],...ids],releasedPaperIds:c?.releasedPaperIds??[],slots,lastClassId:classId,updatedAt:now};
+    if(c)tx.update(cref,cycle);else{tx.create(cref,{...cycle,createdBy:scope.uid,createdAt:now});tx.set(control,{cycleId:cid,updatedAt:now});}
+    if(d){const rest={...d.classSchedules};delete rest[classId];if(Object.keys(rest).length)tx.update(dref,{classSchedules:rest,classId:'',papers:[],pendingDates:[],updatedBy:scope.uid,updatedAt:now});else tx.delete(dref);}
+   }
+   return {paperIds:ids};
+  }
+  if(b.action==='examClose'){
+   if(!id(b.cycleId))fail('Invalid term');
+   const ref=terms.doc(b.cycleId),c=(await tx.get(ref)).data();
+   if(c?.status!=='active'||!list(c.paperIds,1200)||!list(c.releasedPaperIds,1200)||!list(c.plannedClassIds,300)||!list(c.classIds,300)||!c.paperIds.length||!c.plannedClassIds.length||!same(c.paperIds,c.releasedPaperIds)||!same(c.plannedClassIds,c.classIds))fail('Release all papers for all planned classes',409);
+   if((await tx.get(drafts.doc(b.cycleId))).data())fail('Resolve remaining drafts',409);
+   const papers=await rows(tx,exams.where('cycleId','==',b.cycleId),1200);
+   if(!same(papers.map(r=>r.id),c.paperIds)||papers.some(r=>r.data().resultStatus!=='released'||!list(r.data().expectedStudentIds,1000)||!list(r.data().markedStudentIds,1000)||!r.data().expectedStudentIds.length||!same(r.data().expectedStudentIds,r.data().markedStudentIds)))fail('Incomplete released paper records',409);
+   tx.update(ref,{status:'closed',closedBy:scope.uid,closedAt:now,updatedAt:now});return {};
+  }
+  if(!id(b.examId))fail('Invalid paper');
+  const ref=exams.doc(b.examId),p=(await tx.get(ref)).data();
+  if(!p||p.active!==true||!mark(p.maxMarks,1000)||p.maxMarks===0)fail('Paper unavailable',409);
+  const cref=p.cycleId?terms.doc(p.cycleId):null,c=cref?(await tx.get(cref)).data():null;
+  if(cref&&c?.status!=='active')fail('Examination closed',409);
+  if(b.action==='examSaveMarks'){
+   if(p.resultStatus!=='draft'||!map(b.scores)||!map(b.expected)||!list(p.expectedStudentIds,1000)||!list(p.markedStudentIds,1000))fail('Marks locked or register invalid',409);
+   const entries=Object.entries(b.scores);
+   if(!entries.length||entries.length>200||!same(Object.keys(b.expected),Object.keys(b.scores))||entries.some(([i,n])=>!p.expectedStudentIds.includes(i)||!mark(n,p.maxMarks)||b.expected[i]!==null&&!mark(b.expected[i],p.maxMarks)))fail('Invalid marks');
+   const pending=[];
+   for(const [i,n] of entries){const target=ref.collection('marks').doc(i),old=(await tx.get(target)).data();if(old&&(old.examId!==b.examId||old.studentId!==i||old.classId!==p.classId))fail('Inconsistent saved mark',409);if(old?.score===n)continue;if((old?.score??null)!==b.expected[i])fail('Marks changed. Refresh.',409);pending.push({i,n,target});}
+   if(pending.length){for(const {i,n,target} of pending)tx.set(target,{examId:b.examId,studentId:i,classId:p.classId,score:n,teacherUid:scope.uid,updatedAt:now});tx.update(ref,{markedStudentIds:[...new Set([...p.markedStudentIds,...pending.map(x=>x.i)])],updatedAt:now});}
+   return {saved:pending.length};
+  }
+  if(b.action==='examSubmit'||b.action==='examSetResult'&&b.release===true){
+   if(p.resultStatus!==(b.action==='examSubmit'?'draft':'submitted')||typeof p.endAt?.toMillis!=='function'||p.endAt.toMillis()>now.toMillis()||c&&Object.hasOwn(c.excludedDates??{},p.examDate))fail('Paper must have ended and be ready for submission or release',409);
+   await complete(tx,ref,p);
+   tx.update(ref,{resultStatus:b.action==='examSubmit'?'submitted':'released',...(b.action==='examSubmit'?{submittedBy:scope.uid,submittedAt:now}:{releasedBy:scope.uid,releasedAt:now}),updatedAt:now});
+   if(b.action==='examSetResult'&&c)tx.update(cref,{releasedPaperIds:[...new Set([...c.releasedPaperIds,b.examId])],lastPaperId:b.examId,updatedAt:now});return {};
+  }
+  if(b.action==='examSetResult'&&b.release===false&&['submitted','released'].includes(p.resultStatus)){
+   tx.update(ref,{resultStatus:'draft',updatedAt:now});if(c)tx.update(cref,{releasedPaperIds:c.releasedPaperIds.filter(i=>i!==b.examId),lastPaperId:b.examId,updatedAt:now});return {};
+  }
+  fail('Invalid result action',409);
+ });
+}
+module.exports={examActions:actions,examAction};
