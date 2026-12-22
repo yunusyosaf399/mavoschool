@@ -372,7 +372,7 @@ class LeavingCertificatePdf {
     const navy=PdfColor.fromInt(0xff102b50);
     pw.Widget cell(LeavingField f)=>pw.Expanded(child:pw.Container(height:21,padding:const pw.EdgeInsets.symmetric(horizontal:4,vertical:2),child:pw.Row(children:[
       pw.Text(f.label+': ',style:pw.TextStyle(fontSize:8,fontWeight:pw.FontWeight.bold)),
-      pw.Expanded(child:pw.Container(alignment:pw.Alignment.centerLeft,decoration:const pw.BoxDecoration(border:pw.Border(bottom:pw.BorderSide(color:PdfColors.grey500,width:.4))),child:pw.FittedBox(fit:pw.BoxFit.scaleDown,alignment:pw.Alignment.centerLeft,child:pw.Text(values[f.key]??'',style:const pw.TextStyle(fontSize:9)))))
+      pw.Expanded(child:pw.Container(alignment:pw.Alignment.centerLeft,decoration:const pw.BoxDecoration(border:pw.Border(bottom:pw.BorderSide(color:PdfColors.grey500,width:.4))),child:(values[f.key]??'').trim().isEmpty?pw.SizedBox(width:1,height:9):pw.FittedBox(fit:pw.BoxFit.scaleDown,alignment:pw.Alignment.centerLeft,child:pw.Text(values[f.key]!,style:const pw.TextStyle(fontSize:9)))))
     ])));
     doc.addPage(pw.Page(pageFormat:PdfPageFormat.a4.landscape,margin:const pw.EdgeInsets.all(24),build:(_)=>pw.Container(
       padding:const pw.EdgeInsets.all(16),decoration:pw.BoxDecoration(border:pw.Border.all(color:navy,width:1.6)),child:pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.stretch,children:[
