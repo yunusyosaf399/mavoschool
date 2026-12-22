@@ -1,4 +1,5 @@
 import 'school_admin_client.dart';
+import 'school_tenant_scope.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'parent_portal_repository.dart';
@@ -8,9 +9,11 @@ import 'syllabus_repository.dart';
 
 /// Promotion changes placement, never identity or historic financial/academic records.
 class StudentPromotionRepository {
-  StudentPromotionRepository({FirebaseFirestore? db,FirebaseAuth? auth})
+  StudentPromotionRepository({FirebaseFirestore? db,FirebaseAuth? auth,this.tenant})
       :db=db??FirebaseFirestore.instance,auth=auth??FirebaseAuth.instance;
+  final SchoolTenantScope? tenant;
   final FirebaseFirestore db;
+  CollectionReference<Map<String,dynamic>> _collection(String name)=>tenant?.collection(name)??db.collection(name);
   final FirebaseAuth auth;
   static const server=GetOptions(source:Source.server);
   static Map<String,dynamic> map(dynamic v)=>v is Map?Map<String,dynamic>.from(v):{};
@@ -24,7 +27,7 @@ class StudentPromotionRepository {
     return m!=null&&int.parse(m[2]!)==int.parse(m[1]!)+1;
   }
   static bool inPeriod(String date,String start,String end)=>date.isEmpty||(start.isEmpty||date.compareTo(start)>=0)&&date.compareTo(end)<=0;
-  void _owner(){if(auth.currentUser?.uid!=schoolOwnerUid)throw StateError('Only the owner can promote students.');}
+  void _owner(){if(auth.currentUser?.uid!=(tenant?.uid??schoolOwnerUid))throw StateError('Only the owner can promote students.');}
   Future<List<QueryDocumentSnapshot<Map<String,dynamic>>>> _all(Query<Map<String,dynamic>> q)async{
     final result=<QueryDocumentSnapshot<Map<String,dynamic>>>[];
     final ordered=q.orderBy(FieldPath.documentId);
@@ -36,14 +39,16 @@ class StudentPromotionRepository {
   }
   Future<(List<SchoolClass>,List<StudentRecord>)> loadPlacement()async{
     _owner();
-    final results=await Future.wait([_all(db.collection('classes')),_all(db.collection('students'))]);
+    final results=await Future.wait([_all(_collection('classes')),_all(_collection('students'))]);
     final classes=results[0].map(SchoolClass.fromSnapshot).toList()..sort((a,b)=>a.label.compareTo(b.label));
     final students=results[1].map(StudentRecord.fromSnapshot).where((s)=>s.active&&!s.isDraft).toList()..sort((a,b)=>a.fullName.compareTo(b.fullName));
     return (classes,students);
   }
-  String operationId()=>db.collection('student_enrollment_history').doc().id;
+  String operationId()=>_collection('student_enrollment_history').doc().id;
+  Future<List<QueryDocumentSnapshot<Map<String,dynamic>>>> loadAcademicYears(){_owner();return _all(_collection('academic_years'));}
   Future<List<Map<String,dynamic>>> history(String id)async{
-    final docs=await _all(db.collection('student_enrollment_history').where('studentId',isEqualTo:id));
+    _owner();
+    final docs=await _all(_collection('student_enrollment_history').where('studentId',isEqualTo:id));
     return docs.map((d)=>{'id':d.id,...d.data()}).toList()
       ..sort((a,b)=>(b['closedAt'] as Timestamp).compareTo(a['closedAt'] as Timestamp));
   }
@@ -54,6 +59,7 @@ class StudentPromotionRepository {
     required String toClass,required String academicYear,required String term,
     required String operationId,required List<QueryDocumentSnapshot<Map<String,dynamic>>> classwork,String? sourceYearId,String? targetYearId})async{
     _owner();
+    if(tenant!=null)throw StateError('Tenant promotion writes are not enabled until historical record integration is verified.');
     if(!validYear(academicYear)||!['Annual','Term 1','Term 2','Term 3'].contains(term)||(fromClass==toClass&&sourceYearId==null)||fromClass.isEmpty||toClass.isEmpty)throw ArgumentError('Choose different classes and a valid academic year.');
     if(SchoolAdminClient.atomicDirectoryWrites||sourceYearId!=null){
       await SchoolAdminClient().request('directoryPromoteStudent',{
@@ -179,14 +185,15 @@ class StudentPromotionRepository {
       }
     });
   }
-  Future<List<QueryDocumentSnapshot<Map<String,dynamic>>>> loadClasswork(String id){_owner();return _all(db.collection('classwork').where('classId',isEqualTo:id));}
+  Future<List<QueryDocumentSnapshot<Map<String,dynamic>>>> loadClasswork(String id){_owner();if(tenant!=null)throw StateError('Tenant promotion writes are not enabled.');return _all(db.collection('classwork').where('classId',isEqualTo:id));}
   Future<List<Map<String,dynamic>>> records(Map<String,dynamic> enrollment,String type)async{
+    if(tenant!=null)_owner();
     if(type=='syllabus'){
-      final docs=await _all(db.collection('parent_syllabus_history').doc(enrollment['studentId'] as String).collection('items').where('historyId',isEqualTo:enrollment['id']));
+      final docs=await _all(_collection('parent_syllabus_history').doc(enrollment['studentId'] as String).collection('items').where('historyId',isEqualTo:enrollment['id']));
       return docs.map((d)=>{'id':d.id,...d.data()}).toList();
     }
     if(type=='classwork'){
-      final docs=await _all(db.collection('student_enrollment_history').doc(enrollment['id'] as String).collection('enrollment_work'));
+      final docs=await _all(_collection('student_enrollment_history').doc(enrollment['id'] as String).collection('enrollment_work'));
       return docs.map((d)=>{'id':d.id,...d.data()}).toList();
     }
     final raw=map(enrollment['records'])[type];
@@ -194,6 +201,7 @@ class StudentPromotionRepository {
     final result=<Map<String,dynamic>>[];
     for(var i=0;i<paths.length;i+=12){
       final chunk=await Future.wait(paths.skip(i).take(12).map((path)async{
+        if(tenant!=null)throw StateError('Linked attendance, examination and finance records require their tenant modules. Original records remain unchanged.');
         final doc=await db.doc(path).get(server);
         final data=doc.data();
         if(data==null)return <String,dynamic>{'id':doc.id,'unavailable':true};

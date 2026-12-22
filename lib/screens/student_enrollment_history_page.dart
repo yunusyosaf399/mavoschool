@@ -1,16 +1,18 @@
 import 'package:flutter/material.dart';
 import '../data/student_promotion_repository.dart';
+import '../data/school_tenant_scope.dart';
 import '../data/school_errors.dart';
 import '../data/finance_models.dart';
 import '../data/syllabus_repository.dart';
 
 class StudentEnrollmentHistoryPage extends StatefulWidget{
-  const StudentEnrollmentHistoryPage({super.key,required this.studentId,required this.name});
+  const StudentEnrollmentHistoryPage({super.key,required this.studentId,required this.name,this.tenant});
+  final SchoolTenantScope? tenant;
   final String studentId,name;
   @override State<StudentEnrollmentHistoryPage> createState()=>_StudentEnrollmentHistoryPageState();
 }
 class _StudentEnrollmentHistoryPageState extends State<StudentEnrollmentHistoryPage>{
-  late final _repo=StudentPromotionRepository();
+  late final _repo=StudentPromotionRepository(tenant:widget.tenant);
   late final _history=_repo.history(widget.studentId);
   @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Enrollment history')),
     body:FutureBuilder(future:_history,builder:(context,snapshot){

@@ -307,10 +307,10 @@ class _StudentProfilePageState extends State<StudentProfilePage> {
                 if(mounted)_reload();
               }),
               if(widget.tenant==null) ListTile(leading:const Icon(Icons.assignment_outlined),title:const Text('Discipline & behavioral history'),subtitle:const Text('Confidential incidents, warnings and parent meetings'),trailing:const Icon(Icons.chevron_right),onTap:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentDisciplinePage(role:widget.role,studentId:record.id,studentName:name)))),
-              if(widget.tenant==null) ListTile(leading:const Icon(Icons.history),title:const Text('Status history'),subtitle:const Text('Confidential enrollment decisions'),trailing:const Icon(Icons.chevron_right),
-                onTap:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentStatusHistoryPage(studentId:record.id,name:name)))),
+              ListTile(leading:const Icon(Icons.history),title:const Text('Status history'),subtitle:const Text('Confidential enrollment decisions'),trailing:const Icon(Icons.chevron_right),
+                onTap:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentStatusHistoryPage(studentId:record.id,name:name,tenant:widget.tenant)))),
             ])),
-            if(widget.tenant==null&&widget.role=='owner'&&!record.isDraft)Card(child:ListTile(leading:const Icon(Icons.history_edu),title:const Text('Enrollment history'),subtitle:const Text('Previous classes, attendance, fees and examination records'),trailing:const Icon(Icons.chevron_right),onTap:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentEnrollmentHistoryPage(studentId:widget.studentId,name:name))))),
+            if(widget.role=='owner'&&!record.isDraft)Card(child:ListTile(leading:const Icon(Icons.history_edu),title:const Text('Enrollment history'),subtitle:const Text('Previous classes, attendance, fees and examination records'),trailing:const Icon(Icons.chevron_right),onTap:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentEnrollmentHistoryPage(studentId:widget.studentId,name:name,tenant:widget.tenant))))),
             _section(context, 'Health and special needs', 'health', details),
             Card(
               child: Padding(

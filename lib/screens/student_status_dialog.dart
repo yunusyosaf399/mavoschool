@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../data/school_repository.dart';
+import '../data/school_tenant_scope.dart';
 import '../data/school_errors.dart';
 import '../data/school_admin_client.dart';
 import 'student_exit_page.dart';
@@ -90,12 +91,13 @@ class _StatusDialogState extends State<_StatusDialog>{
 }
 
 class StudentStatusHistoryPage extends StatefulWidget{
-  const StudentStatusHistoryPage({super.key,required this.studentId,required this.name});
+  const StudentStatusHistoryPage({super.key,required this.studentId,required this.name,this.tenant});
+  final SchoolTenantScope? tenant;
   final String studentId,name;
   @override State<StudentStatusHistoryPage> createState()=>_StudentStatusHistoryPageState();
 }
 class _StudentStatusHistoryPageState extends State<StudentStatusHistoryPage>{
-  late final _repo=SchoolRepository();
+  late final _repo=SchoolRepository(tenant:widget.tenant);
   late Future<List<Map<String,dynamic>>> _history=_repo.studentStatusHistory(widget.studentId);
   String label(Object? value)=>studentEnrollmentLabels[value]??(value??'').toString();
   @override Widget build(BuildContext context)=>Scaffold(

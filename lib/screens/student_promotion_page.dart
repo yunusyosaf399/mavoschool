@@ -1,4 +1,5 @@
 import '../data/school_admin_client.dart';
+import '../data/school_tenant_scope.dart';
 import 'student_avatar.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../data/syllabus_repository.dart';
@@ -9,17 +10,18 @@ import '../data/school_errors.dart';
 import 'student_enrollment_history_page.dart';
 
 class StudentPromotionPanel extends StatefulWidget {
-  const StudentPromotionPanel({super.key,this.onChanged,this.onBusyChanged,this.openYearClosing=false});
+  const StudentPromotionPanel({super.key,this.onChanged,this.onBusyChanged,this.openYearClosing=false,this.tenant});
+  final SchoolTenantScope? tenant;
   final bool openYearClosing;
   final ValueChanged<bool>? onBusyChanged;
   final VoidCallback? onChanged;
   @override State<StudentPromotionPanel> createState()=>_StudentPromotionPanelState();
 }
 class _StudentPromotionPanelState extends State<StudentPromotionPanel>{
-  late final _repo=StudentPromotionRepository();
+  late final _repo=StudentPromotionRepository(tenant:widget.tenant);
   late Future<(List<SchoolClass>,List<StudentRecord>)> _data=_repo.loadPlacement();
   String? _from,_to;
-  late bool _closing=widget.openYearClosing;
+  late bool _closing=widget.tenant==null&&widget.openYearClosing;
   QueryDocumentSnapshot<SyllabusData>? get _sourceYear=>_sessions.where((r)=>r.data()['status']=='active').firstOrNull;
   QueryDocumentSnapshot<SyllabusData>? get _targetYear=>_sessions.where((r)=>r.data()['status']=='planning'&&syllabusYearKey(r.data()['title'])==syllabusYearKey(_year.text)).firstOrNull;
   final _year=TextEditingController();
@@ -29,8 +31,10 @@ class _StudentPromotionPanelState extends State<StudentPromotionPanel>{
   @override void initState(){super.initState();_loadSessions();}
   Future<void> _loadSessions()async{
     try{
-      final repo=SyllabusRepository();
-      final rows=await repo.list(repo.years);
+      final tenant=widget.tenant;
+      final List<QueryDocumentSnapshot<SyllabusData>> rows;
+      if(tenant!=null){rows=await _repo.loadAcademicYears();}
+      else{final repo=SyllabusRepository();rows=await repo.list(repo.years);}
       if(!mounted)return;
       setState((){
         _sessions=rows;
@@ -51,6 +55,7 @@ class _StudentPromotionPanelState extends State<StudentPromotionPanel>{
   @override void dispose(){_year.dispose();super.dispose();}
   void _reload(){setState((){_data=_repo.loadPlacement();_selected.clear();});}
   Future<void> _promote(List<SchoolClass> classes,List<StudentRecord> students)async{
+    if(widget.tenant!=null)return;
     final from=_from,to=_to,year=_year.text.trim(),term=_term;
     if(from==null||to==null||(!_closing&&from==to)||!_validSession||_selected.isEmpty)return;
     final picked=students.where((s)=>s.classId==from&&s.active&&!s.isDraft&&_eligible(s)&&_selected.contains(s.id)).toList();
@@ -95,6 +100,7 @@ class _StudentPromotionPanelState extends State<StudentPromotionPanel>{
     }
   }
   Future<void> _graduation(List<StudentRecord> students)async{
+    if(widget.tenant!=null)return;
     final source=_sourceYear;
     final picked=students.where((s)=>s.classId==_from&&_eligible(s)&&_selected.contains(s.id)).toList();
     if(source==null||picked.isEmpty)return;
@@ -119,6 +125,7 @@ class _StudentPromotionPanelState extends State<StudentPromotionPanel>{
     }
   }
   Future<void> _closeYear()async{
+    if(widget.tenant!=null)return;
     final source=_sourceYear,target=_targetYear;
     if(source==null||target==null)return;
     setState(()=>_busy=true);widget.onBusyChanged?.call(true);
@@ -158,7 +165,8 @@ class _StudentPromotionPanelState extends State<StudentPromotionPanel>{
       final dest=destinations.any((c)=>c.id==_to)?_to:null;
       return Column(children:[
         Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-          SwitchListTile(dense:true,contentPadding:EdgeInsets.zero,title:const Text('Academic year closing'),subtitle:const Text('Final results, promotion, repetition and graduation clearance'),value:_closing,onChanged:_busy?null:(v)=>setState((){_closing=v;_term='Annual';_to=null;_selected.clear();final session=_sessions.where((r)=>r.data()['status']==(v?'planning':'active')).firstOrNull;_year.text=session==null?'':syllabusYearKey(session.data()['title']);})),
+          if(widget.tenant!=null)const Padding(padding:EdgeInsets.only(bottom:8),child:Text('School-scoped promotion preview. Placement changes and year closing remain disabled until historical record integration is verified.')),
+          SwitchListTile(dense:true,contentPadding:EdgeInsets.zero,title:const Text('Academic year closing'),subtitle:const Text('Final results, promotion, repetition and graduation clearance'),value:_closing,onChanged:widget.tenant!=null||_busy?null:(v)=>setState((){_closing=v;_term='Annual';_to=null;_selected.clear();final session=_sessions.where((r)=>r.data()['status']==(v?'planning':'active')).firstOrNull;_year.text=session==null?'':syllabusYearKey(session.data()['title']);})),
           if(_closing)Text('Closing session: ${_sourceYear?.data()['title']??'No active session'}'),
           LayoutBuilder(builder:(context,c){
             final fields=[
@@ -204,11 +212,11 @@ class _StudentPromotionPanelState extends State<StudentPromotionPanel>{
         Expanded(child:shown.isEmpty?Center(child:Text(source==null?'Select a current class.':'No eligible students match.')):ListView.builder(
           itemCount:shown.length,itemBuilder:(context,i){
             final s=shown[i];return CheckboxListTile(value:_selected.contains(s.id),title:Text(s.listName,maxLines:2,overflow:TextOverflow.ellipsis),
-              subtitle:Text(s.admissionNo+' · '+(classes.where((c)=>c.id==s.classId).firstOrNull?.label??studentClassLabel(s.classId))),secondary:IconButton(tooltip:'Enrollment history',onPressed:_busy?null:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentEnrollmentHistoryPage(studentId:s.id,name:s.fullName))),icon:StudentAvatar(studentId:s.id,name:s.fullName,photoPath:s.photoPath)),
+              subtitle:Text(s.admissionNo+' · '+(classes.where((c)=>c.id==s.classId).firstOrNull?.label??studentClassLabel(s.classId))),secondary:IconButton(tooltip:'Enrollment history',onPressed:_busy?null:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentEnrollmentHistoryPage(studentId:s.id,name:s.fullName,tenant:widget.tenant))),icon:StudentAvatar(studentId:s.id,name:s.fullName,photoPath:s.photoPath,tenant:widget.tenant)),
               onChanged:_busy?null:(v)=>setState((){if(v==true){_selected.add(s.id);}else{_selected.remove(s.id);}}));
           })),
         Padding(padding:const EdgeInsets.all(12),child:SizedBox(width:double.infinity,child:FilledButton.icon(
-          onPressed:_busy||source==null||dest==null||_selected.isEmpty||!_validSession?null:()=>_promote(classes,students),
+          onPressed:widget.tenant!=null||_busy||source==null||dest==null||_selected.isEmpty||!_validSession?null:()=>_promote(classes,students),
           icon:const Icon(Icons.upgrade),label:Text(_busy?'Processing…':_closing&&source==dest?'Review class repetition (${_selected.length})':'Review promotion (${_selected.length})')))),
       ]);
     }));

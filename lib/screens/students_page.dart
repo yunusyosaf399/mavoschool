@@ -524,6 +524,8 @@ class _StudentsPageState extends State<StudentsPage> {
                                             } else {
                                               _openProfile(student);
                                             }
+                                          } else if(action=='history') {
+                                            Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentStatusHistoryPage(studentId:student.id,name:student.fullName,tenant:widget.tenant)));
                                           } else if(widget.tenant!=null) {
                                             return; // No legacy student actions in tenant routes.
                                           } else if(action=='status') {
@@ -532,8 +534,7 @@ class _StudentsPageState extends State<StudentsPage> {
                                             Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentDisciplinePage(role:widget.role,studentId:student.id,studentName:student.fullName)));
                                           } else if(action=='exit') {
                                             Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentExitPage(id:student.id,name:student.fullName,role:widget.role))).then((_) {if(mounted)_refreshStudents();});
-                                          } else if(action=='history') {
-                                            Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentStatusHistoryPage(studentId:student.id,name:student.fullName)));
+
                                           }
                                         },
                                         itemBuilder: (_) => [
@@ -548,7 +549,7 @@ class _StudentsPageState extends State<StudentsPage> {
                                             const PopupMenuItem(value:'exit',child:Text('Exit clearance')),
                                           if(widget.tenant==null&&_canEdit&&!student.isDraft)
                                             const PopupMenuItem(value:'discipline',child:Text('Discipline & behavior')),
-                                          if(widget.tenant==null&&!student.isDraft)
+                                          if(!student.isDraft)
                                             const PopupMenuItem(value:'history',child:Text('Status history')),
                                         ],
                                       ),
@@ -568,9 +569,7 @@ class _StudentsPageState extends State<StudentsPage> {
           ),
         ),
       ),
-      if(_promotionOpened&&widget.tenant!=null)
-        const Center(child:Padding(padding:EdgeInsets.all(24),child:Text('Promotion and academic year closing require tenant integration.')))
-      else if(_promotionOpened)StudentPromotionPanel(openYearClosing:widget.openYearClosing,onChanged:_refreshStudents,onBusyChanged:(busy){if(mounted)setState(()=>_promotionBusy=busy);}) else const SizedBox.shrink(),
+      if(_promotionOpened)StudentPromotionPanel(tenant:widget.tenant,openYearClosing:widget.openYearClosing,onChanged:_refreshStudents,onBusyChanged:(busy){if(mounted)setState(()=>_promotionBusy=busy);}) else const SizedBox.shrink(),
       ])),
       ]),
     );

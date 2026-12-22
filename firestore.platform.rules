@@ -49,7 +49,16 @@ service cloud.firestore {
     allow get: if activeSchoolOwner(schoolId) || (linkedActiveMember(schoolId) && request.auth.uid == uid && get(/databases/$(database)/documents/schools/$(schoolId)).data.status == 'active');
     allow list: if activeSchoolOwner(schoolId);
    }
-   match /students/{studentId} { allow get, list: if activeSchoolOwner(schoolId); }
+   match /students/{studentId} {
+    allow get, list: if activeSchoolOwner(schoolId);
+    match /status_history/{changeId} { allow get, list: if activeSchoolOwner(schoolId); }
+   }
+   match /academic_years/{yearId} { allow get, list: if activeSchoolOwner(schoolId); }
+   match /student_enrollment_history/{historyId} {
+    allow get, list: if activeSchoolOwner(schoolId);
+    match /enrollment_work/{itemId} { allow get, list: if activeSchoolOwner(schoolId); }
+   }
+   match /parent_syllabus_history/{studentId}/items/{itemId} { allow get, list: if activeSchoolOwner(schoolId); }
    match /staff/{staffId} { allow get, list: if activeSchoolOwner(schoolId); }
    match /teacher_assignments/{assignmentId} { allow get, list: if activeSchoolOwner(schoolId); }
    match /teacher_class_links/{linkId} { allow get, list: if activeSchoolOwner(schoolId); }
