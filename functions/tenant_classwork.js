@@ -9,7 +9,7 @@ const date=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinit
 const text=(x,max,required=false)=>{if(typeof x!=='string'||x.length>max||required&&!x.trim())fail('Invalid classwork text');return x.trim();};
 const kinds=['homework','assignment','activity'];
 const ownerActions=['classworkCreate','classworkSaveScores','classworkReview'];
-const teacherActions=['classworkCreate','classworkSaveScores','classworkReview','classworkTeacherList','classworkTeacherRegister','classworkTeacherAssignments','classworkTeacherTopics'];
+const teacherActions=['classworkCreate','classworkSaveScores','classworkReview','classworkTeacherList','classworkTeacherRegister','classworkTeacherSubmissions','classworkTeacherAssignments','classworkTeacherTopics'];
 const parentActions=['classworkParentChildren','classworkParentList','classworkParentDetail','classworkParentSubmit'];
 async function rows(tx,q,n){const result=await tx.get(q.limit(n+1));if(result.docs.length>n)fail('Too many records; choose a smaller class or period.',409);return result.docs;}
 const samePlacement=(d,w)=>d?.status==='admitted'&&d.active===true&&d.classId===w.classId;
@@ -103,8 +103,13 @@ async function classworkAction(scope,b,role='owner'){
    tx.create(target,{studentId:b.studentId,classId:w.classId,answer:text(b.answer,12000,true),status:'submitted',submittedBy:scope.uid,submittedAt:now});return {};
   }
   if(b.action==='classworkTeacherRegister'){
-   const [roster,marks,settings,submitted]=await Promise.all([rows(tx,students.where('classId','==',w.classId),1000),rows(tx,scores,1000),tx.get(config),rows(tx,submissions,1000)]);
-   return {work:publicWork(w),roster:roster.filter(r=>samePlacement(r.data(),w)).map(r=>({id:r.id,fullName:r.data().fullName??'',rollNo:r.data().rollNo??'',admissionNo:r.data().admissionNo??r.id,guardianName:r.data().guardianName??''})),scores:Object.fromEntries(marks.map(r=>[r.id,{score:r.data().score,maximum:r.data().maximum}])),configured:!!settings.data(),maximum:settings.data()?.maximum??null,submissions:submitted.map(r=>({id:r.id,status:r.data().status,answer:r.data().answer,feedback:r.data().feedback??''}))};
+   const [roster,marks,settings]=await Promise.all([rows(tx,students.where('classId','==',w.classId),1000),rows(tx,scores,1000),tx.get(config)]);
+   return {work:publicWork(w),roster:roster.filter(r=>samePlacement(r.data(),w)).map(r=>({id:r.id,fullName:r.data().fullName??'',rollNo:r.data().rollNo??'',admissionNo:r.data().admissionNo??r.id,guardianName:r.data().guardianName??''})),scores:Object.fromEntries(marks.map(r=>[r.id,{score:r.data().score,maximum:r.data().maximum}])),configured:!!settings.data(),maximum:settings.data()?.maximum??null};
+  }
+  if(b.action==='classworkTeacherSubmissions'){
+   if(!['homework','assignment'].includes(w.kind))fail('No submission register for this activity',400);
+   const [roster,submitted]=await Promise.all([rows(tx,students.where('classId','==',w.classId),1000),rows(tx,submissions,1000)]);
+   return {roster:roster.map(r=>({id:r.id,fullName:r.data().fullName??r.id})),submissions:submitted.map(r=>({id:r.id,status:r.data().status,answer:r.data().answer,feedback:r.data().feedback??''}))};
   }
   if(w.active!==true)fail('Classwork is archived',409);
   if(b.action==='classworkReview'){

@@ -94,7 +94,7 @@ class _TeacherHomeworkSubmissionsPageState extends State<TeacherHomeworkSubmissi
     setState((){_busy=true;_error=null;});
     try{
       if(widget.member!=null){
-        final data=await widget.member!.request('classworkTeacherRegister',{'workId':widget.workId});
+        final data=await widget.member!.request('classworkTeacherSubmissions',{'workId':widget.workId});
         final rows=(data['submissions'] as List).map((r)=>Map<String,dynamic>.from(r as Map)).toList();
         final names={for(final r in data['roster'] as List)r['id'] as String:r['fullName'] as String};
         if(mounted)setState((){_rows=rows..sort((a,b)=>(a['status'] as String).compareTo(b['status'] as String));_names=names;});return;

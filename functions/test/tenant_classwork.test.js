@@ -75,7 +75,8 @@ test('teacher permissions and current assignment are verified; owner route gated
  f.seed('academic_years/y',{title:'2026–2027',start:'2026-01-01',end:'2027-01-01'});
  f.seed('syllabus_classes/c/years/y/plans/math',{published:true,topics:[{id:'one',topic:'Addition'}]});
  assert.equal((await self('classworkTeacherTopics',{assignmentId:'a',date:'2026-12-22'})).topics[0].id,'one');
- assert.equal((await self('classworkTeacherRegister')).roster.length,2);
+ const register=await self('classworkTeacherRegister');assert.equal(register.roster.length,2);assert.equal(register.submissions,undefined);
+ assert.deepEqual((await self('classworkTeacherSubmissions')).submissions,[]);
  f.seed('teacher_assignments/a',{...f.get('teacher_assignments/a'),active:false});
  assert.equal((await self('classworkTeacherList')).items.length,0);
  assert.equal((await self('classworkTeacherAssignments')).items.length,0);
