@@ -282,13 +282,13 @@ class _StaffPageState extends State<StaffPage>
                        width: double.infinity,
                        child: OutlinedButton.icon(
                          key: const Key('assign_profile_attendance'),
-                         onPressed: widget.tenant != null ? null : () {
+                         onPressed: widget.tenant != null&&!SchoolTenantScope.attendanceEnabled ? null : () {
                            Navigator.pop(context);
                            Navigator.of(this.context).push(
                              MaterialPageRoute(builder: (_) =>
                                AttendanceTeacherAssignmentsPage(
                                  role: widget.role,
-                                 initialStaffId: staff.id)));
+                                 initialStaffId: staff.id,tenant:widget.tenant)));
                          },
                          icon: const Icon(Icons.fact_check_outlined),
                          label: const Text('Assign attendance class'),

@@ -1,4 +1,5 @@
 import '../data/analytics_period.dart';
+import '../data/school_tenant_scope.dart';
 import 'analytics_period_selector.dart';
 import 'dart:math' as math;
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -61,7 +62,9 @@ class AttendanceReportsTab extends StatefulWidget {
     required this.referenceDate,
     this.forTeacher = false,
     this.marksLoader,
+    this.tenant,
   });
+  final SchoolTenantScope? tenant;
 
   final String classId;
   final String classLabel;
@@ -107,7 +110,7 @@ class _AttendanceReportsTabState extends State<AttendanceReportsTab> {
     final reference = widget.referenceDate;
     final roster = widget.roster;
     final loader = widget.marksLoader ??
-        (String classId, DateTime date) => AttendanceRepository().loadMarks(
+        (String classId, DateTime date) => AttendanceRepository(tenant:widget.tenant).loadMarks(
             classId, date, forAttendanceTeacher: widget.forTeacher,allowOffline:false);
     final dates = [
       for (var i = 6; i >= 0; i--)
@@ -125,12 +128,12 @@ class _AttendanceReportsTabState extends State<AttendanceReportsTab> {
     final period=_period;
     final db=FirebaseFirestore.instance;
     // Query only the designated class, then filter its dated registers.
-    final docs=await analyticsDocuments(db.collection('attendance_days').where('classId',isEqualTo:widget.classId),limit:400);
+    final docs=await analyticsDocuments((widget.tenant?.collection('attendance_days')??db.collection('attendance_days')).where('classId',isEqualTo:widget.classId),limit:400);
     final result=<AttendanceDayStats>[];
     for(final d in docs){
       final date=DateTime.tryParse((d.data()['date']??'').toString());
       if(date==null||!period.includesDate(attendanceDateKey(date)))continue;
-      final marks=await (widget.marksLoader??(String c,DateTime day)=>AttendanceRepository().loadMarks(c,day,forAttendanceTeacher:widget.forTeacher,allowOffline:false))(widget.classId,date);
+      final marks=await (widget.marksLoader??(String c,DateTime day)=>AttendanceRepository(tenant:widget.tenant).loadMarks(c,day,forAttendanceTeacher:widget.forTeacher,allowOffline:false))(widget.classId,date);
       int count(String s)=>marks.values.where((v)=>v==s).length;
       // Do not project today's roster onto former school years.
       result.add(AttendanceDayStats(date:date,total:marks.length,present:count('present'),absent:count('absent'),late:count('late'),leave:count('leave')));

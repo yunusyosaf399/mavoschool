@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../data/school_tenant_scope.dart';
 import '../data/offline_attendance.dart';
 import 'student_avatar.dart';
 import 'school_upload_queue_page.dart';
@@ -36,7 +37,9 @@ class AttendancePage extends StatefulWidget {
     this.rosterLoader,
     this.marksLoader,
     this.saveOverride,
+    this.tenant,
   });
+  final SchoolTenantScope? tenant;
 
   final int initialTab;
   final String role;
@@ -55,8 +58,8 @@ class AttendancePage extends StatefulWidget {
 class _AttendancePageState extends State<AttendancePage>
     with SingleTickerProviderStateMixin {
   late final TabController _tabs = TabController(length: 2, vsync: this,initialIndex:widget.initialTab.clamp(0,1).toInt(), animationDuration: schoolTabDuration);
-  late final SchoolRepository _school = SchoolRepository();
-  late final AttendanceRepository _attendance = AttendanceRepository();
+  late final SchoolRepository _school = SchoolRepository(tenant:widget.tenant);
+  late final AttendanceRepository _attendance = AttendanceRepository(tenant:widget.tenant);
 
   List<SchoolClass> _classes = const [];
   List<StudentRecord> _roster = const [];
@@ -109,8 +112,8 @@ class _AttendancePageState extends State<AttendancePage>
     }catch(_){if(mounted&&!_uploadStatusUnavailable)setState(()=>_uploadStatusUnavailable=true);}
   }
 
-  bool get _teacherClass => widget.role == 'teacher' && widget.assignedClass != null;
-  bool get _canEdit => !_readOnlyRegister&&(canManageAttendance(widget.role) || _teacherClass);
+  bool get _teacherClass => widget.tenant==null&&widget.role == 'teacher' && widget.assignedClass != null;
+  bool get _canEdit => (widget.tenant==null||SchoolTenantScope.attendanceEnabled)&&!_readOnlyRegister&&(canManageAttendance(widget.role) || _teacherClass);
 
   AttendanceSummary get _summary =>
       AttendanceSummary.fromMarks(_roster, _marks);
@@ -247,7 +250,7 @@ class _AttendancePageState extends State<AttendancePage>
 
   Future<void> _openClassSetup() async {
     await Navigator.of(context).push<void>(
-      MaterialPageRoute(builder: (_) => SchoolCachedModule(title:'Classes & sections',categories:const ['Classes'],liveBuilder:(_)=>const ClassesPage())),
+      MaterialPageRoute(builder: (_) => widget.tenant!=null?ClassesPage(tenant:widget.tenant):SchoolCachedModule(title:'Classes & sections',categories:const ['Classes'],liveBuilder:(_)=>const ClassesPage())),
     );
     if (mounted) await _loadClasses();
   }
@@ -363,6 +366,7 @@ class _AttendancePageState extends State<AttendancePage>
       } else {
         await _attendance.saveChanges(
           classId: classId, date: _date, changes: changes,
+          expected: _savedMarks,
           forAttendanceTeacher: _teacherClass);
       }
       if (!mounted) return;
@@ -424,7 +428,7 @@ class _AttendancePageState extends State<AttendancePage>
           children: [
             Row(
               children: [
-                StudentAvatar(studentId:student.id,name:name,photoPath:student.photoPath,radius:19),
+                StudentAvatar(studentId:student.id,name:name,photoPath:student.photoPath,radius:19,tenant:widget.tenant),
                 const SizedBox(width: 11),
                 Expanded(
                   child: Column(
@@ -542,7 +546,7 @@ class _AttendancePageState extends State<AttendancePage>
               tooltip: 'Assign class attendance teachers',
               onPressed: () => Navigator.of(context).push(
                 MaterialPageRoute(builder: (_) =>
-                  AttendanceTeacherAssignmentsPage(role: widget.role))),
+                  AttendanceTeacherAssignmentsPage(role: widget.role,tenant:widget.tenant))),
               icon: const Icon(Icons.assignment_ind_outlined),
             ),
           IconButton(
@@ -795,7 +799,7 @@ class _AttendancePageState extends State<AttendancePage>
                         roster: _roster,
                         referenceDate: _date,
                         forTeacher: _teacherClass,
-                        marksLoader: widget.marksLoader,
+                        marksLoader: widget.marksLoader,tenant:widget.tenant,
                       ),
                     ),
                   ),

@@ -1,4 +1,6 @@
 import 'database_usage.dart';
+import 'school_tenant_scope.dart';
+import 'school_admin_client.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'offline_attendance.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -32,19 +34,27 @@ class AttendanceClassAssignment {
 }
 
 class AttendanceClassRepository {
-  AttendanceClassRepository({FirebaseFirestore? firestore})
+  AttendanceClassRepository({FirebaseFirestore? firestore,this.tenant})
       : _db = firestore ?? FirebaseFirestore.instance;
 
   final FirebaseFirestore _db;
+  final SchoolTenantScope? tenant;
+  CollectionReference<Map<String,dynamic>> _collection(String name)=>tenant?.collection(name)??_db.collection(name);
+  Future<void> _request(String action,Map<String,dynamic> body)async{
+    final t=tenant!;
+    if(!SchoolTenantScope.attendanceEnabled||FirebaseAuth.instance.currentUser?.uid!=t.uid)throw StateError('School attendance access unavailable.');
+    await SchoolAdminClient().request(action,body,t.schoolId);
+  }
 
   CollectionReference<Map<String, dynamic>> get _assignments =>
-      _db.collection('attendance_class_assignments');
+      _collection('attendance_class_assignments');
   CollectionReference<Map<String, dynamic>> get _teacherLinks =>
-      _db.collection('attendance_teacher_links');
+      _collection('attendance_teacher_links');
 
   Stream<List<AttendanceClassAssignment>> watchAssignments() => _assignments
       .limit(300)
-      .snapshots()
+      .snapshots(includeMetadataChanges:tenant!=null)
+      .where((snapshot)=>tenant==null||(!snapshot.metadata.isFromCache&&!snapshot.metadata.hasPendingWrites&&FirebaseAuth.instance.currentUser?.uid==tenant!.uid))
       .map((snapshot) => snapshot.docs
           .map((doc) => AttendanceClassAssignment.fromMap(doc.data()))
           .where((record) => record.active)
@@ -52,6 +62,7 @@ class AttendanceClassRepository {
 
   /// A teacher can read only their own link; they never enumerate all classes.
   Stream<AttendanceClassAssignment?> watchForTeacher(String staffId) {
+    if(tenant!=null)throw StateError('School teacher attendance is not enabled.');
     if (staffId.isEmpty || staffId.contains('/')) {
       throw ArgumentError('Invalid staff member.');
     }
@@ -101,6 +112,7 @@ class AttendanceClassRepository {
         classId.isEmpty || classId.contains('/')) {
       throw ArgumentError('Select a valid teacher and class.');
     }
+    if(tenant!=null){await _request('attendanceAssignClass',{'staffId':staffId,'classId':classId});return;}
     final staffRef = _db.collection('staff').doc(staffId);
     final classRef = _db.collection('classes').doc(classId);
     final teacherLink = _teacherLinks.doc(staffId);
@@ -173,6 +185,7 @@ class AttendanceClassRepository {
     if (classId.isEmpty || classId.contains('/')) {
       throw ArgumentError('Invalid class.');
     }
+    if(tenant!=null){await _request('attendanceRemoveClass',{'classId':classId});return;}
     final assignmentRef = _assignments.doc(classId);
     await _db.runTransaction((tx) async {
       final assignment = await tx.get(assignmentRef);

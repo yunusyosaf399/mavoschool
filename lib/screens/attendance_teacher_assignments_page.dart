@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../data/school_tenant_scope.dart';
 
 import '../data/attendance_class_repository.dart';
 import '../data/school_errors.dart';
@@ -9,8 +10,9 @@ class AttendanceTeacherAssignmentsPage extends StatefulWidget {
   const AttendanceTeacherAssignmentsPage({
     super.key, this.role = 'owner', this.initialStaffId,
     this.staffStream, this.classesStream, this.assignmentsStream,
-    this.onAssign, this.onRemove,
+    this.onAssign, this.onRemove,this.tenant,
   });
+  final SchoolTenantScope? tenant;
   final String role;
   final String? initialStaffId;
   final Stream<List<StaffMember>>? staffStream;
@@ -26,10 +28,10 @@ class AttendanceTeacherAssignmentsPage extends StatefulWidget {
 
 class _AttendanceTeacherAssignmentsPageState
     extends State<AttendanceTeacherAssignmentsPage> {
-  late final _repo = AttendanceClassRepository();
-  late final _school = SchoolRepository();
+  late final _repo = AttendanceClassRepository(tenant:widget.tenant);
+  late final _school = SchoolRepository(tenant:widget.tenant);
   late final Stream<List<StaffMember>> _staff =
-      widget.staffStream ?? StaffRepository().watchStaff();
+      widget.staffStream ?? StaffRepository(tenant:widget.tenant).watchStaff();
   late final Stream<List<SchoolClass>> _classes =
       widget.classesStream ?? _school.watchClasses();
   late final Stream<List<AttendanceClassAssignment>> _assignments =
@@ -60,7 +62,7 @@ class _AttendanceTeacherAssignmentsPageState
         await widget.onAssign!(chosen.staffId, chosen.classId);
       } else {
         // Ensure existing students have privacy-safe roster projections.
-        await _school.syncClassRosters();
+        if(widget.tenant==null)await _school.syncClassRosters();
         await _repo.assignClass(
           staffId: chosen.staffId, classId: chosen.classId);
       }

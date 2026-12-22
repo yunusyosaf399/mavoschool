@@ -22,4 +22,4 @@ jobs:
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos
       - name: Verify original student management screens and admission helpers
-        run: flutter test test/students_page_test.dart test/student_profile_test.dart test/admission_wizard_test.dart test/admission_repository_test.dart test/student_photo_cache_test.dart test/student_promotion_test.dart test/school_leaving_certificate_test.dart test/student_documents_page_test.dart test/staff_page_test.dart test/admission_storage_test.dart
+        run: flutter test test/students_page_test.dart test/student_profile_test.dart test/admission_wizard_test.dart test/admission_repository_test.dart test/student_photo_cache_test.dart test/student_promotion_test.dart test/school_leaving_certificate_test.dart test/student_documents_page_test.dart test/staff_page_test.dart test/admission_storage_test.dart test/attendance_page_test.dart test/attendance_repository_test.dart test/attendance_read_cache_test.dart test/attendance_teacher_assignments_test.dart test/attendance_reports_test.dart

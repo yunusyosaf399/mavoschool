@@ -1,4 +1,6 @@
 import 'database_usage.dart';
+import 'school_tenant_scope.dart';
+import 'school_admin_client.dart';
 import 'dart:async';
 import 'attendance_read_cache.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -99,9 +101,12 @@ class AttendanceRepository {
   AttendanceRepository({
     FirebaseFirestore? firestore,
     FirebaseAuth? auth,
+    this.tenant,
   }) : _db = firestore ?? FirebaseFirestore.instance,
        _auth = auth ?? FirebaseAuth.instance;
 
+  final SchoolTenantScope? tenant;
+  CollectionReference<Map<String,dynamic>> _collection(String name)=>tenant?.collection(name)??_db.collection(name);
   final FirebaseFirestore _db;
   final FirebaseAuth _auth;
   static final _rosters=AttendanceReadCache<List<StudentRecord>>(maxEntries:32);
@@ -112,7 +117,9 @@ class AttendanceRepository {
       ['unavailable','deadline-exceeded','network-request-failed','resource-exhausted'].contains(e.code);
   String? _scope(){
     final generation=SchoolSyncSession.instance.verifiedGeneration,uid=_auth.currentUser?.uid;
-    final scope=generation==null||uid==null?null:'$uid/$generation';
+    final t=tenant;
+    if(t!=null&&(uid!=t.uid||!SchoolTenantScope.attendanceEnabled))throw StateError('School attendance access unavailable.');
+    final scope=t!=null?'tenant/${t.schoolId}/$uid/${identityHashCode(t)}':generation==null||uid==null?null:'$uid/$generation';
     if(scope!=_cacheScope){_rosters.clear();_registers.clear();_marks.clear();_cacheScope=scope;}
     return scope;
   }
@@ -127,7 +134,7 @@ class AttendanceRepository {
       if(scope!=null)_checkScope(scope);
       final result=(roster:List<StudentRecord>.unmodifiable(roster),
         marks:Map<String,String>.unmodifiable(marks),readOnly:false,warning:null as String?);
-      if(scope!=null&&uid!=null){
+      if(tenant==null&&scope!=null&&uid!=null){
         unawaited(SchoolDownloads.instance.saveAttendanceRegister(uid,dayId,{
           'roster':[for(final s in roster){'id':s.id,'name':s.fullName,'admissionNo':s.admissionNo,'rollNo':s.rollNo,'classId':s.classId}],
           'marks':marks,
@@ -139,9 +146,9 @@ class AttendanceRepository {
     try{return await _registers.load(key,load,force:true);}
     catch(error){
       _checkScope(scope);
-      if(!transient(error))rethrow;
+      if(tenant!=null||!transient(error))rethrow;
       var cached=_registers.read(key,const Duration(hours:2));
-      if(cached==null&&uid!=null){
+      if(tenant==null&&cached==null&&uid!=null){
         final raw=await SchoolDownloads.instance.readAttendanceRegister(uid,dayId)
           .timeout(const Duration(seconds:2),onTimeout:()=>null);
         _checkScope(scope);
@@ -171,8 +178,8 @@ class AttendanceRepository {
     final scope=_scope();
     if(scope==null)return _loadRoster(classId);
     final key='$scope/$classId';
-    final shared=SchoolSyncSession.instance.completeReadOnly(
-      _db.collection('students').orderBy('fullName').limit(1000),bound:1000,uid:_auth.currentUser!.uid);
+    final shared=tenant!=null?null:SchoolSyncSession.instance.completeReadOnly(
+      _collection('students').orderBy('fullName').limit(1000),bound:1000,uid:_auth.currentUser!.uid);
     if(shared!=null){final rows=await _loadRoster(classId);_checkScope(scope);_rosters.put(key,rows);return rows;}
     final cached=force?null:_rosters.read(key,const Duration(minutes:2));
     if(cached!=null){DatabaseUsage.instance.record('Attendance reads',cacheHits:1);return cached;}
@@ -182,9 +189,9 @@ class AttendanceRepository {
   Future<List<StudentRecord>> _loadRoster(String classId) async {
     if (classId.isEmpty) throw ArgumentError('Select a class first.');
     final accountUid=_auth.currentUser?.uid;
-    final cached=accountUid==null?null:SchoolSyncSession.instance.completeReadOnly(
-      _db.collection('students').orderBy('fullName').limit(1000),bound:1000,uid:accountUid);
-    final docs=cached==null?(await _db.collection('students')
+    final cached=tenant!=null||accountUid==null?null:SchoolSyncSession.instance.completeReadOnly(
+      _collection('students').orderBy('fullName').limit(1000),bound:1000,uid:accountUid);
+    final docs=cached==null?(await _collection('students')
         .where('classId',isEqualTo:classId).limit(1001)
         .get(const GetOptions(source:Source.server))
         .timeout(const Duration(seconds:20))).docs
@@ -214,6 +221,7 @@ class AttendanceRepository {
   /// Teachers receive only the safe name/roll-number projection.
   /// Guardian contacts, addresses and other student details are not read.
   Future<List<StudentRecord>> loadSafeRoster(String classId,{bool preferLocal=false}) async {
+    if(tenant!=null)throw StateError('School teacher attendance is not enabled.');
     if (classId.isEmpty || classId.contains('/')) {
       throw ArgumentError('Select a valid class.');
     }
@@ -274,9 +282,10 @@ class AttendanceRepository {
 
   Future<Map<String,String>> loadMarks(String classId,DateTime date,{bool forAttendanceTeacher=false,bool allowOffline=true})async{
     final scope=_scope();
+    if(tenant!=null&&forAttendanceTeacher)throw StateError('School teacher attendance is not enabled.');
     if(scope==null||forAttendanceTeacher)return _loadMarks(classId,date,forAttendanceTeacher:forAttendanceTeacher,allowOffline:allowOffline);
     final id=attendanceDayId(classId,date),key='$scope/$id';
-    final dayRef=_db.collection('attendance_days').doc(id);
+    final dayRef=_collection('attendance_days').doc(id);
     final result=await _marks.load(key,()async{
       final day=await dayRef.get(const GetOptions(source:Source.server)).timeout(const Duration(seconds:8));
       _checkScope(scope);
@@ -303,7 +312,7 @@ class AttendanceRepository {
   }) async {
     final accountUid=_auth.currentUser?.uid;
     final id = attendanceDayId(classId, date);
-    final marksQuery = _db.collection('attendance_days').doc(id)
+    final marksQuery = _collection('attendance_days').doc(id)
         .collection('marks');
     // The class filter lets Firestore prove the teacher's permitted scope.
     final query=forAttendanceTeacher?marksQuery.where('classId',isEqualTo:classId):marksQuery;
@@ -355,9 +364,24 @@ class AttendanceRepository {
     required String classId,
     required DateTime date,
     required Map<String, String> changes,
+    Map<String,String>? expected,
     bool forAttendanceTeacher = false,
   }) async {
     if (changes.isEmpty) return;
+    if(tenant!=null){
+      if(forAttendanceTeacher||expected==null)throw StateError('Verified owner and original marks required.');
+      final scope=_scope()!,key=scope+'/'+attendanceDayId(classId,date);
+      final entries=changes.entries.toList();
+      _marks.invalidate(key);_registers.invalidate(key);
+      try{
+        for(var start=0;start<entries.length;start+=240){
+          _checkScope(scope);
+          final chunk=Map<String,String>.fromEntries(entries.skip(start).take(240));
+          await SchoolAdminClient().request('attendanceSave',{'classId':classId,'date':attendanceDateKey(date),'changes':chunk,'expected':{for(final id in chunk.keys)id:expected[id]??'unmarked'}},tenant!.schoolId);
+        }
+      }finally{_marks.invalidate(key);_registers.invalidate(key);}
+      _checkScope(scope);return;
+    }
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
     if (DateTime(date.year, date.month, date.day).isAfter(today)) {
