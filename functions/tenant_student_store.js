@@ -26,7 +26,7 @@ function makeStore(scope,tx,school){
   },
   async list(path,{size=50,cursor='' }={}){
    if(size!==50||(cursor!==''&&!safeId(cursor)))fail(400,'Invalid cursor.');
-   let q=ref(path,false).orderBy(FieldPath.documentId);
+   let q=ref(path,false).orderBy(FieldPath.documentId());
    if(cursor)q=q.startAfter(cursor);
    const result=await tx.get(q.limit(size+1)),page=result.docs.slice(0,size);
    return {rows:page.map(d=>row(path+'/'+d.id,d)),cursor:result.docs.length>size?page.at(-1).id:''};

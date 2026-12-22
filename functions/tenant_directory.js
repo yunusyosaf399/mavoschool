@@ -10,7 +10,12 @@ const {Timestamp}=require('firebase-admin/firestore');
 const {changeAttachment}=require('./tenant_files');
 const {attendanceActions,attendanceAction}=require('./tenant_attendance');
 const {tenantStaffAttendance,staffAttendanceActions}=require('./tenant_staff_attendance');
+const {academicActions,academicAction}=require('./tenant_academic');
 async function directoryAction(scope,body,stamp){
+ if(academicActions.includes(body.action)){
+  if(process.env.TENANT_ACADEMIC_ENABLED!=='true')throw new TenantAccessError('Tenant academic planning is not enabled yet',403);
+  return academicAction(scope,body);
+ }
  if(staffAttendanceActions.includes(body.action)){
   if(process.env.TENANT_STAFF_ATTENDANCE_ENABLED!=='true')throw new TenantAccessError('Tenant staff attendance is not enabled yet',403);
   return tenantStaffAttendance(scope,body);

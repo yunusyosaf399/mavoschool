@@ -59,7 +59,17 @@ service cloud.firestore {
    }
    match /attendance_class_assignments/{classId} { allow get, list: if activeSchoolOwner(schoolId); }
    match /attendance_teacher_links/{staffId} { allow get, list: if activeSchoolOwner(schoolId); }
-   match /academic_years/{yearId} { allow get, list: if activeSchoolOwner(schoolId); }
+   match /academic_years/{yearId} {
+    allow get, list: if activeSchoolOwner(schoolId);
+    match /term_dates/{termId} { allow get, list: if activeSchoolOwner(schoolId); }
+    match /closures/{closureId} { allow get, list: if activeSchoolOwner(schoolId); }
+   }
+   match /syllabus_classes/{classId}/years/{yearId}/plans/{subjectId} {
+    allow get, list: if activeSchoolOwner(schoolId);
+    match /{section}/{recordId} {
+     allow get, list: if activeSchoolOwner(schoolId) && section in ['progress','progress_history','lessons','revisions','assessments'];
+    }
+   }
    match /student_enrollment_history/{historyId} {
     allow get, list: if activeSchoolOwner(schoolId);
     match /enrollment_work/{itemId} { allow get, list: if activeSchoolOwner(schoolId); }
