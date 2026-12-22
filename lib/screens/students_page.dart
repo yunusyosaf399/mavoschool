@@ -6,6 +6,7 @@ import 'school_tab_motion.dart';
 
 import '../data/school_errors.dart';
 import '../data/school_repository.dart';
+import '../data/school_tenant_scope.dart';
 import '../data/admission_repository.dart';
 import 'admission_wizard_page.dart';
 import 'classes_page.dart';
@@ -21,7 +22,8 @@ import 'student_discipline_page.dart';
 /// The admission CTA, filters and student list render separately, so a
 /// failing classes stream cannot blank the entire student-management screen.
 class StudentsPage extends StatefulWidget {
-  const StudentsPage({super.key, this.role = 'viewer', this.classesStream, this.studentsStream,this.openAdmission=false,this.openPromotion=false,this.openYearClosing=false,this.initialStatus='current'});
+  const StudentsPage({super.key, this.role = 'viewer', this.classesStream, this.studentsStream,this.openAdmission=false,this.openPromotion=false,this.openYearClosing=false,this.initialStatus='current',this.tenant});
+  final SchoolTenantScope? tenant;
   final bool openPromotion;
   final bool openYearClosing;
   final String initialStatus;
@@ -36,8 +38,8 @@ class StudentsPage extends StatefulWidget {
 }
 
 class _StudentsPageState extends State<StudentsPage> {
-  late final SchoolRepository _repo = SchoolRepository();
-  late final AdmissionRepository _admissions = AdmissionRepository();
+  late final SchoolRepository _repo = SchoolRepository(tenant:widget.tenant);
+  late final AdmissionRepository _admissions = AdmissionRepository(tenant:widget.tenant);
   bool _openingAdmission = false;
   late bool _promotion=widget.role=='owner'&&widget.openPromotion;
   late bool _promotionOpened=_promotion;
@@ -117,7 +119,9 @@ class _StudentsPageState extends State<StudentsPage> {
 
   Future<void> _manageClasses() async {
     await Navigator.of(context).push<void>(
-      MaterialPageRoute(builder: (_) => SchoolCachedModule(title:'Classes & sections',categories:const ['Classes'],liveBuilder:(_)=>const ClassesPage())),
+      MaterialPageRoute(builder: (_) => widget.tenant != null
+        ? ClassesPage(tenant:widget.tenant)
+        : SchoolCachedModule(title:'Classes & sections',categories:const ['Classes'],liveBuilder:(_)=>const ClassesPage())),
     );
     if (mounted) _reload();
   }
@@ -160,6 +164,7 @@ class _StudentsPageState extends State<StudentsPage> {
           builder: (_) => AdmissionWizardPage(
             record: record,
             classes: chosen,
+            tenant:widget.tenant,
           ),
         ),
       );
@@ -191,6 +196,7 @@ class _StudentsPageState extends State<StudentsPage> {
           studentId: student.id,
           role: widget.role,
           classes: _loadedClasses,
+          tenant:widget.tenant,
         ),
       ),
     );
@@ -198,6 +204,7 @@ class _StudentsPageState extends State<StudentsPage> {
   }
 
   Future<void> _changeStatus(StudentRecord student)async{
+    if(widget.tenant!=null)return;
     final changed=await editStudentStatus(context,id:student.id,name:student.fullName,
       role:widget.role,current:student.lifecycle,lastChangeId:student.lastStatusChangeId);
     if(changed&&mounted){_refreshStudents();ScaffoldMessenger.of(context).showSnackBar(
@@ -254,14 +261,14 @@ class _StudentsPageState extends State<StudentsPage> {
         title: const Text('Students',
           style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
         actions: [
-          if(['owner','principal'].contains(widget.role))IconButton(tooltip:'Library management',icon:const Icon(Icons.menu_book_outlined),onPressed:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>LibraryPage(role:widget.role)))),
-          if(['owner','principal'].contains(widget.role))IconButton(tooltip:'Alumni management',icon:const Icon(Icons.school_outlined),onPressed:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>const AlumniPage()))),
-          if(_canEdit)IconButton(tooltip:'Discipline management',icon:const Icon(Icons.assignment_outlined),onPressed:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentDisciplinePage(role:widget.role)))),
-          if(_canEdit)IconButton(tooltip:'Student exit clearance',icon:const Icon(Icons.assignment_turned_in_outlined),onPressed:()async{
+          if(widget.tenant==null&&['owner','principal'].contains(widget.role))IconButton(tooltip:'Library management',icon:const Icon(Icons.menu_book_outlined),onPressed:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>LibraryPage(role:widget.role)))),
+          if(widget.tenant==null&&['owner','principal'].contains(widget.role))IconButton(tooltip:'Alumni management',icon:const Icon(Icons.school_outlined),onPressed:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>const AlumniPage()))),
+          if(widget.tenant==null&&_canEdit)IconButton(tooltip:'Discipline management',icon:const Icon(Icons.assignment_outlined),onPressed:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentDisciplinePage(role:widget.role)))),
+          if(widget.tenant==null&&_canEdit)IconButton(tooltip:'Student exit clearance',icon:const Icon(Icons.assignment_turned_in_outlined),onPressed:()async{
             await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentExitRegisterPage(role:widget.role)));
             if(mounted)_refreshStudents();
           }),
-          if(_canEdit) IconButton(tooltip:'Sync student photos and names',icon:const Icon(Icons.photo_library_outlined),
+          if(widget.tenant==null&&_canEdit) IconButton(tooltip:'Sync student photos and names',icon:const Icon(Icons.photo_library_outlined),
             onPressed:() async {
               final messenger=ScaffoldMessenger.of(context);
               try {
@@ -490,7 +497,7 @@ class _StudentsPageState extends State<StudentsPage> {
                               margin: EdgeInsets.zero,
                               child: ListTile(
                                 contentPadding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
-                                leading: StudentAvatar(studentId:student.id,name:student.fullName,photoPath:student.photoPath),
+                                leading: StudentAvatar(studentId:student.id,name:student.fullName,photoPath:student.photoPath,tenant:widget.tenant),
                                 title: Text(student.isDraft
                                   ? 'Draft • ${student.admissionNo}'
                                   : student.listName,
@@ -517,6 +524,8 @@ class _StudentsPageState extends State<StudentsPage> {
                                             } else {
                                               _openProfile(student);
                                             }
+                                          } else if(widget.tenant!=null) {
+                                            return; // No legacy student actions in tenant routes.
                                           } else if(action=='status') {
                                             _changeStatus(student);
                                           } else if(action=='discipline') {
@@ -533,13 +542,13 @@ class _StudentsPageState extends State<StudentsPage> {
                                             child: Text(student.isDraft
                                                 ? 'Resume draft'
                                                 : 'View profile')),
-                                          if(studentStatusChoices(widget.role,student.lifecycle).isNotEmpty)
+                                          if(widget.tenant==null&&studentStatusChoices(widget.role,student.lifecycle).isNotEmpty)
                                             const PopupMenuItem(value:'status',child:Text('Change student status')),
-                                          if(_canEdit&&!student.isDraft)
+                                          if(widget.tenant==null&&_canEdit&&!student.isDraft)
                                             const PopupMenuItem(value:'exit',child:Text('Exit clearance')),
-                                          if(_canEdit&&!student.isDraft)
+                                          if(widget.tenant==null&&_canEdit&&!student.isDraft)
                                             const PopupMenuItem(value:'discipline',child:Text('Discipline & behavior')),
-                                          if(!student.isDraft)
+                                          if(widget.tenant==null&&!student.isDraft)
                                             const PopupMenuItem(value:'history',child:Text('Status history')),
                                         ],
                                       ),
@@ -559,7 +568,9 @@ class _StudentsPageState extends State<StudentsPage> {
           ),
         ),
       ),
-      if(_promotionOpened)StudentPromotionPanel(openYearClosing:widget.openYearClosing,onChanged:_refreshStudents,onBusyChanged:(busy){if(mounted)setState(()=>_promotionBusy=busy);}) else const SizedBox.shrink(),
+      if(_promotionOpened&&widget.tenant!=null)
+        const Center(child:Padding(padding:EdgeInsets.all(24),child:Text('Promotion and academic year closing require tenant integration.')))
+      else if(_promotionOpened)StudentPromotionPanel(openYearClosing:widget.openYearClosing,onChanged:_refreshStudents,onBusyChanged:(busy){if(mounted)setState(()=>_promotionBusy=busy);}) else const SizedBox.shrink(),
       ])),
       ]),
     );

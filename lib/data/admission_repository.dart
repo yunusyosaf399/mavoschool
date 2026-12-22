@@ -314,7 +314,7 @@ class AdmissionRepository {
     if(admission.status=='admitted'&&oldClass!=newClass){
       throw StateError('Use Students → Promotion to change an admitted student’s class.');
     }
-    if(SchoolAdminClient.atomicDirectoryWrites){
+    if(_tenant != null || SchoolAdminClient.atomicDirectoryWrites){
       final result=await _adminRequest('directorySaveAdmission',{
         'id':admission.id,'expectedStatus':admission.status,
         'expectedClass':oldClass,'expectedActive':admission.active,

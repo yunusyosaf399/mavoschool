@@ -5,6 +5,7 @@ import '../data/admission_repository.dart';
 import '../data/admission_storage.dart';
 import '../data/school_errors.dart';
 import '../data/school_repository.dart';
+import '../data/school_tenant_scope.dart';
 import 'admission_wizard_page.dart';
 import 'student_enrollment_history_page.dart';
 import 'student_status_dialog.dart';
@@ -25,7 +26,9 @@ class StudentProfilePage extends StatefulWidget {
     required this.classes,
     this.initialRecord,
     this.onEditOverride,
+    this.tenant,
   });
+  final SchoolTenantScope? tenant;
 
   final String studentId;
   final String role;
@@ -38,8 +41,8 @@ class StudentProfilePage extends StatefulWidget {
 }
 
 class _StudentProfilePageState extends State<StudentProfilePage> {
-  late final AdmissionRepository _repository = AdmissionRepository();
-  late final AdmissionStorage _storage = AdmissionStorage();
+  late final AdmissionRepository _repository = AdmissionRepository(tenant:widget.tenant);
+  late final AdmissionStorage _storage = AdmissionStorage(tenant:widget.tenant);
   late Future<AdmissionRecord> _recordFuture = widget.initialRecord != null
       ? Future.value(widget.initialRecord!)
       : _repository.load(widget.studentId);
@@ -60,6 +63,7 @@ class _StudentProfilePageState extends State<StudentProfilePage> {
         builder: (_) => AdmissionWizardPage(
           record: record,
           classes: widget.classes,
+          tenant:widget.tenant,
         ),
       ),
     );
@@ -98,7 +102,7 @@ class _StudentProfilePageState extends State<StudentProfilePage> {
     },
   };
 
-  Widget _photo(String photoPath,String name)=>StudentAvatar(studentId:widget.studentId,name:name,photoPath:photoPath,radius:35);
+  Widget _photo(String photoPath,String name)=>StudentAvatar(studentId:widget.studentId,name:name,photoPath:photoPath,radius:35,tenant:widget.tenant);
 
   Future<void> _openDocument(Map<String, dynamic> file) async {
     try {
@@ -294,19 +298,19 @@ class _StudentProfilePageState extends State<StudentProfilePage> {
             if(canEditAdmittedStudent(widget.role)&&!record.isDraft)Card(child:Column(children:[
               ListTile(leading:const Icon(Icons.school_outlined),title:Text(studentEnrollmentLabels[record.lifecycle]??record.lifecycle),
                 subtitle:Text(record.enrollmentStatusDate.isEmpty?'Enrollment status':'Effective: '+record.enrollmentStatusDate),
-                trailing:studentStatusChoices(widget.role,record.lifecycle).isEmpty?null:TextButton(onPressed:()async{
+                trailing:widget.tenant!=null||studentStatusChoices(widget.role,record.lifecycle).isEmpty?null:TextButton(onPressed:()async{
                   final changed=await editStudentStatus(context,id:record.id,name:name,role:widget.role,current:record.lifecycle,lastChangeId:record.lastStatusChangeId);
                   if(changed&&mounted)_reload();
                 },child:const Text('Change status'))),
-              ListTile(leading:const Icon(Icons.assignment_turned_in_outlined),title:const Text('Exit clearance'),subtitle:const Text('Fees, advances, departments and leaving certificate approval'),trailing:const Icon(Icons.chevron_right),onTap:()async{
+              if(widget.tenant==null) ListTile(leading:const Icon(Icons.assignment_turned_in_outlined),title:const Text('Exit clearance'),subtitle:const Text('Fees, advances, departments and leaving certificate approval'),trailing:const Icon(Icons.chevron_right),onTap:()async{
                 await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentExitPage(id:record.id,name:name,role:widget.role)));
                 if(mounted)_reload();
               }),
-              ListTile(leading:const Icon(Icons.assignment_outlined),title:const Text('Discipline & behavioral history'),subtitle:const Text('Confidential incidents, warnings and parent meetings'),trailing:const Icon(Icons.chevron_right),onTap:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentDisciplinePage(role:widget.role,studentId:record.id,studentName:name)))),
-              ListTile(leading:const Icon(Icons.history),title:const Text('Status history'),subtitle:const Text('Confidential enrollment decisions'),trailing:const Icon(Icons.chevron_right),
+              if(widget.tenant==null) ListTile(leading:const Icon(Icons.assignment_outlined),title:const Text('Discipline & behavioral history'),subtitle:const Text('Confidential incidents, warnings and parent meetings'),trailing:const Icon(Icons.chevron_right),onTap:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentDisciplinePage(role:widget.role,studentId:record.id,studentName:name)))),
+              if(widget.tenant==null) ListTile(leading:const Icon(Icons.history),title:const Text('Status history'),subtitle:const Text('Confidential enrollment decisions'),trailing:const Icon(Icons.chevron_right),
                 onTap:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentStatusHistoryPage(studentId:record.id,name:name)))),
             ])),
-            if(widget.role=='owner'&&!record.isDraft)Card(child:ListTile(leading:const Icon(Icons.history_edu),title:const Text('Enrollment history'),subtitle:const Text('Previous classes, attendance, fees and examination records'),trailing:const Icon(Icons.chevron_right),onTap:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentEnrollmentHistoryPage(studentId:widget.studentId,name:name))))),
+            if(widget.tenant==null&&widget.role=='owner'&&!record.isDraft)Card(child:ListTile(leading:const Icon(Icons.history_edu),title:const Text('Enrollment history'),subtitle:const Text('Previous classes, attendance, fees and examination records'),trailing:const Icon(Icons.chevron_right),onTap:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentEnrollmentHistoryPage(studentId:widget.studentId,name:name))))),
             _section(context, 'Health and special needs', 'health', details),
             Card(
               child: Padding(
