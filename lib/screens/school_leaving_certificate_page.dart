@@ -156,6 +156,14 @@ class _SchoolLeavingCertificatePageState extends State<SchoolLeavingCertificateP
     values['bodySession'] = values['session']!;
     setState(() => _busy = true);
     try {
+      final tenant=widget.tenant;
+      if(tenant!=null){
+        // Refresh authorization even for reprints; the saved letterhead is
+        // retained, but a revoked owner cannot print from a stale screen.
+        final verified=await SchoolTenantScope.verifyOwner(schoolId:tenant.schoolId);
+        if(verified.uid!=tenant.uid)throw StateError('School session changed.');
+        if(!mounted)return;
+      }
       final saved = _saved ?? await LeavingCertificateRepository(tenant:widget.tenant).issue(
         widget.student, values, role: widget.role);
       if (!mounted) return;

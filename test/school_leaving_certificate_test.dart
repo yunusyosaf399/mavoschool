@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart';
 import 'package:image/image.dart' as img;
 import 'package:suffah_high_school/data/school_leaving_certificate.dart';
+import 'package:suffah_high_school/data/school_print_identity.dart';
+import 'package:suffah_high_school/data/finance_document_reports.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -86,6 +88,14 @@ void main() {
     final bytes=await LeavingCertificatePdf.buildRegistered(saved);
     expect(bytes.take(4),[37,80,68,70]);
     expect(RegExp(r'/Type\s*/Page\b').allMatches(String.fromCharCodes(bytes)).length,1);
+  });
+
+  test('school-specific clearance report renders using registered identity',()async{
+    final identity=RegisteredPrintIdentity.fromData({'name':'Example Academy','phone':'1234','address':'Registered address'});
+    expect(identity.phones,'1234');
+    expect(()=>RegisteredPrintIdentity.fromData({'name':''}),throwsStateError);
+    final bytes=await FinanceReportPdf.build(const FinancePrintData(title:'Student exit clearance statement',subtitle:'Example Student',headers:['Department','Decision'],rows:[['Accounts','Cleared']]),branding:identity);
+    expect(bytes.take(4),[37,80,68,70]);
   });
 
   test('rejects a portrait or unrelated aspect ratio background', () async {
