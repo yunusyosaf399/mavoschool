@@ -4,11 +4,12 @@ import '../data/syllabus_repository.dart';
 import '../data/staff_repository.dart';
 import '../data/school_errors.dart';
 
-Future<String?> pickSyllabusCoverage(BuildContext context,TeacherAssignment assignment,DateTime date,{SchoolTenantScope? tenant}) =>
-  showDialog<String>(context:context,builder:(_)=>_CoverageDialog(assignment:assignment,date:date,tenant:tenant));
+Future<String?> pickSyllabusCoverage(BuildContext context,TeacherAssignment assignment,DateTime date,{SchoolTenantScope? tenant,Future<(String,List<SyllabusData>)> Function()? loader}) =>
+  showDialog<String>(context:context,builder:(_)=>_CoverageDialog(assignment:assignment,date:date,tenant:tenant,loader:loader));
 
 class _CoverageDialog extends StatefulWidget{
-  const _CoverageDialog({required this.assignment,required this.date,this.tenant});
+  const _CoverageDialog({required this.assignment,required this.date,this.tenant,this.loader});
+  final Future<(String,List<SyllabusData>)> Function()? loader;
   final SchoolTenantScope? tenant;
   final TeacherAssignment assignment;final DateTime date;
   @override State<_CoverageDialog> createState()=>_CoverageDialogState();
@@ -19,7 +20,7 @@ class _CoverageDialogState extends State<_CoverageDialog>{
   List<SyllabusData> topics=[];final selected=<String>{};
   String yearTitle='';
   Future<void> _load()async{
-    final result=await repo.assessmentTopics(widget.assignment,widget.date);
+    final result=widget.loader==null?await repo.assessmentTopics(widget.assignment,widget.date):await widget.loader!();
     yearTitle=result.$1;topics=result.$2;
     selected.addAll(syllabusDueTopicIds(topics,syllabusDate(widget.date)));
   }

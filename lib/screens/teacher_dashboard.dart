@@ -20,6 +20,7 @@ import 'syllabus_coverage_picker.dart';
 import 'school_data_admin_page.dart';
 import 'grade_policy_page.dart';
 import 'classwork_scores_page.dart';
+import '../data/tenant_teacher_classwork.dart';
 import '../data/examination_repository.dart';
 import '../data/offline_attendance.dart';
 import '../data/school_sync_session.dart';
@@ -411,7 +412,8 @@ class _TeacherMessage extends StatelessWidget {
 }
 
 class TeacherClassworkPage extends StatefulWidget {
-  const TeacherClassworkPage({super.key, required this.staffId, required this.kind});
+  const TeacherClassworkPage({super.key, required this.staffId, required this.kind,this.member});
+  final TenantTeacherClasswork? member;
   final String staffId;
   final String kind;
   @override
@@ -419,10 +421,10 @@ class TeacherClassworkPage extends StatefulWidget {
 }
 
 class _TeacherClassworkPageState extends State<TeacherClassworkPage> {
-  late final Stream<List<TeacherAssignment>> _assignments =
-      StaffRepository().watchAssignmentsForStaff(widget.staffId);
-  late final _offlineWork=OfflineAttendance.watchTeacherAssessments(widget.staffId,'classwork');
-  void _openScores(String id,Map<String,dynamic> data)=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>ClassworkScoresPage(workId:id,work:data,role:'teacher')));
+  late Stream<List<TeacherAssignment>> _assignments = widget.member?.assignments().asStream()??StaffRepository().watchAssignmentsForStaff(widget.staffId);
+  late Stream<List<({String id,Map<String,dynamic> data})>> _offlineWork=widget.member?.items().asStream()??OfflineAttendance.watchTeacherAssessments(widget.staffId,'classwork').map((rows)=>rows.map((r)=>(id:r.id,data:r.data)).toList());
+  void _refreshMember(){if(widget.member!=null&&mounted)setState((){_assignments=widget.member!.assignments().asStream();_offlineWork=widget.member!.items().asStream();});}
+  void _openScores(String id,Map<String,dynamic> data)=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>ClassworkScoresPage(workId:id,work:data,role:'teacher',member:widget.member)));
   String get _title => widget.kind == 'homework' ? 'Homework' : widget.kind=='activity'?'Other activities':'Assignments';
 
   Future<void> _create(List<TeacherAssignment> assignments) async {
@@ -435,16 +437,18 @@ class _TeacherClassworkPageState extends State<TeacherClassworkPage> {
       context: context,
       builder: (_) => _ClassworkEditor(
         kind: widget.kind,
-        assignments: assignments,
+        assignments: assignments,member:widget.member,
         onSave: (assignment, title, instructions, dueDate, coverage) async {
           final user = FirebaseAuth.instance.currentUser;
           if (user == null) throw StateError('Sign in again to continue.');
+          if(widget.member!=null){await widget.member!.request('classworkCreate',{'assignmentId':assignment.id,'title':title,'instructions':instructions,'dueDate':dueDate,'syllabusCoverage':coverage,'kind':widget.kind});return;}
           await ExaminationRepository().createAssignment(assignment:assignment,title:title,
             instructions:instructions,dueDate:DateTime.parse(dueDate),syllabusCoverage:coverage,kind:widget.kind,role:'teacher');
         },
       ),
     );
     if (saved == true && mounted) {
+      _refreshMember();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('$_title created.')));
     }
@@ -456,7 +460,7 @@ class _TeacherClassworkPageState extends State<TeacherClassworkPage> {
     if (user == null) return const Scaffold(body: Center(child: Text('Sign in again.')));
     return Scaffold(
       appBar: AppBar(title: Text(_title,
-        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700))),
+        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),actions:[if(widget.member!=null)IconButton(onPressed:_refreshMember,icon:const Icon(Icons.refresh),tooltip:'Refresh classwork')]),
       floatingActionButton: StreamBuilder<List<TeacherAssignment>>(
         stream: _assignments,
         builder: (context, snapshot) => FloatingActionButton.extended(
@@ -465,7 +469,7 @@ class _TeacherClassworkPageState extends State<TeacherClassworkPage> {
           label: Text('New ${widget.kind}'),
         ),
       ),
-      body: StreamBuilder<List<OfflineAssessment>>(
+      body: StreamBuilder<List<({String id,Map<String,dynamic> data})>>(
         stream: _offlineWork,
         builder: (context, snapshot) {
           if (snapshot.hasError) return _TeacherMessage(
@@ -501,7 +505,7 @@ class _TeacherClassworkPageState extends State<TeacherClassworkPage> {
                     '${data['className'] ?? data['classId']} • ${data['subject']}\nDue: ${data['dueDate'] ?? 'Not set'}',
                     style: const TextStyle(fontSize: 11)),
                   isThreeLine: true,
-                  trailing:Wrap(spacing:0,children:[IconButton(tooltip:'Record student marks',icon:const Icon(Icons.fact_check_outlined),onPressed:()=>_openScores(docs[index].id,data)),IconButton(tooltip:'Request edit or archive',icon:const Icon(Icons.edit_note),onPressed:()=>requestSchoolCorrection(context,path:'classwork/'+docs[index].id,data:data))]),
+                  trailing:Wrap(spacing:0,children:[IconButton(tooltip:'Record student marks',icon:const Icon(Icons.fact_check_outlined),onPressed:()=>_openScores(docs[index].id,data)),if(widget.member==null)IconButton(tooltip:'Request edit or archive',icon:const Icon(Icons.edit_note),onPressed:()=>requestSchoolCorrection(context,path:'classwork/'+docs[index].id,data:data))]),
                   onTap: () => showModalBottomSheet<void>(
                     context: context,
                     showDragHandle: true,
@@ -534,7 +538,8 @@ class _TeacherClassworkPageState extends State<TeacherClassworkPage> {
 }
 
 class _ClassworkEditor extends StatefulWidget {
-  const _ClassworkEditor({required this.kind, required this.assignments, required this.onSave});
+  const _ClassworkEditor({required this.kind, required this.assignments, required this.onSave,this.member});
+  final TenantTeacherClasswork? member;
   final String kind;
   final List<TeacherAssignment> assignments;
   final Future<void> Function(
@@ -629,7 +634,7 @@ class _ClassworkEditorState extends State<_ClassworkEditor> {
             },
           ),
           OutlinedButton.icon(onPressed:_saving?null:()async{
-            final result=await pickSyllabusCoverage(context,widget.assignments.firstWhere((a)=>a.id==_assignmentId),_dueDate);
+            final result=await pickSyllabusCoverage(context,widget.assignments.firstWhere((a)=>a.id==_assignmentId),_dueDate,loader:widget.member==null?null:()=>widget.member!.topics(_assignmentId,examDateKey(_dueDate)));
             if(result!=null&&mounted)setState(()=>_coverage=result);
           },icon:const Icon(Icons.menu_book_outlined),label:Text(_coverage.isEmpty?'Select syllabus coverage':'Change syllabus coverage')),
           if(_coverage.isNotEmpty)Text(_coverage),

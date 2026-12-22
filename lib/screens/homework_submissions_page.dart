@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../data/school_tenant_scope.dart';
+import '../data/tenant_teacher_classwork.dart';
 import 'package:flutter/material.dart';
 import '../data/homework_submission_repository.dart';
 import '../data/school_errors.dart';
@@ -76,14 +77,15 @@ class _ParentHomeworkSubmissionPageState extends State<ParentHomeworkSubmissionP
 }
 
 class TeacherHomeworkSubmissionsPage extends StatefulWidget{
-  const TeacherHomeworkSubmissionsPage({super.key,required this.workId,required this.work,this.tenant});
+  const TeacherHomeworkSubmissionsPage({super.key,required this.workId,required this.work,this.tenant,this.member});
+  final TenantTeacherClasswork? member;
   final SchoolTenantScope? tenant;
   final String workId;final Map<String,dynamic> work;
   @override State<TeacherHomeworkSubmissionsPage> createState()=>_TeacherHomeworkSubmissionsPageState();
 }
 class _TeacherHomeworkSubmissionsPageState extends State<TeacherHomeworkSubmissionsPage>{
   late final _repo=HomeworkSubmissionRepository(tenant:widget.tenant);
-  List<QueryDocumentSnapshot<Map<String,dynamic>>> _rows=[];
+  List<Map<String,dynamic>> _rows=[];
   Map<String,String> _names={};
   bool _busy=false;String? _error;
   @override void initState(){super.initState();_load();}
@@ -91,6 +93,12 @@ class _TeacherHomeworkSubmissionsPageState extends State<TeacherHomeworkSubmissi
     if(_busy)return;
     setState((){_busy=true;_error=null;});
     try{
+      if(widget.member!=null){
+        final data=await widget.member!.request('classworkTeacherRegister',{'workId':widget.workId});
+        final rows=(data['submissions'] as List).map((r)=>Map<String,dynamic>.from(r as Map)).toList();
+        final names={for(final r in data['roster'] as List)r['id'] as String:r['fullName'] as String};
+        if(mounted)setState((){_rows=rows..sort((a,b)=>(a['status'] as String).compareTo(b['status'] as String));_names=names;});return;
+      }
       final rows=await _repo.list(widget.workId);
       Map<String,String> names={};
       try{
@@ -98,7 +106,7 @@ class _TeacherHomeworkSubmissionsPageState extends State<TeacherHomeworkSubmissi
         else{final roster=await AttendanceRepository().loadSafeRoster(widget.work['classId'] as String,preferLocal:false);names={for(final s in roster)s.id:s.listName};}
       }catch(_){/* Submission access is independent; keep verified IDs. */}
       if(mounted)setState((){
-        _rows=rows..sort((a,b)=>(a.data()['status'] as String).compareTo(b.data()['status'] as String));
+        _rows=rows.map((r)=>{...r.data(),'id':r.id}).toList()..sort((a,b)=>(a['status'] as String).compareTo(b['status'] as String));
         _names=names;
       });
     }catch(e){if(mounted)setState(()=>_error=schoolErrorMessage(e));}
@@ -115,7 +123,7 @@ class _TeacherHomeworkSubmissionsPageState extends State<TeacherHomeworkSubmissi
     if(feedback.isEmpty){setState(()=>_error='Enter feedback before saving.');return;}
     setState(()=>_busy=true);
     try{
-      await _repo.review(widget.workId,id,feedback);
+      if(widget.member!=null){await widget.member!.request('classworkReview',{'workId':widget.workId,'studentId':id,'feedback':feedback});}else{await _repo.review(widget.workId,id,feedback);}
       if(mounted){setState(()=>_busy=false);await _load();}
     }catch(e){if(mounted)setState(()=>_error=schoolErrorMessage(e));}
     finally{if(mounted)setState(()=>_busy=false);}
@@ -124,15 +132,15 @@ class _TeacherHomeworkSubmissionsPageState extends State<TeacherHomeworkSubmissi
     IconButton(onPressed:_busy?null:_load,icon:const Icon(Icons.refresh),tooltip:'Refresh submissions'),
   ]),body:ListView(padding:const EdgeInsets.all(14),children:[
     Text((widget.work['title']??'Classwork').toString(),style:Theme.of(context).textTheme.titleLarge),
-    Text('${_rows.where((r)=>r.data()['status']=='submitted').length} awaiting review · ${_rows.where((r)=>r.data()['status']=='reviewed').length} reviewed'),
+    Text('${_rows.where((r)=>r['status']=='submitted').length} awaiting review · ${_rows.where((r)=>r['status']=='reviewed').length} reviewed'),
     const Text('Review submitted work here. Return to the Activity marks screen to record marks through the existing grade-policy workflow.'),
     if(_busy)const LinearProgressIndicator(),
     if(_error!=null)Text(_error!,style:TextStyle(color:Theme.of(context).colorScheme.error)),
     if(_rows.isEmpty&&!_busy)const Text('No submissions received.'),
-    for(final row in _rows)Card(child:ExpansionTile(title:Text(_names[row.id]??row.id),subtitle:Text((row.data()['status']??'').toString()),children:[
-      Padding(padding:const EdgeInsets.all(12),child:SelectableText((row.data()['answer']??'').toString())),
-      if(row.data()['status']=='reviewed')ListTile(title:const Text('Feedback'),subtitle:Text((row.data()['feedback']??'').toString())),
-      if(row.data()['status']=='submitted'&&widget.work['active']==true)FilledButton.tonal(onPressed:_busy?null:()=>_review(row.id),child:const Text('Review & send feedback')),
+    for(final row in _rows)Card(child:ExpansionTile(title:Text(_names[row['id']]??row['id'].toString()),subtitle:Text((row['status']??'').toString()),children:[
+      Padding(padding:const EdgeInsets.all(12),child:SelectableText((row['answer']??'').toString())),
+      if(row['status']=='reviewed')ListTile(title:const Text('Feedback'),subtitle:Text((row['feedback']??'').toString())),
+      if(row['status']=='submitted'&&widget.work['active']==true)FilledButton.tonal(onPressed:_busy?null:()=>_review(row['id'] as String),child:const Text('Review & send feedback')),
     ])),
   ]));
 }
