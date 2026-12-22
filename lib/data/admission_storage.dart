@@ -49,6 +49,7 @@ class AdmissionStorage {
     if (tenant != null && user?.uid != tenant!.uid) throw StateError('School session changed.');
     if (user == null) throw StateError('Sign in before accessing student files.');
     final token = await user.getIdToken();
+    if(tenant!=null&&_auth.currentUser?.uid!=tenant!.uid)throw StateError('School session changed.');
     if (token == null || token.isEmpty) {
       throw StateError('Could not obtain a school authentication token.');
     }
@@ -213,9 +214,26 @@ class AdmissionStorage {
     return saved!=null;
   }
 
+  Future<bool> uploadSchoolLogo()async{
+    if(tenant==null)throw StateError('Registered school required.');
+    final chosen=await FilePicker.platform.pickFiles(type:FileType.custom,allowedExtensions:['png'],allowMultiple:false,withData:true);
+    if(chosen==null)return false;
+    final bytes=chosen.files.single.bytes;
+    if(bytes==null||bytes.lengthInBytes<33||bytes.lengthInBytes>1024*1024)throw StateError('Choose a PNG logo no larger than 1 MB.');
+    final response=await _client.put(_endpoint('/v1/branding/logo'),headers:await _headers('image/png'),body:bytes).timeout(const Duration(seconds:60));
+    _verify(response,successCode:201);
+    return true;
+  }
+  Future<Uint8List> downloadSchoolLogo()async{
+    if(tenant==null)throw StateError('Registered school required.');
+    final response=await _client.get(_endpoint('/v1/branding/logo'),headers:await _headers()).timeout(const Duration(seconds:25));
+    _verify(response);
+    return response.bodyBytes;
+  }
   void close() => _client.close();
 
   Future<Uint8List> downloadFile(String path,{bool parentReadOnly=false}) async {
+    if(tenant!=null&&(parentReadOnly||!path.startsWith('schools/${tenant!.schoolId}/')))throw StateError('File is outside the verified school.');
     final response = await _client.get(
       _endpoint(parentReadOnly?'/v1/parent-files':'/v1/files', {'path': path}),
       headers: await _headers(),

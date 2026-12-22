@@ -1,4 +1,5 @@
 import '../data/school_repository.dart';
+import '../data/school_tenant_scope.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'student_avatar.dart';
 import 'school_print_wizard.dart';
@@ -25,7 +26,8 @@ import '../data/school_errors.dart';
 import '../data/student_documents_repository.dart';
 
 class StudentDocumentsPage extends StatefulWidget {
-  const StudentDocumentsPage({super.key, required this.role, this.folderLoader,this.studentId='',this.initialAction='',this.initialTab=0,this.initialGenerator=''});
+  const StudentDocumentsPage({super.key, required this.role, this.folderLoader,this.studentId='',this.initialAction='',this.initialTab=0,this.initialGenerator='',this.tenant});
+  final SchoolTenantScope? tenant;
   final String role;
   final String studentId,initialAction,initialGenerator;
   final int initialTab;
@@ -40,8 +42,8 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> with Single
   late final TabController _tabs;
   @override void initState(){super.initState();_tabs=TabController(length:_lastTab+1,vsync:this,initialIndex:widget.initialTab.clamp(0,_lastTab).toInt());}
     @override void dispose(){_tabs.dispose();super.dispose();}
-  late final StudentDocumentsRepository _repository = StudentDocumentsRepository();
-  late final AdmissionStorage _storage = AdmissionStorage();
+  late final StudentDocumentsRepository _repository = StudentDocumentsRepository(tenant:widget.tenant);
+  late final AdmissionStorage _storage = AdmissionStorage(tenant:widget.tenant);
   late Future<List<StudentDocumentFolder>> _folders = _load();
   String _query = '';
   String _classFilter = '';
@@ -58,14 +60,15 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> with Single
     if(widget.folderLoader!=null)return widget.folderLoader!();
     if(widget.studentId.isEmpty)return _repository.loadFolders();
     final db=FirebaseFirestore.instance;
+    CollectionReference<Map<String,dynamic>> collection(String n)=>widget.tenant?.collection(n)??db.collection(n);
     const server=GetOptions(source:Source.server);
-    final student=await db.collection('students').doc(widget.studentId).get(server);
+    final student=await collection('students').doc(widget.studentId).get(server);
     final data=student.data();
     if(data==null||data['status']=='draft')throw StateError('Student record is unavailable.');
     final classId=(data['classId']??'').toString();
     final classes=<String,String>{};
     if(classId.isNotEmpty){
-      final c=(await db.collection('classes').doc(classId).get(server)).data();
+      final c=(await collection('classes').doc(classId).get(server)).data();
       if(c!=null)classes[classId]=[c['name'],c['section']].where((v)=>v!=null&&v.toString().isNotEmpty).join(' – ');
     }
     return [StudentDocumentFolder.fromData(student.id,data,classes)];
@@ -147,7 +150,7 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> with Single
     if (_busy || !canManageStudentDocuments(widget.role)) return;
     final name = file['name']?.toString() ?? 'this document';
     if (!await _confirm('Remove document?',
-        'Remove $name from ${folder.name}’s folder? This cannot be undone.', 'Remove')) return;
+        widget.tenant==null?'Remove $name from ${folder.name}’s folder? This cannot be undone.':'Remove $name from ${folder.name}’s folder? The private storage object is retained pending secure cleanup.', 'Remove')) return;
     if (!mounted || _busy) return;
     setState(() => _busy = true);
     try {
@@ -202,6 +205,7 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> with Single
   }
 
   Future<void> _generateInvoices(List<StudentDocumentFolder> folders) async {
+    if(widget.tenant!=null)return;
     if (_busy || !canManageStudentDocuments(widget.role)) return;
     final students = folders.where((f) => f.status != 'draft').toList();
     if (students.isEmpty) {
@@ -284,6 +288,7 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> with Single
   }
 
   Future<void> _generateIds(List<StudentDocumentFolder> candidates) async {
+    if(widget.tenant!=null)return;
     if(_busy||!canManageStudentDocuments(widget.role))return;
     final active=candidates.where((s)=>s.active&&s.status!='draft').toList();
     if(active.isEmpty){_message('Select active enrolled students.');return;}
@@ -314,6 +319,10 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> with Single
   }
 
   Future<void> _generateStudentDocument(StudentDocumentFolder student,{required bool idCard}) async {
+    if(widget.tenant!=null){
+      if(!idCard&&SchoolTenantScope.certificateEnabled&&SchoolTenantScope.studentExitEnabled&&student.status!='draft'&&mounted)await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>SchoolLeavingCertificatePage(student:student,role:widget.role,tenant:widget.tenant)));
+      return;
+    }
     if(idCard){await _generateIds([student]);return;}
     if(_busy||!canManageStudentDocuments(widget.role)||student.status=='draft')return;
     setState(()=>_busy=true);
@@ -384,7 +393,7 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> with Single
       child: ExpansionTile(
         key: PageStorageKey('documents-folder-${folder.id}'),
         initiallyExpanded:widget.studentId.isNotEmpty,
-        leading: StudentAvatar(studentId:folder.id,name:folder.name,photoPath:folder.photoPath),
+        leading: StudentAvatar(studentId:folder.id,name:folder.name,photoPath:folder.photoPath,tenant:widget.tenant),
         title: Text(studentListName(folder.name,folder.guardianName),maxLines:2,overflow:TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
         subtitle: Text(subtitle),
         children: [
@@ -403,22 +412,22 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> with Single
               padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
               child: Wrap(spacing: 8, runSpacing: 8, children: [
                 OutlinedButton.icon(
-                  onPressed: _busy || !AdmissionStorage.isConfigured
+                  onPressed: _busy || !_storage.configured
                       ? null : () => _upload(folder),
                   icon: const Icon(Icons.upload_file_outlined),
                   label: const Text('Upload document'),
                 ),
                 FilledButton.tonalIcon(
-                  onPressed: _busy || folder.status == 'draft' ? null : () => _generateInvoices([folder]),
+                  onPressed: widget.tenant!=null || _busy || folder.status == 'draft' ? null : () => _generateInvoices([folder]),
                   icon: const Icon(Icons.receipt_long_outlined),
                   label: const Text('Invoice'),
                 ),
                 OutlinedButton.icon(
-                  onPressed: _busy || folder.status == 'draft' || !folder.active ? null : () => _generateStudentDocument(folder, idCard: true),
+                  onPressed: widget.tenant!=null || _busy || folder.status == 'draft' || !folder.active ? null : () => _generateStudentDocument(folder, idCard: true),
                   icon: const Icon(Icons.badge_outlined), label: const Text('ID card'),
                 ),
                 OutlinedButton.icon(
-                  onPressed: _busy || folder.status == 'draft' ? null : () => _generateStudentDocument(folder, idCard: false),
+                  onPressed: (widget.tenant!=null&&(!SchoolTenantScope.certificateEnabled||!SchoolTenantScope.studentExitEnabled)) || _busy || folder.status == 'draft' ? null : () => _generateStudentDocument(folder, idCard: false),
                   icon: const Icon(Icons.workspace_premium_outlined), label: const Text('Certificate'),
                 ),
               ]),
@@ -490,7 +499,7 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> with Single
                     child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                       Text('${all.length} student folders • $count files',
                           style: TextStyle(color: colors.onSurfaceVariant,fontSize:12)),
-                      if (!AdmissionStorage.isConfigured && widget.folderLoader == null)
+                      if (!_storage.configured && widget.folderLoader == null)
                         const Padding(padding: EdgeInsets.only(top: 8),
                           child: Text('File storage is not configured in this build. Set R2_WORKER_URL to preview or upload files.')),
                       const SizedBox(height: 12),
@@ -524,7 +533,7 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> with Single
                           message:widget.studentId.isEmpty?'Generate invoices for all active students, regardless of filters':'Generate invoice for this student',
                           child:FilledButton.icon(
                             key:const Key('documents_invoice_all'),
-                            onPressed:_busy||active.isEmpty?null:()=>_generateInvoices(active),
+                            onPressed:widget.tenant!=null||_busy||active.isEmpty?null:()=>_generateInvoices(active),
                             icon:const Icon(Icons.receipt_long_outlined,size:18),
                             label:Text(widget.studentId.isEmpty?'Invoice all':'Print invoice',maxLines:1,overflow:TextOverflow.ellipsis),
                             style:FilledButton.styleFrom(minimumSize:const Size(0,36),visualDensity:VisualDensity.compact,padding:const EdgeInsets.symmetric(horizontal:8),textStyle:const TextStyle(fontSize:12)),
@@ -535,7 +544,7 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> with Single
                           message:'Generate ID cards for selected active students in the filtered list',
                           child:FilledButton.icon(
                             key:const Key('documents_id_cards'),
-                            onPressed:_busy||!visible.any((s)=>s.active&&s.status!='draft')?null:()=>_generateIds(visible),
+                            onPressed:widget.tenant!=null||_busy||!visible.any((s)=>s.active&&s.status!='draft')?null:()=>_generateIds(visible),
                             icon:const Icon(Icons.badge_outlined,size:18),
                             label:const Text('ID cards',maxLines:1,overflow:TextOverflow.ellipsis),
                             style:FilledButton.styleFrom(minimumSize:const Size(0,36),visualDensity:VisualDensity.compact,padding:const EdgeInsets.symmetric(horizontal:8),textStyle:const TextStyle(fontSize:12)),
@@ -544,7 +553,7 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> with Single
                       ]),
                       if (admitted.length > active.length)
                         Align(alignment: Alignment.centerRight, child: TextButton(
-                          onPressed: _busy ? null : () => _generateInvoices(admitted),
+                          onPressed: widget.tenant!=null||_busy ? null : () => _generateInvoices(admitted),
                           child: Text(widget.studentId.isEmpty?'Invoice all including archived':'Invoice archived student'),
                         )),
                       SwitchListTile(
@@ -569,14 +578,15 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> with Single
           ),
         ),
       ),
-      for(var i=1;i<=3;i++)SafeArea(child:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:1000),
+      if(widget.tenant!=null)for(var i=1;i<=_lastTab;i++)const Center(child:Text('This generator is not yet connected to the school database.')),
+      if(widget.tenant==null)for(var i=1;i<=3;i++)SafeArea(child:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:1000),
         child:StudentAdminGeneratorPage(key:ValueKey('generator-$i'),role:widget.role,tab:i,folders:_folders,scoped:widget.studentId.isNotEmpty,
           initialGenerator:widget.initialGenerator,onRefresh:_refresh)))),
-      if(widget.studentId.isEmpty)SafeArea(child:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:1000),
+      if(widget.tenant==null&&widget.studentId.isEmpty)SafeArea(child:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:1000),
         child:StaffDocumentGeneratorPage(role:widget.role,initialGenerator:widget.initialGenerator)))),
-      if(widget.studentId.isEmpty)SafeArea(child:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:1000),
+      if(widget.tenant==null&&widget.studentId.isEmpty)SafeArea(child:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:1000),
         child:FinanceDocumentGeneratorPage(role:widget.role,folders:_folders,initialGenerator:widget.initialGenerator)))),
-      if(widget.studentId.isEmpty)SafeArea(child:DocumentStudioPage(role:widget.role)),
+      if(widget.tenant==null&&widget.studentId.isEmpty)SafeArea(child:DocumentStudioPage(role:widget.role)),
       ]),
     );
   }

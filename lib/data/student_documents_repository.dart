@@ -1,4 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'school_tenant_scope.dart';
+import 'school_admin_client.dart';
 
 const studentDocumentKinds = <String, String>{
   'birth_certificate': 'Birth certificate',
@@ -75,19 +77,21 @@ class StudentDocumentFolder {
 }
 
 class StudentDocumentsRepository {
-  StudentDocumentsRepository({FirebaseFirestore? firestore})
+  StudentDocumentsRepository({FirebaseFirestore? firestore,this.tenant})
       : _db = firestore ?? FirebaseFirestore.instance;
   final FirebaseFirestore _db;
+  final SchoolTenantScope? tenant;
+  CollectionReference<Map<String,dynamic>> _collection(String name)=>tenant?.collection(name)??_db.collection(name);
 
   Future<List<StudentDocumentFolder>> loadFolders() async {
     // Read the existing student records, not a second copy of their files.
     // Avoid orderBy(fullName), which excludes older records lacking that field.
-    final snapshot = await _db.collection('students')
+    final snapshot = await _collection('students')
         .get(const GetOptions(source: Source.server))
         .timeout(const Duration(seconds: 25));
     final classes = <String, String>{};
     try {
-      final result = await _db.collection('classes')
+      final result = await _collection('classes')
           .get(const GetOptions(source: Source.server))
           .timeout(const Duration(seconds: 8));
       for (final doc in result.docs) {
@@ -114,6 +118,12 @@ class StudentDocumentsRepository {
     required String studentId, required String key,
     required String expectedPath, required Map<String, dynamic>? replacement,
   }) async {
+    final scope=tenant;
+    if(scope!=null){
+      scope.collection('students'); // verify current session before request
+      await SchoolAdminClient().request('directoryChangeAttachment',{'id':studentId,'key':key,'expectedPath':expectedPath,'replacement':replacement},scope.schoolId);
+      return;
+    }
     final ref = _db.collection('students').doc(studentId);
     await _db.runTransaction((transaction) async {
       final snapshot = await transaction.get(ref);

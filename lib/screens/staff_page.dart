@@ -6,6 +6,7 @@ import '../data/class_subject_repository.dart';
 import '../data/school_repository.dart';
 import '../data/staff_repository.dart';
 import '../data/school_tenant_scope.dart';
+import '../data/admission_storage.dart';
 import 'staff_registration_page.dart';
 import 'attendance_teacher_assignments_page.dart';
 
@@ -293,6 +294,20 @@ class _StaffPageState extends State<StaffPage>
                          label: const Text('Assign attendance class'),
                        ),
                      ),
+                   ],
+                   if(widget.tenant!=null&&_canEdit)...[
+                     OutlinedButton.icon(onPressed:()async{
+                       final storage=AdmissionStorage(tenant:widget.tenant);
+                       try{final ok=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Upload signed contract'),content:const Text('Replace the current signed employment contract with a private PDF?'),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Upload'))]));
+                       if(ok!=true||!mounted)return;
+                       final saved=await storage.uploadSignedContract(staff.id);
+                       if(saved&&mounted)ScaffoldMessenger.of(this.context).showSnackBar(const SnackBar(content:Text('Signed contract uploaded.')));
+                       }catch(e){if(mounted)ScaffoldMessenger.of(this.context).showSnackBar(SnackBar(content:Text(e.toString())));}finally{storage.close();}
+                     },icon:const Icon(Icons.upload_file),label:const Text('Upload signed PDF')),
+                     OutlinedButton.icon(onPressed:()async{
+                       final storage=AdmissionStorage(tenant:widget.tenant);
+                       try{await storage.saveSignedContract(staff.id);}catch(e){if(mounted)ScaffoldMessenger.of(this.context).showSnackBar(SnackBar(content:Text(e.toString())));}finally{storage.close();}
+                     },icon:const Icon(Icons.download),label:const Text('Download signed PDF')),
                    ],
                    if (_canEdit) ...[
                     const SizedBox(height: 16),
