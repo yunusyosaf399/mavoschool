@@ -1,4 +1,8 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'dart:typed_data';
+import '../data/school_tenant_scope.dart';
+import '../data/school_print_identity.dart';
+import '../data/admission_storage.dart';
 import 'package:flutter/material.dart';
 import '../data/syllabus_repository.dart';
 import '../data/school_repository.dart';
@@ -30,12 +34,13 @@ Widget _notice(String text)=>Card(child:Padding(padding:const EdgeInsets.all(14)
 const _kinds={'term':'Examination','test':'Test','assignment':'Assignment','homework':'Homework'};
 
 class SyllabusPage extends StatefulWidget{
-  const SyllabusPage({super.key,required this.role,this.staffId='',this.studentId=''});
+  const SyllabusPage({super.key,required this.role,this.staffId='',this.studentId='',this.tenant});
+  final SchoolTenantScope? tenant;
   final String role,staffId,studentId;
   @override State<SyllabusPage> createState()=>_SyllabusPageState();
 }
 class _SyllabusPageState extends State<SyllabusPage>{
-  late final _repo=SyllabusRepository();
+  late final _repo=SyllabusRepository(tenant:widget.tenant);
   bool get admin=>['owner','principal'].contains(widget.role);
   bool get teacher=>widget.role=='teacher';
   List<SyllabusRecord> years=[],plans=[];
@@ -92,10 +97,10 @@ class _SyllabusPageState extends State<SyllabusPage>{
     plans.sort((a,b)=>_s(a.data()?['subject']).compareTo(_s(b.data()?['subject'])));
   }
   Future<void> _year([SyllabusRecord? d])async{
-    final value=await showDialog<SyllabusData>(context:context,builder:(_)=>_YearDialog(initial:d?.data()));
+    final value=await showDialog<SyllabusData>(context:context,builder:(_)=>_YearDialog(initial:d?.data(),tenant:widget.tenant!=null));
     if(value==null||!mounted)return;
     await _run(()async{
-      y=await _repo.saveAcademicYear(d?.id,value);years=await _repo.list(_repo.years);await _plans();
+      y=await _repo.saveAcademicYear(d?.id,value,expectedUpdatedAt:d?.data()?['updatedAt']);years=await _repo.list(_repo.years);await _plans();
     });
   }
   Future<void> _copyYear()async{
@@ -190,17 +195,17 @@ class _SyllabusPageState extends State<SyllabusPage>{
     final menu=<({String label,IconData icon,VoidCallback action})>[
       if(admin)(label:'New academic year',icon:Icons.add,action:()=>_year()),
       if(admin&&editable)(label:'Edit year / terms',icon:Icons.edit_calendar_outlined,action:()=>_year(years.firstWhere((d)=>d.id==y))),
-      if(admin&&years.length>1)(label:'Compare years',icon:Icons.compare_arrows,action:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const AcademicComparisonPage()))),
+      if(admin&&years.length>1)(label:'Compare years',icon:Icons.compare_arrows,action:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>AcademicComparisonPage(tenant:widget.tenant)))),
       if(editable&&years.length>1)(label:'Copy year',icon:Icons.copy,action:_copyYear),
-      if(widget.role=='owner'&&y!=null)(label:'Delete year syllabus',icon:Icons.delete_forever_outlined,action:_deleteYearSyllabus),
-      if(admin&&widget.role=='owner')(label:'Assessment integrity',icon:Icons.fact_check_outlined,action:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const AssessmentIntegrityPage()))),
-      if(admin&&y!=null)(label:'School-wide analytics',icon:Icons.insights,action:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>Scaffold(appBar:AppBar(title:const Text('Academic analytics')),body:ListView(padding:const EdgeInsets.all(16),children:[SyllabusAnalyticsCard(yearId:y)]))))),
-      (label:'Academic notices',icon:Icons.notifications_outlined,action:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const AcademicNoticesPage()))),
+      if(widget.tenant==null&&widget.role=='owner'&&y!=null)(label:'Delete year syllabus',icon:Icons.delete_forever_outlined,action:_deleteYearSyllabus),
+      if(widget.tenant==null&&admin&&widget.role=='owner')(label:'Assessment integrity',icon:Icons.fact_check_outlined,action:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const AssessmentIntegrityPage()))),
+      if(admin&&y!=null)(label:'School-wide analytics',icon:Icons.insights,action:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>Scaffold(appBar:AppBar(title:const Text('Academic analytics')),body:ListView(padding:const EdgeInsets.all(16),children:[SyllabusAnalyticsCard(yearId:y,tenant:widget.tenant)]))))),
+      if(widget.tenant==null)(label:'Academic notices',icon:Icons.notifications_outlined,action:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const AcademicNoticesPage()))),
       if(widget.role=='parent')(label:'Previous enrollment syllabuses',icon:Icons.history,action:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>_ParentSyllabusHistory(repo:_repo,studentId:widget.studentId)))),
     ];
     Widget actions()=>Wrap(spacing:6,runSpacing:4,crossAxisAlignment:WrapCrossAlignment.center,children:[
-      if(year!=null)FilledButton.tonalIcon(style:buttonStyle,onPressed:busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>AcademicTimetablePage(yearId:y!,year:year!,role:widget.role,staffId:widget.staffId,classId:c??''))),icon:const Icon(Icons.view_week_outlined),label:const Text('Timetable')),
-      if(year!=null)OutlinedButton.icon(style:buttonStyle,onPressed:busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>SyllabusTermCalendar(yearId:y!,year:year!,role:widget.role))),icon:const Icon(Icons.calendar_month),label:const Text('Term dates & exams')),
+      if(widget.tenant==null&&year!=null)FilledButton.tonalIcon(style:buttonStyle,onPressed:busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>AcademicTimetablePage(yearId:y!,year:year!,role:widget.role,staffId:widget.staffId,classId:c??''))),icon:const Icon(Icons.view_week_outlined),label:const Text('Timetable')),
+      if(year!=null)OutlinedButton.icon(style:buttonStyle,onPressed:busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>SyllabusTermCalendar(yearId:y!,year:year!,role:widget.role,tenant:widget.tenant))),icon:const Icon(Icons.calendar_month),label:const Text('Term dates & exams')),
       if(admin&&years.isEmpty)FilledButton.icon(style:buttonStyle,onPressed:busy?null:()=>_year(),icon:const Icon(Icons.add),label:const Text('New year')),
       PopupMenuButton<int>(tooltip:'More planning actions',enabled:!busy,onSelected:(i)=>menu[i].action(),
         itemBuilder:(_)=>[for(var i=0;i<menu.length;i++)PopupMenuItem(value:i,child:Row(children:[Icon(menu[i].icon,size:19),const SizedBox(width:12),Expanded(child:Text(menu[i].label))]))],
@@ -313,7 +318,7 @@ class _SyllabusPageState extends State<SyllabusPage>{
 }
 
 class _YearDialog extends StatefulWidget{
-  const _YearDialog({this.initial});final SyllabusData? initial;
+  const _YearDialog({this.initial,this.tenant=false});final SyllabusData? initial;final bool tenant;
   @override State<_YearDialog> createState()=>_YearDialogState();
 }
 class _YearDialogState extends State<_YearDialog>{
@@ -345,7 +350,7 @@ class _YearDialogState extends State<_YearDialog>{
     _field(title,'Year name (e.g. 2026–2027)'),
     for(final pair in [(start,'Start date'),(end,'End date')])Padding(padding:const EdgeInsets.only(bottom:10),child:TextField(controller:pair.$1,readOnly:true,onTap:()=>_date(pair.$1),decoration:InputDecoration(labelText:pair.$2,suffixIcon:const Icon(Icons.calendar_today)))),
     _field(terms,'Terms (one per line)',lines:4),
-    DropdownButtonFormField<String>(initialValue:status,decoration:const InputDecoration(labelText:'Status'),items:[for(final v in ['planning','active','archived'])DropdownMenuItem(value:v,child:Text(v))],onChanged:(v)=>setState(()=>status=v!)),
+    DropdownButtonFormField<String>(initialValue:status,decoration:const InputDecoration(labelText:'Status'),items:[for(final v in (widget.tenant?['planning','active']:['planning','active','archived']))DropdownMenuItem(value:v,child:Text(v))],onChanged:(v)=>setState(()=>status=v!)),
     if(error!=null)Text(error!),
   ])),actions:[TextButton(onPressed:()=>Navigator.pop(context),child:const Text('Cancel')),FilledButton(onPressed:_save,child:const Text('Save year'))]);
 }
@@ -363,7 +368,7 @@ class _PlanEditorState extends State<_PlanEditor>{
   Future<void> _topic([int? i])async{
     final value=await showDialog<SyllabusData>(context:context,builder:(_)=>_TopicDialog(initial:i==null?null:topics[i],year:widget.year));
     if(value!=null&&mounted)setState((){
-      if(i==null){topics.add({...value,'id':widget.repo.db.collection('syllabus_topic_ids').doc().id});}
+      if(i==null){topics.add({...value,'id':widget.repo.newId()});}
       else{topics[i]={...value,'id':topics[i]['id']};}
     });
   }
@@ -385,7 +390,7 @@ class _PlanEditorState extends State<_PlanEditor>{
       base:widget.base,year:widget.year,existing:topics.map((t)=>Map<String,dynamic>.from(t)).toList())));
     if(result==null||!mounted)return;
     if(topics.length+result.length>100){setState(()=>error='The syllabus would exceed 100 topics.');return;}
-    setState(()=>topics.addAll(result.map((t)=>{...t,'id':widget.repo.db.collection('syllabus_topic_ids').doc().id})));
+    setState(()=>topics.addAll(result.map((t)=>{...t,'id':widget.repo.newId()})));
   }
   Future<void> _importExcel()async{
     if(busy)return;
@@ -401,7 +406,7 @@ class _PlanEditorState extends State<_PlanEditor>{
         const Text('Review the imported topics. Nothing is published or saved until you save this draft.'),
         for(final row in rows)ListTile(title:Text(_s(row['chapter'])+' — '+_s(row['topic'])),subtitle:Text(_s(row['periods'])+' periods · '+_s(row['term'])+' '+_s(row['due']))),
       ]),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Append topics'))]));
-      if(ok==true&&mounted)setState(()=>topics.addAll(rows.map((r)=>{...r,'id':widget.repo.db.collection('syllabus_topic_ids').doc().id})));
+      if(ok==true&&mounted)setState(()=>topics.addAll(rows.map((r)=>{...r,'id':widget.repo.newId()})));
     }catch(e){if(mounted)setState(()=>error=schoolErrorMessage(e));}
     finally{if(mounted)setState(()=>busy=false);}
   }
@@ -419,7 +424,7 @@ class _PlanEditorState extends State<_PlanEditor>{
     setState((){busy=true;error=null;});
     try{
       await widget.repo.save(widget.ref,{for(final k in ['classId','yearId','subjectId','subject','className'])k:widget.base[k],
-        'book':book.text.trim(),'topics':topics,'published':publish});
+        'book':book.text.trim(),'topics':topics,'published':publish},expectedUpdatedAt:widget.base['updatedAt']);
       if(mounted)Navigator.pop(context,true);
     }catch(e){if(mounted)setState(()=>error=schoolErrorMessage(e));}
     finally{if(mounted)setState(()=>busy=false);}
@@ -432,7 +437,7 @@ class _PlanEditorState extends State<_PlanEditor>{
       Text('Build curriculum',style:Theme.of(context).textTheme.titleSmall),
       const SizedBox(height:8),
       Wrap(spacing:6,runSpacing:4,children:[
-        FilledButton.tonalIcon(onPressed:busy||topics.length>=100?null:_generateAi,icon:const Icon(Icons.auto_awesome,size:17),label:const Text('Generate with AI')),
+        FilledButton.tonalIcon(onPressed:widget.repo.tenant!=null||busy||topics.length>=100?null:_generateAi,icon:const Icon(Icons.auto_awesome,size:17),label:const Text('Generate with AI')),
         OutlinedButton.icon(onPressed:busy?null:_importExcel,icon:const Icon(Icons.upload_file,size:17),label:const Text('Import Excel')),
         PopupMenuButton<String>(tooltip:'More curriculum actions',enabled:!busy,onSelected:(v){if(v=='template')_template();if(v=='copy')_copy();},
           itemBuilder:(_)=>[const PopupMenuItem(value:'template',child:Text('Download Excel template')),if(topics.isEmpty&&widget.years.length>1)const PopupMenuItem(value:'copy',child:Text('Copy previous year'))]),
@@ -592,7 +597,7 @@ class _PlanPageState extends State<_PlanPage>{
     }
     final weeks=grouped.keys.toList()..sort((a,b)=>b.compareTo(a));
     return ListView(padding:const EdgeInsets.all(16),children:[
-      if(published)OutlinedButton.icon(onPressed:busy?null:()async{
+      if(widget.repo.tenant==null&&published)OutlinedButton.icon(onPressed:busy?null:()async{
         await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>DailyLessonPlanningPage(repo:widget.repo,plan:widget.record,year:widget.year,admin:widget.admin)));
         if(mounted)await _load();
       },icon:const Icon(Icons.event_note),label:const Text('Daily lesson planning')),
@@ -620,7 +625,10 @@ class _PlanPageState extends State<_PlanPage>{
   ]);
   Future<void> _printSyllabus()async{
     await _run(()async{
-      final bytes=await AcademicPrintDocuments.syllabus(plan,widget.year);
+      final tenant=widget.repo.tenant;
+      RegisteredPrintIdentity? branding;Uint8List? logo;
+      if(tenant!=null){final verified=await SchoolTenantScope.verifyOwner(schoolId:tenant.schoolId);if(verified.uid!=tenant.uid)throw StateError('School session changed.');branding=RegisteredPrintIdentity.fromData(await verified.registeredIdentity());final storage=AdmissionStorage(tenant:verified);try{logo=await storage.downloadSchoolLogoIfPresent();}finally{storage.close();}}
+      final bytes=await AcademicPrintDocuments.syllabus(plan,widget.year,branding:branding,registeredLogo:logo);
       if(mounted)await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>SchoolPrintWizard(bytes:bytes,name:'Syllabus - '+_s(plan['subject']))));
     });
   }
@@ -635,7 +643,7 @@ class _PlanPageState extends State<_PlanPage>{
     final today=syllabusDate(DateTime.now());
     return ListView(padding:const EdgeInsets.all(16),children:[
       const Text('Monthly teaching plan',style:TextStyle(fontWeight:FontWeight.bold)),
-      if(progressAccess)OutlinedButton.icon(onPressed:busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>SyllabusCapacityPage(repo:widget.repo,plan:plan,year:widget.year,done:done,partial:partial,linked:linked,admin:widget.admin,staffId:widget.staffId))),icon:const Icon(Icons.calculate_outlined),label:const Text('Teaching capacity')),
+      if(widget.repo.tenant==null&&progressAccess)OutlinedButton.icon(onPressed:busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>SyllabusCapacityPage(repo:widget.repo,plan:plan,year:widget.year,done:done,partial:partial,linked:linked,admin:widget.admin,staffId:widget.staffId))),icon:const Icon(Icons.calculate_outlined),label:const Text('Teaching capacity')),
       const SizedBox(height:8),
       for(final month in months)Card(child:ExpansionTile(
         initiallyExpanded:true,
@@ -662,8 +670,8 @@ class _PlanPageState extends State<_PlanPage>{
         ListView(padding:const EdgeInsets.all(16),children:[
           Text(_s(plan['className'])+' · '+_s(widget.year['title'])+' · '+(published?'Published':'Draft')),
           if(_s(plan['book']).isNotEmpty)Text('Textbook: '+_s(plan['book'])),
-          if(published&&progressAccess)OutlinedButton.icon(onPressed:busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>TopicPerformancePage(repo:widget.repo,plan:widget.record,year:widget.year))),icon:const Icon(Icons.analytics_outlined),label:const Text('Topic performance')),
-          if(published)OutlinedButton.icon(onPressed:busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>LearningResourcesPage(repo:widget.repo,plan:widget.record,canEdit:widget.admin&&open))),icon:const Icon(Icons.folder_open),label:const Text('Learning resources')),
+          if(widget.repo.tenant==null&&published&&progressAccess)OutlinedButton.icon(onPressed:busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>TopicPerformancePage(repo:widget.repo,plan:widget.record,year:widget.year))),icon:const Icon(Icons.analytics_outlined),label:const Text('Topic performance')),
+          if(widget.repo.tenant==null&&published)OutlinedButton.icon(onPressed:busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>LearningResourcesPage(repo:widget.repo,plan:widget.record,canEdit:widget.admin&&open))),icon:const Icon(Icons.folder_open),label:const Text('Learning resources')),
           if(plan['lastRevisionId']!=null)Text('Curriculum revised: '+(plan['updatedAt'] is Timestamp?syllabusDate((plan['updatedAt'] as Timestamp).toDate()):'Updated')),
           for(final t in topics)_topic(t),
         ]),

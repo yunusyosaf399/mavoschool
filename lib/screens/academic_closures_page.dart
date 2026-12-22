@@ -1,14 +1,16 @@
 import 'package:flutter/material.dart';
+import '../data/school_tenant_scope.dart';
 import '../data/syllabus_repository.dart';
 import '../data/school_errors.dart';
 
 class AcademicClosuresPage extends StatefulWidget{
-  const AcademicClosuresPage({super.key,required this.yearId,required this.year,required this.canEdit});
+  const AcademicClosuresPage({super.key,required this.yearId,required this.year,required this.canEdit,this.tenant});
+  final SchoolTenantScope? tenant;
   final String yearId;final SyllabusData year;final bool canEdit;
   @override State<AcademicClosuresPage> createState()=>_AcademicClosuresPageState();
 }
 class _AcademicClosuresPageState extends State<AcademicClosuresPage>{
-  final repo=SyllabusRepository();
+  late final repo=SyllabusRepository(tenant:widget.tenant);
   late var future=_load();
   bool busy=false;String? error;
   Future<List<SyllabusRecord>> _load()async{
@@ -27,7 +29,7 @@ class _AcademicClosuresPageState extends State<AcademicClosuresPage>{
     final choice=await showDateRangePicker(context:context,firstDate:start,lastDate:end,helpText:label);
     if(choice==null||!mounted)return;
     await _run(()async{await repo.save(doc?.reference??repo.years.doc(widget.yearId).collection('closures').doc(),{
-      'title':label,'startDate':syllabusDate(choice.start),'endDate':syllabusDate(choice.end)});});
+      'title':label,'startDate':syllabusDate(choice.start),'endDate':syllabusDate(choice.end)},expectedUpdatedAt:doc?.data()?['updatedAt']);});
   }
   Future<void> _run(Future<void> Function() f)async{
     setState(()=>busy=true);
@@ -39,7 +41,7 @@ class _AcademicClosuresPageState extends State<AcademicClosuresPage>{
     final ok=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Remove closure?'),
       content:const Text('Teaching capacity will be recalculated. Published examination papers are not changed.'),
       actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Remove'))]));
-    if(ok==true&&mounted)await _run(()=>doc.reference.delete());
+    if(ok==true&&mounted)await _run(()=>repo.removeClosure(doc));
   }
   @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Holidays & vacations')),
     body:FutureBuilder<List<SyllabusRecord>>(future:future,builder:(context,snapshot)=>ListView(padding:const EdgeInsets.all(16),children:[

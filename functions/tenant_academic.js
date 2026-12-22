@@ -22,11 +22,11 @@ function yearInput(v){
 function topics(input,y){
  if(!Array.isArray(input)||input.length<1||input.length>100)fail('Enter 1–100 topics');
  const seen=new Set(),out=input.map(t=>{
-  if(!t||!id(t.id)||seen.has(t.id)||!Number.isInteger(t.periods)||t.periods<1||t.periods>200)fail('Invalid or duplicate topic');
+  if(!t||!id(t.id)||seen.has(t.id)||!Number.isInteger(t.periods)||t.periods<1||t.periods>300)fail('Invalid or duplicate topic');
   seen.add(t.id);
   const due=str(t.due??'',10),term=str(t.term??'',80);
   if(due&&(!date(due)||due<y.start||due>y.end)||term&&!y.terms.includes(term))fail('Topic dates or terms are outside the academic year');
-  return {id:t.id,chapter:str(t.chapter,200,true),topic:str(t.topic,500,true),pages:str(t.pages??'',100),objective:str(t.objective??'',2000),periods:t.periods,due,term};
+  return {id:t.id,chapter:str(t.chapter,500,true),topic:str(t.topic,500,true),pages:str(t.pages??'',500),objective:str(t.objective??'',2000),periods:t.periods,due,term};
  });
  if(Buffer.byteLength(JSON.stringify(out))>500000)fail('Curriculum too large');
  return out;

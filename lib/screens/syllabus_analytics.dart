@@ -1,4 +1,5 @@
 import '../data/analytics_period.dart';
+import '../data/school_tenant_scope.dart';
 import '../data/dashboard_live_cache.dart';
 import 'analytics_period_selector.dart';
 import 'package:flutter/material.dart';
@@ -8,7 +9,8 @@ import '../data/school_errors.dart';
 /// The owner dashboard shares live query snapshots; other screens keep their
 /// existing explicit refresh and access-scoped repository.
 class SyllabusAnalyticsCard extends StatefulWidget{
-  const SyllabusAnalyticsCard({super.key,this.yearId,this.onOpen,this.liveCache,this.refreshRevision=0,this.showRefresh=true});
+  const SyllabusAnalyticsCard({super.key,this.yearId,this.onOpen,this.liveCache,this.refreshRevision=0,this.showRefresh=true,this.tenant});
+  final SchoolTenantScope? tenant;
   final DashboardLiveCache? liveCache;
   final int refreshRevision;
   final bool showRefresh;
@@ -17,7 +19,7 @@ class SyllabusAnalyticsCard extends StatefulWidget{
   @override State<SyllabusAnalyticsCard> createState()=>_SyllabusAnalyticsCardState();
 }
 class _SyllabusAnalyticsCardState extends State<SyllabusAnalyticsCard>{
-  late final repo=SyllabusRepository(dashboardCache:widget.liveCache);
+  late final repo=SyllabusRepository(dashboardCache:widget.tenant==null?widget.liveCache:null,tenant:widget.tenant);
   @override void didUpdateWidget(covariant SyllabusAnalyticsCard oldWidget){
     super.didUpdateWidget(oldWidget);
     if(oldWidget.refreshRevision!=widget.refreshRevision||oldWidget.yearId!=widget.yearId)_future=_load();
@@ -26,10 +28,10 @@ class _SyllabusAnalyticsCardState extends State<SyllabusAnalyticsCard>{
   late Future<(String,List<SyllabusData>)> _future=_load();
   Future<(String,List<SyllabusData>)> _load(){
     final period=_period;
-    return widget.liveCache?.aggregate('academic','academic',dashboardPeriodKey(period),()=>_loadLive(period),(v)=>{'title':v.$1,'rows':v.$2},(raw)=>((raw['title'] as String)+' · Saved local snapshot',(raw['rows'] as List).map((r)=>Map<String,dynamic>.from(r as Map)).toList()))??_loadLive(period);
+    return (widget.tenant==null?widget.liveCache:null)?.aggregate('academic','academic',dashboardPeriodKey(period),()=>_loadLive(period),(v)=>{'title':v.$1,'rows':v.$2},(raw)=>((raw['title'] as String)+' · Saved local snapshot',(raw['rows'] as List).map((r)=>Map<String,dynamic>.from(r as Map)).toList()))??_loadLive(period);
   }
   Future<(String,List<SyllabusData>)> _loadLive(AnalyticsPeriod period)async{
-    final years=await (widget.liveCache?.read('academic','years',repo.years)??repo.list(repo.years));
+    final years=await ((widget.tenant==null?widget.liveCache:null)?.read('academic','years',repo.years)??repo.list(repo.years));
     final active=years.where((y){
       if(widget.yearId!=null&&y.id!=widget.yearId)return false;
       if(period.scope==AnalyticsScope.recent)return widget.yearId!=null||y.data()['status']=='active';

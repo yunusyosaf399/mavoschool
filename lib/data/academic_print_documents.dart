@@ -21,11 +21,11 @@ class AcademicPrintDocuments{
     final logo=pw.MemoryImage(icon.buffer.asUint8List(icon.offsetInBytes,icon.lengthInBytes));
     return (doc,logo);
   }
-  static pw.Widget _header(pw.MemoryImage logo,String title,String subtitle)=>pw.Column(
+  static pw.Widget _header(pw.MemoryImage? logo,String title,String subtitle,{RegisteredPrintIdentity? branding})=>pw.Column(
     crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
-      pw.Row(children:[pw.Image(logo,width:42,height:42),pw.SizedBox(width:10),
+      pw.Row(children:[if(logo!=null)...[pw.Image(logo,width:42,height:42,fit:pw.BoxFit.contain),pw.SizedBox(width:10)],
         pw.Expanded(child:pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
-          pw.Text('Suffah High School',style:pw.TextStyle(color:navy,fontSize:18,fontWeight:pw.FontWeight.bold)),
+          pw.Text(branding?.name??'Suffah High School',style:pw.TextStyle(color:navy,fontSize:18,fontWeight:pw.FontWeight.bold)),
           pw.Text(title,style:pw.TextStyle(fontSize:13,fontWeight:pw.FontWeight.bold)),
           pw.Text(subtitle,style:const pw.TextStyle(fontSize:9)),
         ]))]),
@@ -132,16 +132,16 @@ class AcademicPrintDocuments{
     return doc.save();
   }
 
-  static Future<Uint8List> syllabus(SyllabusData plan,SyllabusData year)async{
-    return compute(_renderSyllabus,(plan:plan,year:year,assets:await SchoolPrintAssets.standard()),debugLabel:'school-syllabus');
+  static Future<Uint8List> syllabus(SyllabusData plan,SyllabusData year,{RegisteredPrintIdentity? branding,Uint8List? registeredLogo})async{
+    return compute(_renderSyllabus,(plan:plan,year:year,assets:await SchoolPrintAssets.standard(),branding:branding,registeredLogo:registeredLogo),debugLabel:'school-syllabus');
   }
-  static Future<Uint8List> _renderSyllabus(({SyllabusData plan,SyllabusData year,_AcademicPrintAssets assets}) input)async{
+  static Future<Uint8List> _renderSyllabus(({SyllabusData plan,SyllabusData year,_AcademicPrintAssets assets,RegisteredPrintIdentity? branding,Uint8List? registeredLogo}) input)async{
     final plan=input.plan,year=input.year;
-    final setup=_setup(input.assets),doc=setup.$1,logo=setup.$2;
+    final setup=_setup(input.assets),doc=setup.$1,logo=input.branding==null?setup.$2:input.registeredLogo==null?null:pw.MemoryImage(input.registeredLogo!);
     final topics=syllabusRows(plan['topics']);
     final subtitle=syllabusText(plan['className'])+' | '+syllabusText(year['title'])+' | '+(plan['published']==true?'Published':'Draft');
     doc.addPage(pw.MultiPage(pageFormat:PdfPageFormat.a4,margin:const pw.EdgeInsets.all(32),maxPages:200,
-      header:(_)=>_header(logo,syllabusText(plan['subject'])+' syllabus',subtitle),footer:_footer,
+      header:(_)=>_header(logo,syllabusText(plan['subject'])+' syllabus',subtitle,branding:input.branding),footer:_footer,
       build:(_)=>[
         if(syllabusText(plan['book']).isNotEmpty)pw.Padding(padding:const pw.EdgeInsets.only(bottom:10),
           child:pw.Text('Textbook: '+syllabusText(plan['book']))),

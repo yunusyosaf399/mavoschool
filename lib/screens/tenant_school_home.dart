@@ -12,6 +12,7 @@ import 'tenant_branding_page.dart';
 import 'attendance_page.dart';
 import 'staff_attendance_page.dart';
 import 'teacher_leave_page.dart';
+import 'syllabus_page.dart';
 
 class TenantSchoolHome extends StatefulWidget {
   const TenantSchoolHome({super.key, required this.user, this.schoolId, this.role = 'owner'});
@@ -96,7 +97,8 @@ class _OwnerDirectoryPilotState extends State<_OwnerDirectoryPilot> {
         ListTile(leading:const Icon(Icons.draw_outlined),title:const Text('Authorized signatures & seals'),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>AuthorizationSettingsPage(tenant:tenant)))),
         if(SchoolTenantScope.attendanceEnabled)ListTile(leading:const Icon(Icons.fact_check_outlined),title:const Text('Attendance'),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>AttendancePage(role:'owner',tenant:tenant)))),
         if(SchoolTenantScope.staffAttendanceEnabled)ListTile(leading:const Icon(Icons.badge_outlined),title:const Text('Staff attendance'),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>StaffAttendancePage(tenant:tenant)))),
-        for(final name in [if(!SchoolTenantScope.attendanceEnabled)'Attendance',if(!SchoolTenantScope.staffAttendanceEnabled)'Staff attendance','Fees','Examinations'])ListTile(leading:const Icon(Icons.lock_outline),title:Text(name),subtitle:const Text('Tenant integration pending')),
+        if(SchoolTenantScope.academicEnabled)ListTile(leading:const Icon(Icons.menu_book_outlined),title:const Text('Syllabus & academic planning'),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>SyllabusPage(role:'owner',tenant:tenant)))),
+        for(final name in [if(!SchoolTenantScope.academicEnabled)'Academic planning',if(!SchoolTenantScope.attendanceEnabled)'Attendance',if(!SchoolTenantScope.staffAttendanceEnabled)'Staff attendance','Fees','Examinations'])ListTile(leading:const Icon(Icons.lock_outline),title:Text(name),subtitle:const Text('Tenant integration pending')),
       ]))));
   });
 }

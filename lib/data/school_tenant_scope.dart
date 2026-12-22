@@ -10,6 +10,7 @@ class SchoolTenantScope {
   static const attendanceEnabled=bool.fromEnvironment('TENANT_ATTENDANCE_UI');
   static const staffAttendanceEnabled=bool.fromEnvironment('TENANT_STAFF_ATTENDANCE_UI');
   static const teacherLeaveEnabled=bool.fromEnvironment('TENANT_TEACHER_LEAVE_UI');
+  static const academicEnabled=bool.fromEnvironment('TENANT_ACADEMIC_UI');
   final String schoolId;
   final String uid;
   final FirebaseFirestore _db;

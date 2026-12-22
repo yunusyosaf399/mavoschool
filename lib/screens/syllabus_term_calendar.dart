@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
+import '../data/school_tenant_scope.dart';
 import '../data/examination_repository.dart';
 import '../data/syllabus_repository.dart';
 import '../data/school_errors.dart';
@@ -8,14 +9,15 @@ import 'school_cached_module.dart';
 import 'academic_closures_page.dart';
 
 class SyllabusTermCalendar extends StatefulWidget{
-  const SyllabusTermCalendar({super.key,required this.yearId,required this.year,required this.role});
+  const SyllabusTermCalendar({super.key,required this.yearId,required this.year,required this.role,this.tenant});
+  final SchoolTenantScope? tenant;
   final String yearId,role;
   final SyllabusData year;
   @override State<SyllabusTermCalendar> createState()=>_SyllabusTermCalendarState();
 }
 class _SyllabusTermCalendarState extends State<SyllabusTermCalendar>{
-  final repo=SyllabusRepository();
-  final exams=ExaminationRepository();
+  late final repo=SyllabusRepository(tenant:widget.tenant);
+  late final exams=ExaminationRepository();
   bool get admin=>widget.role=='owner'||widget.role=='principal';
   bool get open=>widget.year['status']!='archived';
   int? get yearNumber=>academicSessionStart(syllabusText(widget.year['title']));
@@ -30,7 +32,7 @@ class _SyllabusTermCalendarState extends State<SyllabusTermCalendar>{
       final docs=await repo.list(dates);
       ranges..clear()..addEntries(docs.map((d)=>MapEntry(syllabusText(d.data()['term']),d.data())));
       cycles.clear();drafts.clear();
-      if(admin&&yearNumber!=null){
+      if(widget.tenant==null&&admin&&yearNumber!=null){
         try{
           for(final term in labels.map(formalTermCategory).whereType<String>().toSet()){
             final id=termCycleId(yearNumber!,term);
@@ -64,7 +66,7 @@ class _SyllabusTermCalendarState extends State<SyllabusTermCalendar>{
     });
     if(conflict){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Teaching term dates overlap another term. Choose non-overlapping dates.')));return;}
     try{
-      await repo.save(dates.doc(Uri.encodeComponent(term)),{'term':term,'startDate':syllabusDate(choice.start),'endDate':syllabusDate(choice.end)});
+      await repo.save(dates.doc(Uri.encodeComponent(term)),{'term':term,'startDate':syllabusDate(choice.start),'endDate':syllabusDate(choice.end)},expectedUpdatedAt:ranges[term]?['updatedAt']);
       if(mounted)await _load();
     }catch(e){if(mounted)setState(()=>error=schoolErrorMessage(e));}
   }
@@ -88,7 +90,7 @@ class _SyllabusTermCalendarState extends State<SyllabusTermCalendar>{
     if(busy)const LinearProgressIndicator(),
     if(error!=null)Text(error!),
     if(examError!=null)Text('Examination access: '+examError!),
-    OutlinedButton.icon(onPressed:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>AcademicClosuresPage(yearId:widget.yearId,year:widget.year,canEdit:admin&&open))),icon:const Icon(Icons.beach_access_outlined),label:const Text('School holidays & vacations')),
+    OutlinedButton.icon(onPressed:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>AcademicClosuresPage(yearId:widget.yearId,year:widget.year,canEdit:admin&&open,tenant:widget.tenant))),icon:const Icon(Icons.beach_access_outlined),label:const Text('School holidays & vacations')),
     if(labels.isEmpty)const Text('Add terms in Edit year / terms first.'),
     for(final term in labels)Builder(builder:(context){
       final category=formalTermCategory(term),period=range(term);
@@ -99,12 +101,13 @@ class _SyllabusTermCalendarState extends State<SyllabusTermCalendar>{
         if(admin)...[
           if(cycle!=null)Text('Examination: '+syllabusText(cycle['status'])+' · '+_actual(cycle))
           else if(draft!=null)Text('Examination: shared draft · '+examDraftSheets(draft).length.toString()+' prepared classes')
+          else if(widget.tenant!=null)const Text('Examination scheduling is not connected yet.')
           else if(examError==null)const Text('Examination: not scheduled'),
           if(category==null)const Text('To schedule a formal exam, use First Term, Mid Term or Final Term (Term 1–3 also supported).')
           else if(yearNumber==null)const Text('Use an academic year name such as 2026–2027 to link examinations.'),
           Wrap(spacing:8,runSpacing:6,children:[
             if(open)OutlinedButton.icon(onPressed:busy?null:()=>_edit(term),icon:const Icon(Icons.date_range),label:const Text('Set teaching dates')),
-            if(category!=null&&yearNumber!=null&&examError==null&&(open||cycle!=null))
+            if(widget.tenant==null&&category!=null&&yearNumber!=null&&examError==null&&(open||cycle!=null))
               FilledButton.tonalIcon(onPressed:busy?null:()=>_schedule(term,category),icon:const Icon(Icons.event_note),
                 label:Text(cycle!=null?'Open existing examination':draft!=null?'Resume draft':'Plan examination')),
           ]),

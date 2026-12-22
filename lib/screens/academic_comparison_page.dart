@@ -1,13 +1,15 @@
 import 'package:flutter/material.dart';
+import '../data/school_tenant_scope.dart';
 import '../data/syllabus_repository.dart';
 import '../data/school_errors.dart';
 
 class AcademicComparisonPage extends StatefulWidget{
-  const AcademicComparisonPage({super.key});
+  const AcademicComparisonPage({super.key,this.tenant});
+  final SchoolTenantScope? tenant;
   @override State<AcademicComparisonPage> createState()=>_AcademicComparisonPageState();
 }
 class _AcademicComparisonPageState extends State<AcademicComparisonPage>{
-  final repo=SyllabusRepository();
+  late final repo=SyllabusRepository(tenant:widget.tenant);
   List<SyllabusRecord> years=[];
   String? a,b,error;bool busy=false;
   List<SyllabusData>? left,right;

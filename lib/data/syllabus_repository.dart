@@ -1,4 +1,6 @@
 import 'analytics_period.dart';
+import 'school_tenant_scope.dart';
+import 'school_admin_client.dart';
 import 'dashboard_live_cache.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -48,9 +50,31 @@ String? validateSyllabusYear(SyllabusData candidate,Iterable<SyllabusData> other
 }
 
 class SyllabusRepository{
-  SyllabusRepository({FirebaseFirestore? db,FirebaseAuth? auth,this.dashboardCache}):
-    db=db??FirebaseFirestore.instance,auth=auth??FirebaseAuth.instance;
-  final FirebaseFirestore db;final FirebaseAuth auth;
+  SyllabusRepository({FirebaseFirestore? db,FirebaseAuth? auth,this.dashboardCache,this.tenant}):
+    _db=db??FirebaseFirestore.instance,auth=auth??FirebaseAuth.instance;
+  final FirebaseFirestore _db;final FirebaseAuth auth;
+  final SchoolTenantScope? tenant;
+  FirebaseFirestore get db=>tenant==null?_db:throw StateError('Legacy academic database unavailable for registered schools.');
+  CollectionReference<SyllabusData> collection(String name)=>tenant?.collection(name)??_db.collection(name);
+  String newId()=>collection('syllabus_topic_ids').doc().id;
+  static String? version(dynamic v){
+    if(v is String)return v;
+    if(v is! Timestamp)return null;
+    final second=DateTime.fromMillisecondsSinceEpoch(v.seconds*1000,isUtc:true).toIso8601String().split('.').first;
+    return '$second.${v.nanoseconds.toString().padLeft(9,'0')}Z';
+  }
+  Future<SyllabusData> _request(String action,SyllabusData data)async{
+    final t=tenant!;
+    if(!SchoolTenantScope.academicEnabled||auth.currentUser?.uid!=t.uid)throw StateError('School academic access unavailable.');
+    final result=await SchoolAdminClient().request(action,data,t.schoolId);
+    if(auth.currentUser?.uid!=t.uid)throw StateError('School session changed.');
+    return result;
+  }
+  SyllabusData _planKeys(DocumentReference<SyllabusData> ref){
+    final p=ref.path.split('/'),t=tenant!;
+    if(p.length!=8||p[0]!='schools'||p[1]!=t.schoolId||p[2]!='syllabus_classes'||p[4]!='years'||p[6]!='plans')throw StateError('Invalid school curriculum reference.');
+    return {'classId':p[3],'yearId':p[5],'subjectId':p[7]};
+  }
   final DashboardLiveCache? dashboardCache;
   static const server=GetOptions(source:Source.server);
   String get uid=>auth.currentUser?.uid??(throw StateError('Sign in again.'));
@@ -58,14 +82,14 @@ class SyllabusRepository{
     (await q.get(server).timeout(const Duration(seconds:20))).docs;
   Future<SyllabusRecord> get(DocumentReference<SyllabusData> ref)=>
     ref.get(server).timeout(const Duration(seconds:20));
-  CollectionReference<SyllabusData> get years=>db.collection('academic_years');
+  CollectionReference<SyllabusData> get years=>collection('academic_years');
   CollectionReference<SyllabusData> plans(String c,String y)=>
-    db.collection('syllabus_classes').doc(c).collection('years').doc(y).collection('plans');
-  Future<List<SchoolClass>> classes()async=>(await list(db.collection('classes'))).map(SchoolClass.fromSnapshot).toList();
+    collection('syllabus_classes').doc(c).collection('years').doc(y).collection('plans');
+  Future<List<SchoolClass>> classes()async=>(await list(collection('classes'))).map(SchoolClass.fromSnapshot).toList();
   Future<List<ClassSubject>> subjects(String c)async=>
-    (await list(db.collection('classes').doc(c).collection('subjects'))).map(ClassSubject.fromSnapshot).toList();
+    (await list(collection('classes').doc(c).collection('subjects'))).map(ClassSubject.fromSnapshot).toList();
   Future<List<TeacherAssignment>> assignments(String staffId)async=>
-    (await list(db.collection('teacher_assignments').where('staffId',isEqualTo:staffId)))
+    (await list(collection('teacher_assignments').where('staffId',isEqualTo:staffId)))
       .map(TeacherAssignment.fromSnapshot).where((a)=>a.active&&a.subjectId.isNotEmpty).toList();
   Future<(String,String)> parentPlacement(String studentId)async{
     final d=(await get(db.collection('parent_children').doc(studentId))).data();
@@ -75,7 +99,8 @@ class SyllabusRepository{
       .set({'studentId':studentId}).timeout(const Duration(seconds:20));
     return (c,syllabusYearKey(d?['academicYear']));
   }
-  Future<String> saveAcademicYear(String? id,SyllabusData value)async{
+  Future<String> saveAcademicYear(String? id,SyllabusData value,{dynamic expectedUpdatedAt})async{
+    if(tenant!=null){final yearId=id??years.doc().id;await _request('academicSaveYear',{'yearId':yearId,'value':value,'expectedUpdatedAt':version(expectedUpdatedAt)});return yearId;}
     final control=db.collection('academic_year_control').doc('current');
     final initial=await get(control);
     final revision=(initial.data()?['revision'] as int? ?? 0);
@@ -113,6 +138,7 @@ class SyllabusRepository{
     return ref.id;
   }
   Future<Timestamp?> saveProgress(DocumentReference<SyllabusData> plan,SyllabusData data,Timestamp? expected)async{
+    if(tenant!=null){final result=await _request('academicSaveProgress',{..._planKeys(plan),'itemId':newId(),'value':data,'expectedUpdatedAt':version(expected)});return Timestamp(result['seconds'] as int,result['nanoseconds'] as int);}
     final ref=plan.collection('progress').doc('current');
     final history=plan.collection('progress_history').doc();
     await db.runTransaction((tx)async{
@@ -134,11 +160,24 @@ class SyllabusRepository{
     if(saved?['historyId']!=history.id)throw StateError('Progress was saved but has since changed. Reload before editing.');
     return saved?['updatedAt'] as Timestamp?;
   }
-  Future<void> save(DocumentReference<SyllabusData> ref,SyllabusData data)=>
-    ref.set({...data,'updatedAt':FieldValue.serverTimestamp()}).timeout(const Duration(seconds:20));
+  Future<void> save(DocumentReference<SyllabusData> ref,SyllabusData data,{dynamic expectedUpdatedAt})async{
+    if(tenant==null){await ref.set({...data,'updatedAt':FieldValue.serverTimestamp()}).timeout(const Duration(seconds:20));return;}
+    final p=ref.path.split('/');
+    if(p.length==6&&p[0]=='schools'&&p[1]==tenant!.schoolId&&p[2]=='academic_years'&&['term_dates','closures'].contains(p[4])){
+      await _request(p[4]=='term_dates'?'academicSaveTerm':'academicSaveClosure',{'yearId':p[3],'itemId':p[5],'value':data,'expectedUpdatedAt':version(expectedUpdatedAt)});return;
+    }
+    await _request('academicSavePlan',{..._planKeys(ref),'value':data,'expectedUpdatedAt':version(expectedUpdatedAt)});
+  }
+  Future<void> removeClosure(SyllabusRecord record)async{
+    if(tenant==null){await record.reference.delete();return;}
+    final p=record.reference.path.split('/');
+    if(p.length!=6||p[0]!='schools'||p[1]!=tenant!.schoolId||p[2]!='academic_years'||p[4]!='closures')throw StateError('Invalid closure reference.');
+    await _request('academicRemoveClosure',{'yearId':p[3],'itemId':p[5],'expectedUpdatedAt':version(record.data()?['updatedAt'])});
+  }
   /// Read the original assessment IDs. Parent reads use the safe timetable
   /// projection, never private examination rosters or other students' marks.
   Future<(List<SyllabusData>,List<String>)> linkedAssessments(SyllabusData plan,SyllabusData year,{required String role,String staffId='',String studentId=''})async{
+    if(tenant!=null)return (<SyllabusData>[],['Examinations and classwork are not connected to the school syllabus yet.']);
     final classId=syllabusText(plan['classId']),subject=syllabusText(plan['subject']);
     final first=syllabusText(year['start']),last=syllabusText(year['end']);
     final out=<SyllabusData>[],warnings=<String>[];
@@ -197,6 +236,7 @@ class SyllabusRepository{
   /// collection. The server-side lock survives interruption; a confirmed retry
   /// replaces the token and resumes. Other academic-year data is untouched.
   Future<int> deleteYearSyllabus(String yearId) async {
+    if(tenant!=null)throw StateError('Tenant syllabus reset is not enabled.');
     if(uid!=schoolOwnerUid)throw StateError('Only the school owner can delete a syllabus.');
     if(!(await get(years.doc(yearId))).exists)throw StateError('Academic year not found.');
     final lock=years.doc(yearId).collection('syllabus_reset').doc('current');
@@ -262,7 +302,7 @@ class SyllabusRepository{
       if(classIds!=null&&!classIds.contains(c))continue;
       final ref=plans(c,target).doc(record.id);
       try{
-        final created=await db.runTransaction<bool>((tx)async{
+        final created=tenant!=null?(await _request('academicCopyPlan',{..._planKeys(ref),'sourceYearId':source}))['copied']==true:await db.runTransaction<bool>((tx)async{
           final old=await tx.get(ref);
           if(old.exists)return false;
           final klass=await tx.get(db.collection('classes').doc(c));
@@ -281,12 +321,14 @@ class SyllabusRepository{
   }
 
   Future<void> logLesson(DocumentReference<SyllabusData> plan,SyllabusData data)async{
+    if(tenant!=null){await _request('academicLogLesson',{..._planKeys(plan),'itemId':newId(),'value':data});return;}
     await plan.collection('lessons').add({...data,'createdBy':uid,'createdAt':FieldValue.serverTimestamp()})
       .timeout(const Duration(seconds:20));
   }
 
   Future<void> proposeRevision(DocumentReference<SyllabusData> plan,SyllabusData current,
       List<SyllabusData> proposed,String reason)async{
+    if(tenant!=null){await _request('academicProposeRevision',{..._planKeys(plan),'itemId':newId(),'expectedUpdatedAt':version(current['updatedAt']),'value':{'after':proposed,'reason':reason}});return;}
     await plan.collection('revisions').add({
       'before':syllabusRows(current['topics']),'after':proposed,'reason':reason,
       'status':'pending','proposedBy':uid,'createdAt':FieldValue.serverTimestamp(),
@@ -294,6 +336,7 @@ class SyllabusRepository{
   }
 
   Future<void> decideRevision(DocumentReference<SyllabusData> plan,String revisionId,bool approve)async{
+    if(tenant!=null){await _request('academicDecideRevision',{..._planKeys(plan),'itemId':revisionId,'approve':approve});return;}
     final ref=plan.collection('revisions').doc(revisionId);
     await db.runTransaction((tx)async{
       final proposal=(await tx.get(ref)).data();
@@ -311,7 +354,7 @@ class SyllabusRepository{
   }
 
   Future<List<SyllabusData>> analytics(String yearId,{AnalyticsPeriod? period})async{
-    final cache=dashboardCache;
+    final cache=tenant==null?dashboardCache:null;
     final records=cache==null?await yearPlans(yearId):await ()async{
       final classes=await cache.read('academic','classes',db.collection('classes'));
       final result=<SyllabusRecord>[];
