@@ -54,6 +54,7 @@ test('classwork creation is unique, scores lock maximum and distinguish blank fr
 test('parent access checks enrollment and guardian links; reviewed work alone exposes confirmed marks',async()=>{
  const f=await setupWork(),parent=await f.member('parent','parent','parent@example.test',{linkedStudentIds:[f.student]},'parent_exams');
  const self=(action,v={})=>classworkAction(parent,{action,studentId:f.student,workId:f.id,...v},'parent');
+ assert.deepEqual((await self('classworkParentChildren')).children,[{id:f.student,name:f.student}]);
  assert.equal((await self('classworkParentList')).items.length,1);
  await assert.rejects(self('classworkParentDetail',{studentId:f.other}),{status:403});
  await self('classworkParentSubmit',{answer:'My answer'});
@@ -72,6 +73,7 @@ test('teacher permissions and current assignment are verified; owner route gated
  assert.equal((await self('classworkTeacherList')).items.length,1);
  assert.equal((await self('classworkTeacherRegister')).roster.length,2);
  f.seed('teacher_assignments/a',{...f.get('teacher_assignments/a'),active:false});
+ assert.equal((await self('classworkTeacherList')).items.length,0);
  await assert.rejects(self('classworkSaveScores',{maximum:10,scores:{[f.student]:5}}),{status:403});
  await assert.rejects(directoryAction(f.scope,{action:'classworkCreate'},()=>null),{status:403});
 });

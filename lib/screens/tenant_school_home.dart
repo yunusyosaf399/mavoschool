@@ -14,6 +14,7 @@ import 'staff_attendance_page.dart';
 import 'teacher_leave_page.dart';
 import 'syllabus_page.dart';
 import 'examinations_page.dart';
+import 'tenant_parent_homework_page.dart';
 
 class TenantSchoolHome extends StatefulWidget {
   const TenantSchoolHome({super.key, required this.user, this.schoolId, this.role = 'owner'});
@@ -59,6 +60,7 @@ class _TenantSchoolHomeState extends State<TenantSchoolHome> {
           const SizedBox(height: 12),
           Text(active ? 'Your school is activated. Operational modules are being migrated to the isolated school database.' : 'Operational access is unavailable until your school is active. Contact platform support.'),
           const SizedBox(height: 16),
+          if(active&&widget.role=='parent'&&widget.schoolId!=null&&SchoolTenantScope.classworkEnabled&&SchoolTenantScope.classworkMemberEnabled)ListTile(leading:const Icon(Icons.assignment_outlined),title:const Text('Homework & assignments'),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>TenantParentHomeworkPage(schoolId:school.id,accountUid:widget.user.uid)))),
           for (final name in ['Classes','Students','Staff','Attendance','Fees','Examinations','Documents'])
             ListTile(leading: const Icon(Icons.lock_outline),title: Text(name),subtitle: const Text('Tenant migration pending')),
         ]);

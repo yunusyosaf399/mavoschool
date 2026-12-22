@@ -23,10 +23,11 @@ class _ParentHomeworkSubmissionPageState extends State<ParentHomeworkSubmissionP
     if(_busy)return;
     setState((){_busy=true;_ready=false;_error=null;_gradeError=null;_grade=null;});
     try{
-      final saved=await _repo.load(widget.workId,widget.studentId);
-      Map<String,dynamic>? grade;
+      final detail=widget.memberSchoolId==null?null:await _repo.detail(widget.workId,widget.studentId);
+      final saved=detail==null?await _repo.load(widget.workId,widget.studentId):detail['submission'] is Map?Map<String,dynamic>.from(detail['submission'] as Map):null;
+      Map<String,dynamic>? grade=detail?['grade'] is Map?Map<String,dynamic>.from(detail!['grade'] as Map):null;
       String? gradeError;
-      if(saved?['status']=='reviewed'){
+      if(detail==null&&saved?['status']=='reviewed'){
         try{grade=await _repo.grade(widget.workId,widget.studentId);}catch(_){gradeError='Confirmed marks unavailable. Refresh to check.';}
       }
       if(mounted)setState((){_saved=saved;_grade=grade;_gradeError=gradeError;_ready=true;});

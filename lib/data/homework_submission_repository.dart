@@ -20,6 +20,8 @@ class HomeworkSubmissionRepository{
     final result=await SchoolAdminClient().request('classworkMember',{'memberRole':'parent','memberAction':action,...values},memberSchoolId);
     if(accountUid!=uid)throw StateError('School session changed.');return result;
   }
+  Future<List<Map<String,dynamic>>> children()async{final result=await _member('classworkParentChildren',{});return (result['children'] as List).map((r)=>Map<String,dynamic>.from(r as Map)).toList();}
+  Future<List<Map<String,dynamic>>> publishedWork(String student)async{final result=await _member('classworkParentList',{'studentId':student});return (result['items'] as List).map((r)=>Map<String,dynamic>.from(r as Map)).toList();}
   Future<Map<String,dynamic>> detail(String work,String student)=>_member('classworkParentDetail',{'workId':work,'studentId':student});
   static const server=GetOptions(source:Source.server);
   String get uid=>auth.currentUser?.uid??(throw StateError('Sign in again.'));

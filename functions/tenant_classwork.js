@@ -10,7 +10,7 @@ const text=(x,max,required=false)=>{if(typeof x!=='string'||x.length>max||requir
 const kinds=['homework','assignment','activity'];
 const ownerActions=['classworkCreate','classworkSaveScores','classworkReview'];
 const teacherActions=['classworkCreate','classworkSaveScores','classworkReview','classworkTeacherList','classworkTeacherRegister'];
-const parentActions=['classworkParentList','classworkParentDetail','classworkParentSubmit'];
+const parentActions=['classworkParentChildren','classworkParentList','classworkParentDetail','classworkParentSubmit'];
 async function rows(tx,q,n){const result=await tx.get(q.limit(n+1));if(result.docs.length>n)fail('Too many records; choose a smaller class or period.',409);return result.docs;}
 const samePlacement=(d,w)=>d?.status==='admitted'&&d.active===true&&d.classId===w.classId;
 const enrolled=(d,w)=>samePlacement(d,w)&&typeof d.enrollmentStartedAt?.toMillis==='function'&&typeof w.createdAt?.toMillis==='function'&&d.enrollmentStartedAt.toMillis()<=w.createdAt.toMillis();
@@ -43,16 +43,27 @@ async function classworkAction(scope,b,role='owner'){
   }
   if(b.action==='classworkTeacherList'){
    const found=await rows(tx,work.where('staffId','==',actor.staffId),1000);
-   return {items:found.filter(r=>r.data().active===true).map(r=>({id:r.id,...publicWork(r.data())}))};
+   const activeAssignments=await rows(tx,school.collection('teacher_assignments').where('staffId','==',actor.staffId),1000);
+   const allowed=new Map(activeAssignments.filter(r=>r.data().active===true).map(r=>[r.id,r.data()]));
+   return {items:found.filter(r=>{const w=r.data(),a=allowed.get(w.assignmentId);return w.active===true&&a?.classId===w.classId&&a?.subjectId===w.subjectId;}).map(r=>({id:r.id,...publicWork(r.data())}))};
   }
   let child;
   if(role==='parent'){
+   if(b.action==='classworkParentChildren'){
+    const children=[];
+    for(const i of new Set(actor.linkedStudentIds)){
+     if(!sid(i))continue;
+     const s=(await tx.get(students.doc(i))).data();
+     if(s?.status==='admitted'&&s.active===true&&s.details?.guardian?.email?.trim().toLowerCase()===actor.email)children.push({id:i,name:s.fullName??i});
+    }
+    return {children};
+   }
    if(!sid(b.studentId)||!actor.linkedStudentIds.includes(b.studentId))fail('Child access unavailable',403);
    child=(await tx.get(students.doc(b.studentId))).data();
    if(child?.status!=='admitted'||child.active!==true||child.details?.guardian?.email?.trim().toLowerCase()!==actor.email)fail('Child access unavailable',403);
    if(b.action==='classworkParentList'){
     const found=await rows(tx,work.where('classId','==',child.classId),1000);
-    return {items:found.filter(r=>r.data().active===true&&enrolled(child,r.data())).map(r=>({id:r.id,...publicWork(r.data())}))};
+    return {items:found.filter(r=>r.data().active===true&&['homework','assignment'].includes(r.data().kind)&&enrolled(child,r.data())).map(r=>({id:r.id,...publicWork(r.data())}))};
    }
   }
   if(!id(b.workId))fail('Invalid classwork reference');
