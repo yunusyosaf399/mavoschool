@@ -12,7 +12,7 @@ import 'package:http/http.dart' as http;
 /// URL; every request is authorized with the signed-in user's Firebase token.
 class AdmissionStorage {
   AdmissionStorage({FirebaseAuth? auth, http.Client? client, this.tenant})
-      : _auth = auth ?? FirebaseAuth.instance,
+      : _providedAuth = auth,
         _client = client ?? http.Client();
 
   final SchoolTenantScope? tenant;
@@ -22,7 +22,8 @@ class AdmissionStorage {
   static const int maxPhotoBytes = 100 * 1024;
   static const int maxDocumentBytes = 5 * 1024 * 1024;
 
-  final FirebaseAuth _auth;
+  final FirebaseAuth? _providedAuth;
+  FirebaseAuth get _auth => _providedAuth ?? FirebaseAuth.instance;
   final http.Client _client;
 
   static bool get isConfigured => workerUrl.trim().isNotEmpty;
