@@ -7,7 +7,9 @@ const {yearClosingAction}=require('./tenant_year_closing');
 const {studentActions,studentAction}=require('./tenant_student_actions');
 const {certificateActions,certificateAction}=require('./tenant_leaving_certificate');
 const {Timestamp}=require('firebase-admin/firestore');
+const {changeAttachment}=require('./tenant_files');
 async function directoryAction(scope,body,stamp){
+ if(body.action==='directoryChangeAttachment')return changeAttachment(scope,body);
  if(certificateActions.includes(body.action)){
   if(process.env.TENANT_STUDENT_EXIT_ENABLED!=='true'||process.env.TENANT_CERTIFICATE_ENABLED!=='true')throw new TenantAccessError('Tenant certificates are not enabled yet',403);
   return certificateAction(scope,body);

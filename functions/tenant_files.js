@@ -12,7 +12,58 @@ function validPath(school,id,path,kind){
  return path.startsWith(prefix)&&/^[a-f0-9-]{36}$/.test(path.slice(prefix.length));
 }
 function secretMatches(a,b){if(!a||!b)return false;const x=Buffer.from(a),y=Buffer.from(b);return x.length===y.length&&timingSafeEqual(x,y);}
+const staffId=id=>typeof id==='string'&&/^EMP-\d{4}-\d{4}$/.test(id);
+const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
+function assetPrefix(school,kind,id){
+ if(kind==='contract'&&staffId(id))return 'schools/'+school+'/staff-contracts/'+id+'/';
+ if(kind==='logo'&&id==='school')return 'schools/'+school+'/branding/logo/';
+ fail('Invalid school asset');
+}
+async function assetAction(scope,b,secret,provided){
+ const {kind,assetId:id}=b,prefix=assetPrefix(scope.schoolId,kind,id);
+ return scope.runTransaction(async(tx,school)=>{
+  if(kind==='contract'&&!(await tx.get(school.collection('staff').doc(id))).exists)fail('Staff member not found',404);
+  const pointer=school.collection('private_assets').doc(kind+'_'+id),current=(await tx.get(pointer)).data();
+  if(b.action==='assetAuthorize')return {path:current?.path??''};
+  if(b.action==='assetRead'){
+   if(!current||current.kind!==kind||current.assetId!==id||typeof current.path!=='string'||!current.path.startsWith(prefix)||!uuid.test(current.path.slice(prefix.length)))fail('File not found',404);
+   const item=(await tx.get(school.collection('file_registry').doc(registryId(current.path)))).data();
+   if(!item||item.path!==current.path||item.kind!==kind||item.assetId!==id)fail('File not found',404);
+   return item;
+  }
+  if(b.action!=='assetRegister'||!secretMatches(secret,provided))fail('Worker authorization required',403);
+  const {path,contentType,bytes,expectedPath}=b;
+  if(typeof path!=='string'||!path.startsWith(prefix)||!uuid.test(path.slice(prefix.length))||contentType!==(kind==='contract'?'application/pdf':'image/png')||!Number.isInteger(bytes)||bytes<1||bytes>(kind==='contract'?5242880:1048576))fail('Invalid asset metadata');
+  if(typeof expectedPath!=='string'||expectedPath!==(current?.path??''))fail('File changed. Refresh and retry.',409);
+  const item={path,kind,assetId:id,contentType,bytes};
+  tx.create(school.collection('file_registry').doc(registryId(path)),item);
+  tx.set(pointer,item);
+  return item;
+ });
+}
+async function changeAttachment(scope,b){
+ if(!validId(b.id)||typeof b.key!=='string'||!(kinds.has(b.key)||/^other_\d{1,20}$/.test(b.key))||typeof b.expectedPath!=='string'||b.expectedPath.length>500)fail('Invalid attachment request');
+ return scope.runTransaction(async(tx,school)=>{
+  const ref=school.collection('students').doc(b.id),d=(await tx.get(ref)).data();
+  if(!d)fail('Student not found',404);
+  const files={...(d.attachments??{})},old=files[b.key];
+  if((old?.path??'')!==b.expectedPath||(!old&&b.replacement===null))fail('Document changed. Refresh and retry.',409);
+  if(b.replacement===null)delete files[b.key];
+  else{
+   const v=b.replacement,kind=b.key.startsWith('other_')?'other':b.key;
+   if(!v||typeof v.name!=='string'||!v.name.trim()||v.name.length>250||v.kind!==kind||!validPath(scope.schoolId,b.id,v.path,kind))fail('Invalid attachment',403);
+   const item=(await tx.get(school.collection('file_registry').doc(registryId(v.path)))).data();
+   if(!item||item.studentId!==b.id||item.kind!==kind||item.path!==v.path)fail('File not registered',403);
+   files[b.key]={path:item.path,kind,contentType:item.contentType,bytes:item.bytes,name:v.name.replace(/[\r\n]/g,' ')};
+  }
+  if(Object.keys(files).length>50)fail('Maximum 50 attachments per student');
+  tx.update(ref,{attachments:files,updatedAt:require('firebase-admin/firestore').Timestamp.now()});
+  if(d.status==='admitted')tx.set(school.collection('parent_documents').doc(b.id),{photoPath:d.photoPath??'',attachments:files});
+  return {id:b.id};
+ });
+}
 async function fileAction(scope,b,secret,provided){
+ if(['assetAuthorize','assetRegister','assetRead'].includes(b.action))return assetAction(scope,b,secret,provided);
  if(!validId(b.studentId))fail('Invalid student');
  const id=b.studentId;
  return scope.runTransaction(async(tx,school)=>{
@@ -35,4 +86,4 @@ async function fileAction(scope,b,secret,provided){
   fail('Unsupported file action',403);
  });
 }
-module.exports={fileAction,registryId,validPath,kinds};
+module.exports={fileAction,registryId,validPath,kinds,changeAttachment};

@@ -2,7 +2,7 @@ const kinds=new Set(['birth_certificate','transfer_certificate','previous_school
 const types=new Set(['application/pdf','image/jpeg','image/png','image/webp']);
 const json=(data,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'private, no-store'}});
 async function authorize(env,token,body){
- const res=await fetch('https://asia-south1-mavoschool-c37c3.cloudfunctions.net/tenantFileAuthorization',{method:'POST',redirect:'error',headers:{Authorization:token,'Content-Type':'application/json',...(body.action==='register'?{'X-Worker-Secret':env.TENANT_FILE_WORKER_SECRET}:{})},body:JSON.stringify(body)});
+ const res=await fetch('https://asia-south1-mavoschool-c37c3.cloudfunctions.net/tenantFileAuthorization',{method:'POST',redirect:'error',headers:{Authorization:token,'Content-Type':'application/json',...(['register','assetRegister'].includes(body.action)?{'X-Worker-Secret':env.TENANT_FILE_WORKER_SECRET}:{})},body:JSON.stringify(body)});
  if(!res.ok)throw new Response(await res.text(),{status:res.status,headers:{'Content-Type':'application/json','Cache-Control':'private, no-store'}});
  return res.json();
 }
@@ -22,6 +22,29 @@ export default {async fetch(request,env){
   const url=new URL(request.url),schoolId=url.searchParams.get('schoolId'),token=request.headers.get('Authorization');
   if(!token||!/^Bearer [^\s]+$/.test(token))return json({error:'Sign in required'},401);
   if(!schoolId||!/^[A-Za-z0-9_-]{1,128}$/.test(schoolId))return json({error:'Invalid school'},400);
+  const asset=/^\/v1\/(?:staff-contracts\/(EMP-\d{4}-\d{4})|branding\/logo)$/.exec(url.pathname);
+  if(asset&&['PUT','GET'].includes(request.method)){
+   const kind=asset[1]?'contract':'logo',assetId=asset[1]??'school',type=kind==='contract'?'application/pdf':'image/png';
+   if(request.method==='GET'){
+    const record=await authorize(env,token,{action:'assetRead',schoolId,kind,assetId});
+    const object=await env.FILES.get(record.path);
+    if(!object)return json({error:'File not found'},404);
+    return new Response(object.body,{headers:{'Content-Type':record.contentType,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});
+   }
+   if(request.headers.get('Content-Type')!==type)return json({error:'Unsupported file'},400);
+   const current=await authorize(env,token,{action:'assetAuthorize',schoolId,kind,assetId});
+   const bytes=await boundedBody(request,kind==='contract'?5242880:1048576);
+   if(!signature(bytes,type))return json({error:'Invalid file format'},400);
+   if(kind==='logo'){
+    if(bytes.length<33||String.fromCharCode(...bytes.slice(12,16))!=='IHDR')return json({error:'Invalid PNG'},400);
+    const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),width=view.getUint32(16),height=view.getUint32(20);
+    if(!width||!height||width>2048||height>2048)return json({error:'Logo dimensions must not exceed 2048 pixels'},400);
+   }
+   const path='schools/'+schoolId+'/'+(kind==='contract'?'staff-contracts/'+assetId+'/':'branding/logo/')+crypto.randomUUID();
+   await env.FILES.put(path,bytes,{httpMetadata:{contentType:type}});
+   const item=await authorize(env,token,{action:'assetRegister',schoolId,kind,assetId,path,contentType:type,bytes:bytes.length,expectedPath:current.path});
+   return json(item,201);
+  }
   const match=/^\/v1\/students\/(ST-\d{4}-\d{4})\/(photo|documents\/([a-z_]+))$/.exec(url.pathname);
   if(request.method==='PUT'&&match){
    const studentId=match[1],kind=match[3]||'photo',type=request.headers.get('Content-Type');
