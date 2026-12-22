@@ -41,7 +41,7 @@ async function accountAction(scope,b,auth,db,stamp,createdTarget=null){
   if(role==='teacher'&&(typeof b.staffId!=='string'||!/^EMP-\d{4}-\d{4}$/.test(b.staffId)))fail('Select an active teacher');
   if(role!=='teacher'&&b.staffId)fail('Only teachers may link a staff profile');
   let target;try{target=await auth.getUser(b.uid);}catch(_){fail('Authentication account unavailable',404);}
-  if(target.disabled||(!target.emailVerified&&createdTarget?.uid!==target.uid)||target.email?.toLowerCase()!==email)fail('Account identity is not verified',403);
+  if(target.disabled||(!target.emailVerified&&!(createdTarget&&createdTarget.uid===b.uid&&target.uid===b.uid))||target.email?.toLowerCase()!==email)fail('Account identity is not verified',403);
   return scope.runTransaction(async(tx,school)=>{
    const link=db.collection('school_links').doc(b.uid),member=school.collection('members').doc(b.uid),user=school.collection('users').doc(b.uid);
    const [l,m,u,admin,application]=await Promise.all([tx.get(link),tx.get(member),tx.get(user),tx.get(db.collection('platform_admins').doc(b.uid)),tx.get(db.collection('school_applications').doc(b.uid))]);
