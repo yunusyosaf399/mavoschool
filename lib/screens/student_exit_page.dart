@@ -1,9 +1,13 @@
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:uuid/uuid.dart';
 import '../data/school_admin_client.dart';
 import '../data/school_tenant_scope.dart';
 import '../data/school_print_identity.dart';
+import '../data/admission_storage.dart';
+import '../data/authorization_storage.dart';
+import 'authorization_settings_page.dart';
 import '../data/school_errors.dart';
 import '../data/school_repository.dart';
 import '../data/finance_models.dart';
@@ -154,17 +158,29 @@ class _StudentExitPageState extends State<StudentExitPage>{
   Future<void> _print()=>_run(()async{
     final tenant=widget.tenant;
     final branding=tenant==null?null:RegisteredPrintIdentity.fromData(await tenant.registeredIdentity());
+    final storage=tenant==null?null:AdmissionStorage(tenant:tenant);
+    Uint8List? logo;
+    try{logo=await storage?.downloadSchoolLogoIfPresent();}finally{storage?.close();}
     if(!_same)return;
     if(tenant!=null)await _load();
     if(!_same)return;
     if(!_validApproval)return;
+    var authorization=const AppliedAuthorization();
+    if(tenant!=null){
+      final selected=await chooseDocumentAuthorization(context,tenant:tenant,title:'Authorize this report');
+      if(selected==null||!_same)return;
+      authorization=selected;
+      await _load();
+      if(!_same)return;
+      if(!_validApproval)return;
+    }
     final r=_case,financial=_map(r['financialClearance']);
     final pdf=await FinanceReportPdf.build(FinancePrintData(title:'Student exit clearance statement',
       subtitle:widget.name+' · '+_s(r['admissionNo']),intro:'Confidential school clearance record. All balances below were checked when the owner approved the exit.',
       metrics:[('Status',_status(r['target'])),('Effective date',_s(r['effectiveDate'])),('Fee dues',_money(financial,'feeMinor')),('Material dues',_money(financial,'materialMinor')),('Advance remaining',_money(financial,'advanceMinor'))],
       headers:const ['Department','Decision','Evidence / note','Recorded by','Date'],
       rows:[for(final e in _departments.entries)[e.value,'Cleared',_s(_map(_checks[e.key])['note']),_s(_map(_checks[e.key])['by']),_s(_map(_checks[e.key])['date'])]],
-      note:'Request: '+_s(r['operationId'])+' | Approved by: '+_s(r['reviewedBy'])+'\nOwner signature: __________________  School stamp: __________________'),branding:branding);
+      note:'Request: '+_s(r['operationId'])+' | Approved by: '+_s(r['reviewedBy'])+'\nOwner signature: __________________  School stamp: __________________'),branding:branding,registeredLogo:logo,authorization:authorization);
     if(_same)await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>SchoolPrintWizard(bytes:pdf,name:'Student exit clearance - '+widget.id)));
   });
   @override Widget build(BuildContext context){

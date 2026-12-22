@@ -1,9 +1,13 @@
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:uuid/uuid.dart';
 import '../data/school_admin_client.dart';
 import '../data/school_tenant_scope.dart';
 import '../data/school_print_identity.dart';
+import '../data/admission_storage.dart';
+import '../data/authorization_storage.dart';
+import 'authorization_settings_page.dart';
 import '../data/school_errors.dart';
 import '../data/school_repository.dart';
 import '../data/finance_document_reports.dart';
@@ -192,17 +196,29 @@ class _DisciplineCasePageState extends State<_DisciplineCasePage>{
   Future<void> _print()=>_run(()async{
     final tenant=widget.tenant;
     final branding=tenant==null?null:RegisteredPrintIdentity.fromData(await tenant.registeredIdentity());
+    final storage=tenant==null?null:AdmissionStorage(tenant:tenant);
+    Uint8List? logo;
+    try{logo=await storage?.downloadSchoolLogoIfPresent();}finally{storage?.close();}
     if(!_same)return;
     if(tenant!=null)await _load();
     if(!_same)return;
     if(_case.isEmpty)return;
+    var authorization=const AppliedAuthorization();
+    if(tenant!=null){
+      final selected=await chooseDocumentAuthorization(context,tenant:tenant,title:'Authorize this report');
+      if(selected==null||!_same)return;
+      authorization=selected;
+      await _load();
+      if(!_same)return;
+      if(_case.isEmpty)return;
+    }
     final c=_case;
     final pdf=await FinanceReportPdf.build(FinancePrintData(title:'Confidential discipline case report',subtitle:_s(c['studentName'])+' · '+_s(c['admissionNo']),
       intro:'Restricted internal record. Reported facts are not findings. '+_s(c['report'])+'\nReporting source: '+_s(c['source']),
       metrics:[('Category',_label(_categories,c['category'])),('Incident date',_s(c['incidentDate'])),('Outcome',_label(_states,c['state']))],
       headers:const ['Date','Activity','Recorded note','Officer','Follow-up'],
       rows:[for(final e in _history)[_s(e['date']),_label(_events,e['type']),_s(e['note']),_s(e['by']),_s(e['followUpDate'])]],
-      note:'Decision: '+_s(c['decisionNote'])+'\nDecision by: '+_s(c['decidedBy'])+' · '+_s(c['decisionDate'])+'\nCase reference: '+widget.id+'\nRestricted copy — do not circulate to other students or families.',landscape:true,footerLabel:'Confidential | School administration',signatureLabel:'Reviewing officer'),branding:branding);
+      note:'Decision: '+_s(c['decisionNote'])+'\nDecision by: '+_s(c['decidedBy'])+' · '+_s(c['decisionDate'])+'\nCase reference: '+widget.id+'\nRestricted copy — do not circulate to other students or families.',landscape:true,footerLabel:'Confidential | School administration',signatureLabel:'Reviewing officer'),branding:branding,registeredLogo:logo,authorization:authorization);
     if(_same)await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>SchoolPrintWizard(bytes:pdf,name:'Confidential discipline case '+widget.id)));
   });
   @override Widget build(BuildContext context){

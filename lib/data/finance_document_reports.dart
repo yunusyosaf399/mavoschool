@@ -298,19 +298,21 @@ abstract final class FinanceReportPdf{
   static const _navy=PdfColor.fromInt(0xff183853);
   static const _teal=PdfColor.fromInt(0xff207976);
   static const _pale=PdfColor.fromInt(0xffedf5f5);
-  static Future<Uint8List> build(FinancePrintData data,{RegisteredPrintIdentity? branding})async=>compute(_render,(data:data,a:await SchoolPrintAssets.standard(),branding:branding),debugLabel:'finance-report');
+  static Future<Uint8List> build(FinancePrintData data,{RegisteredPrintIdentity? branding,Uint8List? registeredLogo,AppliedAuthorization authorization=const AppliedAuthorization()})async=>compute(_render,(data:data,a:await SchoolPrintAssets.standard(),branding:branding,registeredLogo:registeredLogo,authorization:authorization),debugLabel:'finance-report');
   static pw.Document _doc(_Assets a,String title,{RegisteredPrintIdentity? branding})=>pw.Document(title:title,author:branding?.name??SchoolPrintIdentity.name,
     theme:pw.ThemeData.withFont(base:pw.Font.ttf(a.regular),bold:pw.Font.ttf(a.bold),fontFallback:[pw.Font.ttf(a.arabic)]));
   static pw.MemoryImage _logo(_Assets a)=>pw.MemoryImage(a.icon.buffer.asUint8List(a.icon.offsetInBytes,a.icon.lengthInBytes));
   static pw.Widget _text(String text,{double size=9,bool bold=false,PdfColor color=_navy})=>pw.Text(text,style:pw.TextStyle(fontSize:size,color:color,fontWeight:bold?pw.FontWeight.bold:pw.FontWeight.normal));
-  static pw.Widget _header(pw.MemoryImage logo,String title,{RegisteredPrintIdentity? branding})=>pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
+  static pw.Widget _header(pw.MemoryImage? logo,String title,{RegisteredPrintIdentity? branding})=>pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
     pw.Container(height:4,color:_teal),pw.SizedBox(height:7),
-    pw.Row(children:[if(branding==null)...[pw.Image(logo,width:38,height:38),pw.SizedBox(width:8)],pw.Expanded(child:pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
+    pw.Row(children:[if(logo!=null)...[pw.Image(logo,width:38,height:38,fit:pw.BoxFit.contain),pw.SizedBox(width:8)],pw.Expanded(child:pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
       _text(branding?.name??SchoolPrintIdentity.name,size:15,bold:true),_text(branding==null?SchoolPrintIdentity.address+' | '+SchoolPrintIdentity.phones:[branding.address,branding.phones].where((s)=>s.isNotEmpty).join(' | '),size:7.5),_text(branding?.email??SchoolPrintIdentity.email,size:7.5),
     ]))]),pw.Divider(color:_teal),_text(title,size:16,bold:true),pw.SizedBox(height:5),
   ]);
-  static Future<Uint8List> _render(({FinancePrintData data,_Assets a,RegisteredPrintIdentity? branding}) x)async{
-    final r=x.data,doc=_doc(x.a,x.data.title,branding:x.branding),logo=_logo(x.a);
+  static Future<Uint8List> _render(({FinancePrintData data,_Assets a,RegisteredPrintIdentity? branding,Uint8List? registeredLogo,AppliedAuthorization authorization}) x)async{
+    final r=x.data,doc=_doc(x.a,x.data.title,branding:x.branding),logo=x.branding==null?_logo(x.a):x.registeredLogo==null?null:pw.MemoryImage(x.registeredLogo!);
+    final sign=x.authorization.signatureBytes==null?null:pw.MemoryImage(x.authorization.signatureBytes!);
+    final seal=x.authorization.badgeBytes==null?null:pw.MemoryImage(x.authorization.badgeBytes!);
     final generated=ledgerDay(DateTime.now());
     doc.addPage(pw.MultiPage(pageFormat:r.landscape?PdfPageFormat.a4.landscape:PdfPageFormat.a4,margin:const pw.EdgeInsets.all(27),maxPages:1000,
       header:(_)=>pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[_header(logo,r.title,branding:x.branding),_text(r.subtitle,size:10),_text('Prepared: '+generated+' PKT',size:8)]),
@@ -332,7 +334,14 @@ abstract final class FinanceReportPdf{
         ],
         if(r.headers.isNotEmpty&&r.rows.isEmpty)_text('No matching records.',size:10),
         pw.SizedBox(height:12),_text(r.note,size:9),
-        pw.SizedBox(height:30),pw.Row(mainAxisAlignment:pw.MainAxisAlignment.spaceBetween,children:[_text(r.signatureLabel+': __________________'),_text('Principal / Owner: __________________')]),
+        pw.SizedBox(height:30),pw.Row(mainAxisAlignment:pw.MainAxisAlignment.spaceBetween,crossAxisAlignment:pw.CrossAxisAlignment.end,children:[
+          pw.Expanded(child:_text(r.signatureLabel+': __________________')),
+          pw.Expanded(child:pw.Column(children:[
+            if(sign!=null)...[pw.Image(sign,width:100,height:40,fit:pw.BoxFit.contain),_text(x.authorization.signature?.label??'',size:7)],
+            _text('Principal / Owner: __________________'),
+          ])),
+          if(seal!=null)pw.Expanded(child:pw.Column(children:[pw.Image(seal,width:50,height:50,fit:pw.BoxFit.contain),_text(x.authorization.badge?.label??'',size:7)])),
+        ]),
       ]));
     return doc.save();
   }

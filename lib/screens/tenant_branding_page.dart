@@ -57,6 +57,6 @@ class _TenantBrandingPageState extends State<TenantBrandingPage>{
   if(_logoError!=null)Text('Logo unavailable: '+_logoError!),
   if(!_storage.configured)const Text('Private school storage has not been configured in this build.'),
   FilledButton.icon(onPressed:_busy||!_storage.configured||_identity==null?null:_upload,icon:const Icon(Icons.upload_file),label:const Text('Upload / replace logo')),
-  const Text('The logo is stored privately. Document templates will use it only after their branding integration is enabled.'),
+  const Text('The logo is stored privately. The exit clearance and discipline reports use the current logo. Other templates are connected separately.'),
  ]));
 }

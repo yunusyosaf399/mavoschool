@@ -94,7 +94,7 @@ void main() {
     final identity=RegisteredPrintIdentity.fromData({'name':'Example Academy','phone':'1234','address':'Registered address'});
     expect(identity.phones,'1234');
     expect(()=>RegisteredPrintIdentity.fromData({'name':''}),throwsStateError);
-    final bytes=await FinanceReportPdf.build(const FinancePrintData(title:'Student exit clearance statement',subtitle:'Example Student',headers:['Department','Decision'],rows:[['Accounts','Cleared']]),branding:identity);
+    final bytes=await FinanceReportPdf.build(const FinancePrintData(title:'Student exit clearance statement',subtitle:'Example Student',headers:['Department','Decision'],rows:[['Accounts','Cleared']]),branding:identity,registeredLogo:Uint8List.fromList(img.encodePng(img.Image(width:32,height:32))));
     expect(bytes.take(4),[37,80,68,70]);
   });
 

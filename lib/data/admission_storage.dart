@@ -230,6 +230,15 @@ class AdmissionStorage {
     _verify(response);
     return response.bodyBytes;
   }
+  Future<Uint8List?> downloadSchoolLogoIfPresent()async{
+    if(tenant==null)throw StateError('Registered school required.');
+    if(!configured)return null;
+    final response=await _client.get(_endpoint('/v1/branding/logo'),headers:await _headers()).timeout(const Duration(seconds:25));
+    if(tenant!.uid!=_auth.currentUser?.uid)throw StateError('School session changed.');
+    if(response.statusCode==404)return null;
+    _verify(response);
+    return response.bodyBytes;
+  }
   void close() => _client.close();
 
   Future<Uint8List> downloadFile(String path,{bool parentReadOnly=false}) async {
