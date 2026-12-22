@@ -100,7 +100,8 @@ exports.deliverAcademicNotices=onSchedule({schedule:'30 6 * * *',timeZone:'Asia/
   logger.info('Academic notices completed',result);
 });
 
-const {authorizeSchoolOwner,TenantAccessError}=require('./tenant_authorization');
+const {authorizeSchoolOwner,authorizeTeacherLeave,TenantAccessError}=require('./tenant_authorization');
+const {tenantStaffAttendance}=require('./tenant_staff_attendance');
 const {directoryAction}=require('./tenant_directory');
 const {accountAction}=require('./tenant_accounts');
 exports.tenantDirectory=onRequest({region:'asia-south1',timeoutSeconds:60,maxInstances:5},async(req,res)=>{
@@ -111,6 +112,11 @@ exports.tenantDirectory=onRequest({region:'asia-south1',timeoutSeconds:60,maxIns
  const body=req.body;
  if(!body||typeof body!=='object'||Array.isArray(body))return res.status(400).json({error:'Invalid request'});
  try{
+  if(body.action==='staffLeaveSubmit'||(body.action==='staffLeaveList'&&body.reviewer!==true)){
+   if(process.env.TENANT_STAFF_ATTENDANCE_ENABLED!=='true'||process.env.TENANT_TEACHER_LEAVE_ENABLED!=='true')throw new TenantAccessError('Teacher leave is not enabled yet',403);
+   const teacher=await authorizeTeacherLeave({auth:getAuth(),db:getFirestore(),token:match[1],schoolId:body.schoolId});
+   return res.json(await tenantStaffAttendance(teacher,body,true));
+  }
   const scope=await authorizeSchoolOwner({auth:getAuth(),db:getFirestore(),token:match[1],schoolId:body.schoolId});
   const stamp=()=>FieldValue.serverTimestamp();
   if(['directoryCreateAccount','directoryLinkAccount','directorySetAccountActive','directorySaveAccountAccess','directoryRemoveAccount'].includes(body.action))return res.json(await accountAction(scope,body,getAuth(),getFirestore(),stamp));

@@ -22,4 +22,21 @@ async function authorizeSchoolOwner({auth, db, token, schoolId}) {
     runTransaction: (operation) => db.runTransaction(async tx => { await check(tx); return operation(tx,school); })
   });
 }
-module.exports = {authorizeSchoolOwner,TenantAccessError};
+// Narrow self-service authorization, never used for owner directory actions.
+async function authorizeTeacherLeave({auth,db,token,schoolId}){
+ if(typeof schoolId!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(schoolId))throw new TenantAccessError('Invalid school ID',400);
+ let identity;try{identity=await auth.verifyIdToken(token,true);}catch(_){throw new TenantAccessError('Invalid session',401);}
+ if(!identity.email_verified)throw new TenantAccessError('Verified email required');
+ const school=db.collection('schools').doc(schoolId),uid=identity.uid;
+ const link=db.collection('school_links').doc(uid),member=school.collection('members').doc(uid),user=school.collection('users').doc(uid);
+ async function check(tx){
+  const [s,l,m,u]=await Promise.all([tx.get(school),tx.get(link),tx.get(member),tx.get(user)]),p=u.data();
+  if(s.data()?.status!=='active'||l.data()?.schoolId!==schoolId||m.data()?.active!==true||m.data()?.role!=='teacher'||p?.role!=='teacher'||p.active!==true||p.removed===true||typeof p.staffId!=='string'||!/^EMP-\d{4}-\d{4}$/.test(p.staffId)||p.email?.toLowerCase()!==identity.email?.toLowerCase()||!identity.email)throw new TenantAccessError('School staff access unavailable');
+  const staff=(await tx.get(school.collection('staff').doc(p.staffId))).data();
+  if(staff?.active!==true||staff.roleType!=='teacher'||![staff.email,staff.alternateEmail].includes(p.email))throw new TenantAccessError('Staff profile unavailable');
+  return {uid,role:'teacher',active:true,staffId:p.staffId};
+ }
+ await db.runTransaction(check);
+ return Object.freeze({uid,schoolId,runTransaction:operation=>db.runTransaction(async tx=>operation(tx,school,await check(tx)))});
+}
+module.exports = {authorizeSchoolOwner,authorizeTeacherLeave,TenantAccessError};
