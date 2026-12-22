@@ -6,6 +6,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 class SchoolTenantScope {
   SchoolTenantScope._(this.schoolId, this.uid, this._db);
   static const studentExitEnabled=bool.fromEnvironment('TENANT_STUDENT_EXIT_UI');
+  static const certificateEnabled=bool.fromEnvironment('TENANT_CERTIFICATE_UI');
   final String schoolId;
   final String uid;
   final FirebaseFirestore _db;
@@ -41,6 +42,12 @@ class SchoolTenantScope {
     return SchoolTenantScope._(schoolId, user.uid, db);
   }
 
+  Future<Map<String,dynamic>> registeredIdentity()async{
+    if(FirebaseAuth.instance.currentUser?.uid!=uid)throw StateError('School session changed');
+    final s=await _db.collection('schools').doc(schoolId).get(const GetOptions(source:Source.server));
+    if(FirebaseAuth.instance.currentUser?.uid!=uid||s.data()?['status']!='active'||s.metadata.isFromCache)throw StateError('School identity unavailable');
+    return s.data()!;
+  }
   CollectionReference<Map<String,dynamic>> collection(String name) {
     if (FirebaseAuth.instance.currentUser?.uid != uid) {
       throw StateError('School session changed');

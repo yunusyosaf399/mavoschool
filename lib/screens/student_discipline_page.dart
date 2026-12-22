@@ -3,6 +3,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:uuid/uuid.dart';
 import '../data/school_admin_client.dart';
 import '../data/school_tenant_scope.dart';
+import '../data/school_print_identity.dart';
 import '../data/school_errors.dart';
 import '../data/school_repository.dart';
 import '../data/finance_document_reports.dart';
@@ -189,14 +190,19 @@ class _DisciplineCasePageState extends State<_DisciplineCasePage>{
     if(_same)await _load();
   });
   Future<void> _print()=>_run(()async{
-    if(widget.tenant!=null)return;
+    final tenant=widget.tenant;
+    final branding=tenant==null?null:RegisteredPrintIdentity.fromData(await tenant.registeredIdentity());
+    if(!_same)return;
+    if(tenant!=null)await _load();
+    if(!_same)return;
+    if(_case.isEmpty)return;
     final c=_case;
     final pdf=await FinanceReportPdf.build(FinancePrintData(title:'Confidential discipline case report',subtitle:_s(c['studentName'])+' · '+_s(c['admissionNo']),
       intro:'Restricted internal record. Reported facts are not findings. '+_s(c['report'])+'\nReporting source: '+_s(c['source']),
       metrics:[('Category',_label(_categories,c['category'])),('Incident date',_s(c['incidentDate'])),('Outcome',_label(_states,c['state']))],
       headers:const ['Date','Activity','Recorded note','Officer','Follow-up'],
       rows:[for(final e in _history)[_s(e['date']),_label(_events,e['type']),_s(e['note']),_s(e['by']),_s(e['followUpDate'])]],
-      note:'Decision: '+_s(c['decisionNote'])+'\nDecision by: '+_s(c['decidedBy'])+' · '+_s(c['decisionDate'])+'\nCase reference: '+widget.id+'\nRestricted copy — do not circulate to other students or families.',landscape:true,footerLabel:'Confidential | School administration',signatureLabel:'Reviewing officer'));
+      note:'Decision: '+_s(c['decisionNote'])+'\nDecision by: '+_s(c['decidedBy'])+' · '+_s(c['decisionDate'])+'\nCase reference: '+widget.id+'\nRestricted copy — do not circulate to other students or families.',landscape:true,footerLabel:'Confidential | School administration',signatureLabel:'Reviewing officer'),branding:branding);
     if(_same)await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>SchoolPrintWizard(bytes:pdf,name:'Confidential discipline case '+widget.id)));
   });
   @override Widget build(BuildContext context){
@@ -235,7 +241,7 @@ class _DisciplineCasePageState extends State<_DisciplineCasePage>{
             FilledButton(onPressed:_busy?null:_exit,child:const Text('Start / open dismissal clearance')),
             OutlinedButton(onPressed:_busy?null:_revoke,child:const Text('Revoke authorization')),
           ]),
-          OutlinedButton.icon(onPressed:widget.tenant!=null||_busy?null:_print,icon:const Icon(Icons.print_outlined),label:const Text('Print confidential case report')),
+          OutlinedButton.icon(onPressed:_busy?null:_print,icon:const Icon(Icons.print_outlined),label:const Text('Print confidential case report')),
         ],
       ]));
   }

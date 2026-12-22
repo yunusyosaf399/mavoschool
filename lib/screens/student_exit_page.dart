@@ -3,6 +3,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:uuid/uuid.dart';
 import '../data/school_admin_client.dart';
 import '../data/school_tenant_scope.dart';
+import '../data/school_print_identity.dart';
 import '../data/school_errors.dart';
 import '../data/school_repository.dart';
 import '../data/finance_models.dart';
@@ -151,14 +152,19 @@ class _StudentExitPageState extends State<StudentExitPage>{
     if(_same)await _run(_load);
   }
   Future<void> _print()=>_run(()async{
-    if(widget.tenant!=null)return;
+    final tenant=widget.tenant;
+    final branding=tenant==null?null:RegisteredPrintIdentity.fromData(await tenant.registeredIdentity());
+    if(!_same)return;
+    if(tenant!=null)await _load();
+    if(!_same)return;
+    if(!_validApproval)return;
     final r=_case,financial=_map(r['financialClearance']);
     final pdf=await FinanceReportPdf.build(FinancePrintData(title:'Student exit clearance statement',
       subtitle:widget.name+' · '+_s(r['admissionNo']),intro:'Confidential school clearance record. All balances below were checked when the owner approved the exit.',
       metrics:[('Status',_status(r['target'])),('Effective date',_s(r['effectiveDate'])),('Fee dues',_money(financial,'feeMinor')),('Material dues',_money(financial,'materialMinor')),('Advance remaining',_money(financial,'advanceMinor'))],
       headers:const ['Department','Decision','Evidence / note','Recorded by','Date'],
       rows:[for(final e in _departments.entries)[e.value,'Cleared',_s(_map(_checks[e.key])['note']),_s(_map(_checks[e.key])['by']),_s(_map(_checks[e.key])['date'])]],
-      note:'Request: '+_s(r['operationId'])+' | Approved by: '+_s(r['reviewedBy'])+'\nOwner signature: __________________  School stamp: __________________'));
+      note:'Request: '+_s(r['operationId'])+' | Approved by: '+_s(r['reviewedBy'])+'\nOwner signature: __________________  School stamp: __________________'),branding:branding);
     if(_same)await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>SchoolPrintWizard(bytes:pdf,name:'Student exit clearance - '+widget.id)));
   });
   @override Widget build(BuildContext context){
@@ -198,7 +204,7 @@ class _StudentExitPageState extends State<StudentExitPage>{
               FilledButton(onPressed:_busy||!all||!_zero||!_libraryZero?null:()=>_finalize(true),child:const Text('Approve exit & change status')),
             ]),
             if(_validApproval)Wrap(spacing:8,children:[
-              OutlinedButton.icon(onPressed:widget.tenant!=null||_busy?null:_print,icon:const Icon(Icons.print_outlined),label:const Text('Print clearance')),
+              OutlinedButton.icon(onPressed:_busy?null:_print,icon:const Icon(Icons.print_outlined),label:const Text('Print clearance')),
               FilledButton.icon(onPressed:widget.tenant!=null||_busy||!_zero||!_libraryZero?null:_certificate,icon:const Icon(Icons.description_outlined),label:const Text('Leaving certificate')),
             ]),
           ]))),
