@@ -54,6 +54,11 @@ service cloud.firestore {
     match /status_history/{changeId} { allow get, list: if activeSchoolOwner(schoolId); }
    }
    match /teacher_leave_days/{dayId} { allow get: if activeSchoolOwner(schoolId); }
+   match /classwork/{workId} {
+    allow get, list: if activeSchoolOwner(schoolId);
+    match /{section}/{recordId} { allow get, list: if activeSchoolOwner(schoolId) && section in ['grade_scores','grade_settings','submissions']; }
+   }
+   match /class_rosters/{classId}/students/{studentId} { allow get, list: if activeSchoolOwner(schoolId); }
    match /attendance_days/{dayId} {
     allow get, list: if activeSchoolOwner(schoolId);
     match /marks/{studentId} { allow get, list: if activeSchoolOwner(schoolId); }

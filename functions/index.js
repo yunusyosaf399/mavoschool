@@ -100,10 +100,11 @@ exports.deliverAcademicNotices=onSchedule({schedule:'30 6 * * *',timeZone:'Asia/
   logger.info('Academic notices completed',result);
 });
 
-const {authorizeSchoolOwner,authorizeTeacherLeave,TenantAccessError}=require('./tenant_authorization');
+const {authorizeSchoolOwner,authorizeTeacherLeave,authorizeClassworkMember,TenantAccessError}=require('./tenant_authorization');
 const {tenantStaffAttendance}=require('./tenant_staff_attendance');
 const {directoryAction}=require('./tenant_directory');
 const {accountAction}=require('./tenant_accounts');
+const {classworkAction,classworkTeacherActions,classworkParentActions}=require('./tenant_classwork');
 exports.tenantDirectory=onRequest({region:'asia-south1',timeoutSeconds:60,maxInstances:5},async(req,res)=>{
  res.set('Cache-Control','private, no-store');
  if(req.method!=='POST')return res.status(405).json({error:'POST required'});
@@ -112,6 +113,13 @@ exports.tenantDirectory=onRequest({region:'asia-south1',timeoutSeconds:60,maxIns
  const body=req.body;
  if(!body||typeof body!=='object'||Array.isArray(body))return res.status(400).json({error:'Invalid request'});
  try{
+  if(body.action==='classworkMember'){
+   if(process.env.TENANT_CLASSWORK_ENABLED!=='true'||process.env.TENANT_CLASSWORK_MEMBER_ENABLED!=='true')throw new TenantAccessError('Member classwork is not enabled yet',403);
+   const action=body.memberAction,role=body.memberRole;
+   if(!(role==='teacher'?classworkTeacherActions:role==='parent'?classworkParentActions:[]).includes(action))throw new TenantAccessError('Invalid classwork action',403);
+   const member=await authorizeClassworkMember({auth:getAuth(),db:getFirestore(),token:match[1],schoolId:body.schoolId,role});
+   return res.json(await classworkAction(member,{...body,action},role));
+  }
   if(body.action==='staffLeaveSubmit'||(body.action==='staffLeaveList'&&body.reviewer!==true)){
    if(process.env.TENANT_STAFF_ATTENDANCE_ENABLED!=='true'||process.env.TENANT_TEACHER_LEAVE_ENABLED!=='true')throw new TenantAccessError('Teacher leave is not enabled yet',403);
    const teacher=await authorizeTeacherLeave({auth:getAuth(),db:getFirestore(),token:match[1],schoolId:body.schoolId});

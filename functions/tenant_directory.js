@@ -12,7 +12,12 @@ const {attendanceActions,attendanceAction}=require('./tenant_attendance');
 const {tenantStaffAttendance,staffAttendanceActions}=require('./tenant_staff_attendance');
 const {academicActions,academicAction}=require('./tenant_academic');
 const {timetableActions,timetableAction}=require('./tenant_timetable');
+const {classworkAction,classworkOwnerActions}=require('./tenant_classwork');
 async function directoryAction(scope,body,stamp){
+ if(classworkOwnerActions.includes(body.action)){
+  if(process.env.TENANT_CLASSWORK_ENABLED!=='true')throw new TenantAccessError('Tenant classwork is not enabled yet',403);
+  return classworkAction(scope,body);
+ }
  if(timetableActions.includes(body.action)){
   if(process.env.TENANT_ACADEMIC_ENABLED!=='true'||process.env.TENANT_TIMETABLE_ENABLED!=='true')throw new TenantAccessError('Tenant timetable is not enabled yet',403);
   return timetableAction(scope,body);

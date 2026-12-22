@@ -1,0 +1,77 @@
+'use strict';
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {academicAction}=require('../tenant_academic');
+const {classworkAction}=require('../tenant_classwork');
+const {authorizeClassworkMember}=require('../tenant_authorization');
+const {Timestamp}=require('firebase-admin/firestore');
+const {version}=require('../tenant_admission');
+const {directoryAction}=require('../tenant_directory');
+function fixture(){
+ const root='schools/a/',m=new Map(),writes=[];
+ const ref=path=>({path,id:path.split('/').at(-1),collection:n=>query(path+'/'+n),doc:n=>ref(path+'/'+n)});
+ const query=(path,cap=Infinity,filters=[])=>({...ref(path),q:true,cap,filters,limit:n=>query(path,n,filters),where:(k,op,v)=>query(path,cap,[...filters,[k,v]])});
+ const snap=r=>({id:r.id,data:()=>m.get(r.path)});
+ const tx={get:async r=>r.q?{docs:[...m.keys()].filter(p=>p.startsWith(r.path+'/')&&!p.slice(r.path.length+1).includes('/')).filter(p=>r.filters.every(([k,v])=>m.get(p)[k]===v)).sort().slice(0,r.cap).map(p=>snap(ref(p)))}:snap(r),create:(r,d)=>{assert(!m.has(r.path));writes.push(r.path);m.set(r.path,d);},set:(r,d)=>{writes.push(r.path);m.set(r.path,d);},update:(r,d)=>{writes.push(r.path);m.set(r.path,{...m.get(r.path),...d});},delete:r=>{writes.push(r.path);m.delete(r.path);}};
+ const scope={uid:'owner-a',schoolId:'a',runTransaction:async fn=>fn(tx,ref('schools/a'))};
+ const seed=(p,d)=>m.set(root+p,d),get=p=>m.get(root+p);
+ seed('classes/c',{name:'Grade 1',active:true});seed('classes/c/subjects/math',{name:'Math',active:true});
+ const yearId='y1',year={title:'2025–2026',start:'2025-01-01',end:'2026-01-01',status:'active',terms:['First Term','Final Term']};
+ const topic={id:'topic1',chapter:'Numbers',topic:'Addition',periods:2,due:'2025-01-05',term:'First Term',pages:'',objective:''};
+ const act=(action,b={})=>academicAction(scope,{action,yearId,classId:'c',subjectId:'math',...b});
+ const plan='syllabus_classes/c/years/y1/plans/math',yr='academic_years/y1';
+ const setup=()=>act('academicSaveYear',{expectedUpdatedAt:null,value:year});
+ return {root,m,writes,seed,get,act,scope,year,topic,plan,yr,setup,db:{collection:n=>query(n),runTransaction:async fn=>fn(tx)}};
+}
+
+async function setupWork(){
+ const f=fixture(),teacher='EMP-2026-0001',student='ST-2026-0001',other='ST-2026-0002';
+ f.seed('staff/'+teacher,{active:true,roleType:'teacher',email:'teacher@example.test'});
+ f.seed('teacher_assignments/a',{active:true,staffId:teacher,classId:'c',className:'Grade 1',subjectId:'math'});
+ for(const i of [student,other])f.seed('students/'+i,{status:'admitted',active:true,classId:'c',enrollmentStartedAt:Timestamp.fromMillis(1),details:{guardian:{email:i===student?'parent@example.test':'other@example.test'}}});
+ const req=(action,v={})=>classworkAction(f.scope,{action,...v});
+ const value={assignmentId:'a',title:'Exercise 1',kind:'homework',instructions:'Complete page 1',dueDate:'2026-12-22',syllabusCoverage:'Numbers'};
+ const {id}=await req('classworkCreate',value);
+ const path='classwork/'+id;
+ f.m.set('schools/a',{status:'active'});
+ function member(uid,role,email,extra,permission){
+  f.m.set('school_links/'+uid,{schoolId:'a'});f.seed('members/'+uid,{active:true,role});f.seed('users/'+uid,{role,email,active:true,permissions:{[permission]:true},...extra});
+  return authorizeClassworkMember({auth:{verifyIdToken:async()=>({uid,email,email_verified:true})},db:f.db,token:'ok',schoolId:'a',role});
+ }
+ return {...f,teacher,student,other,req,value,id,path,member};
+}
+test('classwork creation is unique, scores lock maximum and distinguish blank from zero',async()=>{
+ const f=await setupWork();
+ await assert.rejects(f.req('classworkCreate',f.value),{status:409});
+ await f.req('classworkSaveScores',{workId:f.id,maximum:10,scores:{[f.student]:0}});
+ assert.equal(f.get(f.path+'/grade_scores/'+f.student).score,0);assert.equal(f.get(f.path+'/grade_scores/'+f.other),undefined);
+ await assert.rejects(f.req('classworkSaveScores',{workId:f.id,maximum:10,scores:{[f.student]:1}}),{status:409});
+ await assert.rejects(f.req('classworkSaveScores',{workId:f.id,maximum:20,scores:{[f.other]:5}}),{status:409});
+ f.m.set('schools/b/students/ST-2026-0003',{active:true,classId:'c',status:'admitted'});
+ await assert.rejects(f.req('classworkSaveScores',{workId:f.id,maximum:10,scores:{[f.other]:5,'ST-2026-0003':1}}),{status:409});
+ assert.equal(f.get(f.path+'/grade_scores/'+f.other),undefined);
+});
+test('parent access checks enrollment and guardian links; reviewed work alone exposes confirmed marks',async()=>{
+ const f=await setupWork(),parent=await f.member('parent','parent','parent@example.test',{linkedStudentIds:[f.student]},'parent_exams');
+ const self=(action,v={})=>classworkAction(parent,{action,studentId:f.student,workId:f.id,...v},'parent');
+ assert.equal((await self('classworkParentList')).items.length,1);
+ await assert.rejects(self('classworkParentDetail',{studentId:f.other}),{status:403});
+ await self('classworkParentSubmit',{answer:'My answer'});
+ await assert.rejects(self('classworkParentSubmit',{answer:'Duplicate'}),{status:409});
+ await f.req('classworkSaveScores',{workId:f.id,maximum:10,scores:{[f.student]:8}});
+ assert.equal((await self('classworkParentDetail')).grade,null);
+ await f.req('classworkReview',{workId:f.id,studentId:f.student,feedback:'Good'});
+ assert.equal((await self('classworkParentDetail')).grade.score,8);
+ f.seed('students/'+f.student,{...f.get('students/'+f.student),enrollmentStartedAt:Timestamp.fromMillis(Date.now()+100000)});
+ await assert.rejects(self('classworkParentDetail'),{status:403});
+ f.seed('members/parent',{role:'parent',active:false});await assert.rejects(self('classworkParentList'),{status:403});
+});
+test('teacher permissions and current assignment are verified; owner route gated',async()=>{
+ const f=await setupWork(),teacher=await f.member('teacher','teacher','teacher@example.test',{staffId:f.teacher},'teacher_classwork');
+ const self=(action,v={})=>classworkAction(teacher,{action,workId:f.id,...v},'teacher');
+ assert.equal((await self('classworkTeacherList')).items.length,1);
+ assert.equal((await self('classworkTeacherRegister')).roster.length,2);
+ f.seed('teacher_assignments/a',{...f.get('teacher_assignments/a'),active:false});
+ await assert.rejects(self('classworkSaveScores',{maximum:10,scores:{[f.student]:5}}),{status:403});
+ await assert.rejects(directoryAction(f.scope,{action:'classworkCreate'},()=>null),{status:403});
+});
