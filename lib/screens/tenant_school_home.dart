@@ -7,6 +7,8 @@ import 'staff_page.dart';
 import 'users_page.dart';
 import 'students_page.dart';
 import 'student_documents_page.dart';
+import 'authorization_settings_page.dart';
+import 'tenant_branding_page.dart';
 
 class TenantSchoolHome extends StatefulWidget {
   const TenantSchoolHome({super.key, required this.user, this.schoolId, this.role = 'owner'});
@@ -84,6 +86,8 @@ class _OwnerDirectoryPilotState extends State<_OwnerDirectoryPilot> {
         ListTile(leading:const Icon(Icons.manage_accounts_outlined),title:const Text('Users & accounts'),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>UsersPage(role:'owner',tenant:tenant)))),
         ListTile(leading:const Icon(Icons.groups_outlined),title:const Text('Students'),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>StudentsPage(role:'owner',tenant:tenant)))),
         ListTile(leading:const Icon(Icons.folder_outlined),title:const Text('Documents'),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>StudentDocumentsPage(role:'owner',tenant:tenant)))),
+        ListTile(leading:const Icon(Icons.branding_watermark_outlined),title:const Text('School branding'),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>TenantBrandingPage(tenant:tenant)))),
+        ListTile(leading:const Icon(Icons.draw_outlined),title:const Text('Authorized signatures & seals'),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>AuthorizationSettingsPage(tenant:tenant)))),
         for(final name in ['Attendance','Fees','Examinations'])ListTile(leading:const Icon(Icons.lock_outline),title:Text(name),subtitle:const Text('Tenant integration pending')),
       ]))));
   });

@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:file_picker/file_picker.dart';
 import 'admission_storage.dart';
 import 'school_user_service.dart';
+import 'school_tenant_scope.dart';
 
 const maxAuthorizationImageBytes=10*1024*1024;
 const maxAuthorizationImageDimension=4096;
@@ -24,17 +25,20 @@ class AppliedAuthorization {
   bool get isEmpty=>signatureBytes==null&&badgeBytes==null;
 }
 class AuthorizationStorage {
+  AuthorizationStorage({this.tenant});
+  final SchoolTenantScope? tenant;
+  bool get allowed=>tenant==null?canApply:_auth.currentUser?.uid==tenant!.uid;
   final _auth=FirebaseAuth.instance;
   final _client=http.Client();
   static bool get canApply{
     try{return FirebaseAuth.instance.currentUser?.uid==schoolOwnerUid;}catch(_){return false;}
   }
-  void _check(){if(!canApply)throw StateError('Only the school owner may access authorization images.');}
+  void _check(){if(!allowed)throw StateError('Only the school owner may access authorization images.');}
   Uri _url([String suffix='',Map<String,String>? query]){
     _check();
-    final base=Uri.tryParse(AdmissionStorage.workerUrl.trim());
-    if(base==null||base.scheme!='https'||base.host.isEmpty)throw StateError('Configure the HTTPS R2 Worker URL.');
-    return Uri.parse(base.toString().replaceAll(RegExp(r'/+$'),'')+'/v1/authorization-images'+suffix).replace(queryParameters:query);
+    final base=Uri.tryParse((tenant==null?AdmissionStorage.workerUrl:AdmissionStorage.tenantWorkerUrl).trim());
+    if(base==null||base.scheme!='https'||base.host.isEmpty||base.userInfo.isNotEmpty)throw StateError('Configure the HTTPS R2 Worker URL.');
+    return Uri.parse(base.toString().replaceAll(RegExp(r'/+$'),'')+'/v1/authorization-images'+suffix).replace(queryParameters:tenant==null?query:{...?query,'schoolId':tenant!.schoolId});
   }
   Future<Map<String,String>> _headers({bool png=false})async{
     _check();
@@ -85,13 +89,13 @@ class AuthorizationStorage {
       }finally{frame.image.dispose();}
     }finally{codec.dispose();}
   }
-  Future<void> upload(String kind,int slot,String name,String role,Uint8List bytes)async{
+  Future<void> upload(String kind,int slot,String name,String role,Uint8List bytes,{String expectedVersion=''})async{
     if(bytes.isEmpty||bytes.length>maxAuthorizationImageBytes)throw StateError('Choose a PNG no larger than 10 MB.');
-    final response=await _client.put(_url('/'+kind+'/'+slot.toString(),{'name':name.trim(),'role':role}),headers:await _headers(png:true),body:bytes).timeout(const Duration(seconds:90));
+    final response=await _client.put(_url('/'+kind+'/'+slot.toString(),{'name':name.trim(),'role':role,if(tenant!=null)'expectedVersion':expectedVersion}),headers:await _headers(png:true),body:bytes).timeout(const Duration(seconds:90));
     _verify(response,201);
   }
   Future<void> remove(AuthorizationImage image)async{
-    final response=await _client.delete(_url('/'+image.kind+'/'+image.slot.toString()),headers:await _headers()).timeout(const Duration(seconds:25));
+    final response=await _client.delete(_url('/'+image.kind+'/'+image.slot.toString(),tenant==null?null:{'version':image.version}),headers:await _headers()).timeout(const Duration(seconds:25));
     _verify(response,204);
   }
   Future<Uint8List> download(AuthorizationImage image)async{

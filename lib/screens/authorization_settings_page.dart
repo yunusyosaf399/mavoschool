@@ -3,13 +3,15 @@ import 'dart:async';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import '../data/authorization_storage.dart';
+import '../data/school_tenant_scope.dart';
 
 class AuthorizationSettingsPage extends StatefulWidget {
-  const AuthorizationSettingsPage({super.key});
+  const AuthorizationSettingsPage({super.key,this.tenant});
+  final SchoolTenantScope? tenant;
   @override State<AuthorizationSettingsPage> createState()=>_AuthorizationSettingsPageState();
 }
 class _AuthorizationSettingsPageState extends State<AuthorizationSettingsPage>{
-  final _storage=AuthorizationStorage();
+  late final _storage=AuthorizationStorage(tenant:widget.tenant);
   List<AuthorizationImage> _items=[];
   bool _busy=true;
   String? _error;
@@ -45,13 +47,13 @@ class _AuthorizationSettingsPageState extends State<AuthorizationSettingsPage>{
     setState((){_busy=true;_error=null;});
     try{
       final png=await _storage.pickPng();
-      if(png!=null&&mounted)await _storage.upload(kind,slot,result.name,result.role,png);
+      if(png!=null&&mounted)await _storage.upload(kind,slot,result.name,result.role,png,expectedVersion:old?.version??'');
       if(mounted)await _reload();
     }catch(e){if(mounted)setState(()=>_error=e.toString());}
     finally{if(mounted)setState(()=>_busy=false);}
   }
   Future<void> _delete(AuthorizationImage item)async{
-    final yes=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Delete authorization image?'),content:Text(item.label+'\nPreviously exported PDFs will not change.'),actions:[
+    final yes=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('Delete authorization image?'),content:Text(item.label+'\nPreviously exported PDFs will not change.'+(widget.tenant==null?'':' The private object is retained pending secure cleanup.')),actions:[
       TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Delete'))]));
     if(yes!=true||!mounted)return;
     setState((){_busy=true;_error=null;});
@@ -62,13 +64,13 @@ class _AuthorizationSettingsPageState extends State<AuthorizationSettingsPage>{
   Future<void> _view(AuthorizationImage item)async{
     try{
       final image=await _storage.download(item);
-      if(!mounted||!AuthorizationStorage.canApply)return;
+      if(!mounted||!_storage.allowed)return;
       await showDialog<void>(context:context,builder:(ctx)=>AlertDialog(title:Text(item.label),content:Image.memory(image,width:240,height:120,fit:BoxFit.contain),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Close'))]));
       await MemoryImage(image).evict();
     }catch(e){if(mounted)setState(()=>_error=e.toString());}
   }
   @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Authorized signatures & seals'),actions:[IconButton(onPressed:_busy?null:_reload,icon:const Icon(Icons.refresh))]),
-    body:!AuthorizationStorage.canApply?const Center(child:Text('Owner access required.')):ListView(padding:const EdgeInsets.all(16),children:[
+    body:!_storage.allowed?const Center(child:Text('Owner access required.')):ListView(padding:const EdgeInsets.all(16),children:[
       const Text('Private school authorization library. Up to four signatures and three badges / stamps. Only the owner can apply these images. They are visual electronic signatures, not cryptographic PDF signatures.'),
       if(_busy)const LinearProgressIndicator(),
       if(_error!=null)Text(_error!,style:TextStyle(color:Theme.of(context).colorScheme.error)),
@@ -93,8 +95,9 @@ class _AuthorizationSettingsPageState extends State<AuthorizationSettingsPage>{
 }
 /// Returns null when cancelled. Empty authorization means manual signature.
 /// Never implicitly select a stored signature or seal.
-Future<AppliedAuthorization?> chooseDocumentAuthorization(BuildContext context,{String title='Sign document',bool allowBadge=true,String? signatureRole})async{
-  if(!AuthorizationStorage.canApply)return const AppliedAuthorization();
+Future<AppliedAuthorization?> chooseDocumentAuthorization(BuildContext context,{String title='Sign document',bool allowBadge=true,String? signatureRole,SchoolTenantScope? tenant})async{
+  bool allowed()=>tenant==null?AuthorizationStorage.canApply:FirebaseAuth.instance.currentUser?.uid==tenant.uid;
+  if(!allowed())return const AppliedAuthorization();
   final mode=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
     title:Text(title),content:Text(allowBadge?'Leave the signature and stamp blank for handwritten signing, or explicitly apply owner-authorized images.':'Choose a handwritten or owner-authorized electronic signature. Existing DMC certificate and winner badges remain unchanged.'),
     actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Cancel')),
@@ -102,8 +105,8 @@ Future<AppliedAuthorization?> chooseDocumentAuthorization(BuildContext context,{
       FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Sign electronically'))]));
   if(mode==null)return null;
   if(!mode)return const AppliedAuthorization();
-  if(!context.mounted||!AuthorizationStorage.canApply)return null;
-  final storage=AuthorizationStorage();
+  if(!context.mounted||!allowed())return null;
+  final storage=AuthorizationStorage(tenant:tenant);
   try{
     return await showDialog<AppliedAuthorization>(context:context,builder:(_)=>_AuthorizationPicker(storage:storage,allowBadge:allowBadge,signatureRole:signatureRole));
   }finally{storage.close();}
@@ -127,7 +130,7 @@ class _AuthorizationPickerState extends State<_AuthorizationPicker>{
   @override void initState(){
     super.initState();
     _session=FirebaseAuth.instance.authStateChanges().listen((user){
-      if(mounted&&!AuthorizationStorage.canApply)Navigator.of(context).pop();
+      if(mounted&&!widget.storage.allowed)Navigator.of(context).pop();
     });
     _future=_load();
   }
@@ -148,7 +151,7 @@ class _AuthorizationPickerState extends State<_AuthorizationPicker>{
       if(!mounted)break;
       try{
         final bytes=await widget.storage.download(item);
-        if(!mounted||!AuthorizationStorage.canApply)break;
+        if(!mounted||!widget.storage.allowed)break;
         setState(()=>_images[item]=bytes);
       }catch(e){if(mounted)setState(()=>_failures[item]=e.toString());}
     }
@@ -161,7 +164,7 @@ class _AuthorizationPickerState extends State<_AuthorizationPicker>{
       _future=_load();
     });
   }
-  bool get _ready=>!_busy&&_approved&&(_signature!=null||_badge!=null)&&AuthorizationStorage.canApply;
+  bool get _ready=>!_busy&&_approved&&(_signature!=null||_badge!=null)&&widget.storage.allowed;
   Future<void> _apply()async{
     if(!_ready)return;
     setState((){_busy=true;_error=null;});
@@ -171,7 +174,7 @@ class _AuthorizationPickerState extends State<_AuthorizationPicker>{
       // image must be selected again, rather than using a stale preview.
       final sign=signature==null?null:await widget.storage.download(signature);
       final seal=badge==null?null:await widget.storage.download(badge);
-      if(!mounted||!AuthorizationStorage.canApply)return;
+      if(!mounted||!widget.storage.allowed)return;
       Navigator.pop(context,AppliedAuthorization(signature:signature,signatureBytes:sign,badge:badge,badgeBytes:seal));
     }catch(e){if(mounted)setState(()=>_error=e.toString());}
     finally{if(mounted)setState(()=>_busy=false);}
@@ -212,7 +215,7 @@ class _AuthorizationPickerState extends State<_AuthorizationPicker>{
     title:Text(widget.allowBadge?'Select authorized images':'Select '+(widget.signatureRole??'DMC')+' signature'),
     content:SizedBox(width:460,child:FutureBuilder<List<AuthorizationImage>>(
       future:_future,builder:(context,snapshot){
-        if(!AuthorizationStorage.canApply)return const Text('Owner authorization is no longer available.');
+        if(!widget.storage.allowed)return const Text('Owner authorization is no longer available.');
         if(snapshot.connectionState!=ConnectionState.done)return const SizedBox(height:100,child:Center(child:CircularProgressIndicator()));
         if(snapshot.hasError)return Column(mainAxisSize:MainAxisSize.min,children:[Text(snapshot.error.toString()),TextButton(onPressed:_retry,child:const Text('Retry'))]);
         final items=snapshot.data??[];
