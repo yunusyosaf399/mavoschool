@@ -1,4 +1,8 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
+import '../data/school_tenant_scope.dart';
+import '../data/school_print_identity.dart';
+import '../data/admission_storage.dart';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../data/staff_attendance_print.dart';
@@ -10,11 +14,12 @@ import '../data/school_errors.dart';
 import 'analytics_period_selector.dart';
 
 class StaffAttendanceAnalyticsPage extends StatefulWidget {
-  const StaffAttendanceAnalyticsPage({super.key});
+  const StaffAttendanceAnalyticsPage({super.key,this.tenant});
+  final SchoolTenantScope? tenant;
   @override State<StaffAttendanceAnalyticsPage> createState()=>_StaffAttendanceAnalyticsPageState();
 }
 class _StaffAttendanceAnalyticsPageState extends State<StaffAttendanceAnalyticsPage>{
-  final _repo=StaffAttendanceAnalyticsRepository();
+  late final _repo=StaffAttendanceAnalyticsRepository(tenant:widget.tenant);
   final _account=FirebaseAuth.instance.currentUser?.uid;
   bool _printing=false;
   Future<void> _print(StaffAttendanceReport report,{String? staffId})async{
@@ -23,7 +28,18 @@ class _StaffAttendanceAnalyticsPageState extends State<StaffAttendanceAnalyticsP
     setState(()=>_printing=true);
     try{
       final printable=StaffAttendancePrintReport(report,period,role,staffId:staffId);
-      final bytes=await StaffAttendancePrint.build(printable);
+      final tenant=widget.tenant;
+      RegisteredPrintIdentity? branding;
+      Uint8List? logo;
+      if(tenant!=null){
+        final verified=await SchoolTenantScope.verifyOwner(schoolId:tenant.schoolId);
+        if(verified.uid!=tenant.uid)throw StateError('School session changed.');
+        branding=RegisteredPrintIdentity.fromData(await verified.registeredIdentity());
+        final storage=AdmissionStorage(tenant:verified);
+        try{logo=await storage.downloadSchoolLogoIfPresent();}finally{storage.close();}
+      }
+      if(!mounted||FirebaseAuth.instance.currentUser?.uid!=_account)return;
+      final bytes=await StaffAttendancePrint.build(printable,branding:branding,registeredLogo:logo);
       if(!mounted||FirebaseAuth.instance.currentUser?.uid!=_account)return;
       await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>SchoolPrintWizard(bytes:bytes,
         name:printable.title+' - '+(printable.individual?printable.people.single.name+' - ':'')+printable.period)));

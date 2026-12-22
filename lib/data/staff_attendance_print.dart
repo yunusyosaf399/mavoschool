@@ -53,8 +53,8 @@ abstract final class StaffAttendancePrint {
   static const _red=PdfColor.fromInt(0xffa92d32);
   static const _amber=PdfColor.fromInt(0xff9a5d14);
   static const _blue=PdfColor.fromInt(0xff496a9a);
-  static Future<Uint8List> build(StaffAttendancePrintReport report)async=>
-    compute(_render,(report:report,assets:await SchoolPrintAssets.standard()),debugLabel:'staff-attendance-report');
+  static Future<Uint8List> build(StaffAttendancePrintReport report,{RegisteredPrintIdentity? branding,Uint8List? registeredLogo})async=>
+    compute(_render,(report:report,assets:await SchoolPrintAssets.standard(),branding:branding,registeredLogo:registeredLogo),debugLabel:'staff-attendance-report');
 
   static pw.Widget _heading(String label)=>pw.Padding(padding:const pw.EdgeInsets.only(top:10,bottom:5),
     child:pw.Text(label,style:pw.TextStyle(fontSize:12,fontWeight:pw.FontWeight.bold,color:_navy)));
@@ -76,19 +76,19 @@ abstract final class StaffAttendancePrint {
       pw.Text(label,style:const pw.TextStyle(fontSize:8,color:PdfColors.grey700)),
       pw.SizedBox(height:3),pw.Text(value,style:pw.TextStyle(fontSize:16,fontWeight:pw.FontWeight.bold,color:color)),
     ])));
-  static Future<Uint8List> _render(({StaffAttendancePrintReport report,_PrintAssets assets}) input)async{
-    final r=input.report,a=input.assets,c=r.total;
-    final doc=pw.Document(title:r.title,author:SchoolPrintIdentity.name,
+  static Future<Uint8List> _render(({StaffAttendancePrintReport report,_PrintAssets assets,RegisteredPrintIdentity? branding,Uint8List? registeredLogo}) input)async{
+    final r=input.report,a=input.assets,c=r.total,branding=input.branding;
+    final doc=pw.Document(title:r.title,author:branding?.name??SchoolPrintIdentity.name,
       theme:pw.ThemeData.withFont(base:pw.Font.ttf(a.regular),bold:pw.Font.ttf(a.bold),fontFallback:[pw.Font.ttf(a.arabic)]));
-    final logo=pw.MemoryImage(a.icon.buffer.asUint8List(a.icon.offsetInBytes,a.icon.lengthInBytes));
+    final logo=branding==null?pw.MemoryImage(a.icon.buffer.asUint8List(a.icon.offsetInBytes,a.icon.lengthInBytes)):input.registeredLogo==null?null:pw.MemoryImage(input.registeredLogo!);
     doc.addPage(pw.MultiPage(pageFormat:PdfPageFormat.a4.landscape,margin:const pw.EdgeInsets.all(28),maxPages:1000,
       header:(_)=>pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
         pw.Row(children:[
-          pw.Image(logo,width:44,height:44),pw.SizedBox(width:10),
+          if(logo!=null)...[pw.Image(logo,width:44,height:44,fit:pw.BoxFit.contain),pw.SizedBox(width:10)],
           pw.Expanded(child:pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
-            pw.Text(SchoolPrintIdentity.name,style:pw.TextStyle(fontSize:18,fontWeight:pw.FontWeight.bold,color:_navy)),
-            pw.Text(SchoolPrintIdentity.address+' | '+SchoolPrintIdentity.phones,style:const pw.TextStyle(fontSize:9)),
-            pw.Text(SchoolPrintIdentity.email,style:const pw.TextStyle(fontSize:9)),
+            pw.Text(branding?.name??SchoolPrintIdentity.name,style:pw.TextStyle(fontSize:18,fontWeight:pw.FontWeight.bold,color:_navy)),
+            pw.Text(branding==null?SchoolPrintIdentity.address+' | '+SchoolPrintIdentity.phones:[branding.address,branding.phones].where((s)=>s.isNotEmpty).join(' | '),style:const pw.TextStyle(fontSize:9)),
+            pw.Text(branding?.email??SchoolPrintIdentity.email,style:const pw.TextStyle(fontSize:9)),
           ])),
           pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.end,children:[
             pw.Text(r.title,style:pw.TextStyle(fontSize:14,fontWeight:pw.FontWeight.bold,color:_navy)),

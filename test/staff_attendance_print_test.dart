@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:suffah_high_school/data/school_print_identity.dart';
 import 'package:suffah_high_school/data/analytics_period.dart';
 import 'package:suffah_high_school/data/staff_attendance_analytics.dart';
 import 'package:suffah_high_school/data/staff_attendance_print.dart';
@@ -24,6 +25,8 @@ void main(){
  test('branded individual and multipage full report PDFs generate',()async{
   final one=await StaffAttendancePrint.build(StaffAttendancePrintReport(report,period,'all',staffId:'a'));
   expect(one.take(4),[37,80,68,70]);
+  final tenant=await StaffAttendancePrint.build(StaffAttendancePrintReport(report,period,'all'),branding:const RegisteredPrintIdentity(name:'Example Academy',address:'School address'));
+  expect(tenant.take(4),[37,80,68,70]);
   final many=List.generate(85,(i)=>StaffAttendancePerson('staff-$i','Staff member $i with a longer name','EMP-$i','teacher',first.counts));
   final large=StaffAttendanceReport(many.fold(const StaffAttendanceCounts(),(n,p)=>n+p.counts),{},many);
   final bytes=await StaffAttendancePrint.build(StaffAttendancePrintReport(large,const AnalyticsPeriod(AnalyticsScope.all,2026,12),'teacher'));

@@ -8,6 +8,8 @@ class SchoolTenantScope {
   static const studentExitEnabled=bool.fromEnvironment('TENANT_STUDENT_EXIT_UI');
   static const certificateEnabled=bool.fromEnvironment('TENANT_CERTIFICATE_UI');
   static const attendanceEnabled=bool.fromEnvironment('TENANT_ATTENDANCE_UI');
+  static const staffAttendanceEnabled=bool.fromEnvironment('TENANT_STAFF_ATTENDANCE_UI');
+  static const teacherLeaveEnabled=bool.fromEnvironment('TENANT_TEACHER_LEAVE_UI');
   final String schoolId;
   final String uid;
   final FirebaseFirestore _db;

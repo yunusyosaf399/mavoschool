@@ -1,6 +1,7 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'analytics_period.dart';
 import 'school_admin_client.dart';
+import 'school_tenant_scope.dart';
 
 class StaffAttendanceCounts {
   const StaffAttendanceCounts({this.present=0,this.absent=0,this.late=0,this.leave=0});
@@ -35,10 +36,12 @@ class StaffAttendanceReport {
   }
 }
 class StaffAttendanceAnalyticsRepository {
+  StaffAttendanceAnalyticsRepository({this.tenant});
+  final SchoolTenantScope? tenant;
   final _client=SchoolAdminClient();
   Future<StaffAttendanceReport> load(AnalyticsPeriod period,String role)async{
     final account=FirebaseAuth.instance.currentUser?.uid;
-    if(account==null)throw StateError('Sign in again.');
+    if(account==null||(tenant!=null&&(tenant!.uid!=account||!SchoolTenantScope.staffAttendanceEnabled)))throw StateError('Sign in again.');
     var total=const StaffAttendanceCounts();
     final days=<String,StaffAttendanceCounts>{},staff=<String,StaffAttendancePerson>{};
     var cursor='';
@@ -46,7 +49,7 @@ class StaffAttendanceAnalyticsRepository {
       if(FirebaseAuth.instance.currentUser?.uid!=account)throw StateError('School account changed.');
       final result=await _client.request('staffAttendanceAnalytics',{
         'from':period.fromDay,'to':period.toDay,'role':role,'cursor':cursor,
-      });
+      },tenant?.schoolId);
       if(FirebaseAuth.instance.currentUser?.uid!=account)throw StateError('School account changed.');
       total=total+StaffAttendanceCounts.fromMap(Map<String,dynamic>.from(result['total'] as Map));
       for(final raw in result['days'] as List){

@@ -10,6 +10,8 @@ import 'student_documents_page.dart';
 import 'authorization_settings_page.dart';
 import 'tenant_branding_page.dart';
 import 'attendance_page.dart';
+import 'staff_attendance_page.dart';
+import 'teacher_leave_page.dart';
 
 class TenantSchoolHome extends StatefulWidget {
   const TenantSchoolHome({super.key, required this.user, this.schoolId, this.role = 'owner'});
@@ -43,6 +45,9 @@ class _TenantSchoolHomeState extends State<TenantSchoolHome> {
         final active = data['status'] == 'active';
         if(active && widget.role=='owner' && widget.schoolId!=null && const bool.fromEnvironment('TENANT_DIRECTORY_UI')) {
           return _OwnerDirectoryPilot(key:ValueKey('${widget.user.uid}:${school.id}'),schoolId:school.id,schoolName:(data['name']??'My school').toString());
+        }
+        if(active&&widget.role=='teacher'&&widget.schoolId!=null&&SchoolTenantScope.staffAttendanceEnabled&&SchoolTenantScope.teacherLeaveEnabled){
+          return TeacherLeavePage(key:ValueKey('${widget.user.uid}:${school.id}'),tenantSchoolId:school.id,accountUid:widget.user.uid,embedded:true);
         }
         return ListView(padding: const EdgeInsets.all(24), children: [
           Text((data['name'] ?? '').toString(), style: Theme.of(context).textTheme.headlineSmall),
@@ -90,7 +95,8 @@ class _OwnerDirectoryPilotState extends State<_OwnerDirectoryPilot> {
         ListTile(leading:const Icon(Icons.branding_watermark_outlined),title:const Text('School branding'),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>TenantBrandingPage(tenant:tenant)))),
         ListTile(leading:const Icon(Icons.draw_outlined),title:const Text('Authorized signatures & seals'),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>AuthorizationSettingsPage(tenant:tenant)))),
         if(SchoolTenantScope.attendanceEnabled)ListTile(leading:const Icon(Icons.fact_check_outlined),title:const Text('Attendance'),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>AttendancePage(role:'owner',tenant:tenant)))),
-        for(final name in [if(!SchoolTenantScope.attendanceEnabled)'Attendance','Fees','Examinations'])ListTile(leading:const Icon(Icons.lock_outline),title:Text(name),subtitle:const Text('Tenant integration pending')),
+        if(SchoolTenantScope.staffAttendanceEnabled)ListTile(leading:const Icon(Icons.badge_outlined),title:const Text('Staff attendance'),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>StaffAttendancePage(tenant:tenant)))),
+        for(final name in [if(!SchoolTenantScope.attendanceEnabled)'Attendance',if(!SchoolTenantScope.staffAttendanceEnabled)'Staff attendance','Fees','Examinations'])ListTile(leading:const Icon(Icons.lock_outline),title:Text(name),subtitle:const Text('Tenant integration pending')),
       ]))));
   });
 }

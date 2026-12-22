@@ -4,13 +4,13 @@ import '../data/school_errors.dart';
 import '../data/teacher_leave_repository.dart';
 
 class TeacherLeavePage extends StatefulWidget {
-  const TeacherLeavePage({super.key,this.staffId='',this.reviewer=false,this.initialDate,this.embedded=false});
+  const TeacherLeavePage({super.key,this.staffId='',this.reviewer=false,this.initialDate,this.embedded=false,this.tenantSchoolId,this.accountUid});
+  final String? tenantSchoolId,accountUid;
   final String staffId;final bool reviewer,embedded;final DateTime? initialDate;
   @override State<TeacherLeavePage> createState()=>_TeacherLeavePageState();
 }
 class _TeacherLeavePageState extends State<TeacherLeavePage>{
-  final _repo=SyllabusRepository();
-  late final _leave=TeacherLeaveRepository(_repo);
+  late final _leave=TeacherLeaveRepository(widget.tenantSchoolId==null?SyllabusRepository():null,tenantSchoolId:widget.tenantSchoolId,accountUid:widget.accountUid);
   late DateTime _date=widget.initialDate??TeacherLeaveRepository.schoolToday();
   List<SyllabusData> _rows=[];
   bool _busy=false,_ready=false;
@@ -62,7 +62,7 @@ class _TeacherLeavePageState extends State<TeacherLeavePage>{
     body:ListView(padding:const EdgeInsets.all(14),children:[
       Row(children:[Expanded(child:OutlinedButton.icon(onPressed:_busy?null:_chooseDate,icon:const Icon(Icons.calendar_today),label:Text(_key))),IconButton(tooltip:'Refresh staff leave',onPressed:_busy?null:()=>_run(_load),icon:const Icon(Icons.refresh))]),
       if(widget.reviewer)Wrap(spacing:8,children:[ChoiceChip(label:const Text('Pending · all dates'),selected:_pendingOnly,onSelected:_busy?null:(_){setState(()=>_pendingOnly=true);_run(_load);}),ChoiceChip(label:const Text('Selected date'),selected:!_pendingOnly,onSelected:_busy?null:(_){setState(()=>_pendingOnly=false);_run(_load);})]),
-      Text(widget.reviewer?'Review pending requests or select a school day. Approved leave is picked up by substitutions; review any existing cover assignments after approval.':'Request leave for a school day. Only you and authorized reviewers can read your reason. One request per date; the owner or principal makes the final decision.'),
+      Text(widget.reviewer?(widget.tenantSchoolId==null?'Review pending requests or select a school day. Approved leave is picked up by substitutions; review any existing cover assignments after approval.':'Review pending requests or select a school day. Approved leave can be applied in the daily staff attendance register; substitutions are not connected yet.'):'Request leave for a school day. Only you and authorized reviewers can read your reason. One request per date; the owner or principal makes the final decision.'),
       if(_busy)const LinearProgressIndicator(),
       if(_error!=null)Text(_error!,style:TextStyle(color:Theme.of(context).colorScheme.error)),
       if(_ready)...[
