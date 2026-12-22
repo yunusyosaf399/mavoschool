@@ -9,7 +9,7 @@ const date=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinit
 const text=(x,max,required=false)=>{if(typeof x!=='string'||x.length>max||required&&!x.trim())fail('Invalid classwork text');return x.trim();};
 const kinds=['homework','assignment','activity'];
 const ownerActions=['classworkCreate','classworkSaveScores','classworkReview'];
-const teacherActions=['classworkCreate','classworkSaveScores','classworkReview','classworkTeacherList','classworkTeacherRegister'];
+const teacherActions=['classworkCreate','classworkSaveScores','classworkReview','classworkTeacherList','classworkTeacherRegister','classworkTeacherAssignments','classworkTeacherTopics'];
 const parentActions=['classworkParentChildren','classworkParentList','classworkParentDetail','classworkParentSubmit'];
 async function rows(tx,q,n){const result=await tx.get(q.limit(n+1));if(result.docs.length>n)fail('Too many records; choose a smaller class or period.',409);return result.docs;}
 const samePlacement=(d,w)=>d?.status==='admitted'&&d.active===true&&d.classId===w.classId;
@@ -40,6 +40,24 @@ async function classworkAction(scope,b,role='owner'){
    if((await tx.get(ref)).data())fail('This classwork already exists. Open the existing record.',409);
    tx.create(ref,{kind:b.kind,title,instructions,subjectId:a.subjectId,syllabusCoverage:coverage,dueDate:b.dueDate,assignmentId:b.assignmentId,staffId:a.staffId,teacherUid:scope.uid,classId:a.classId,className:a.className,subject:a.subject,active:true,createdAt:now,updatedAt:now});
    return {id:key};
+  }
+  if(b.action==='classworkTeacherAssignments'){
+   const found=await rows(tx,school.collection('teacher_assignments').where('staffId','==',actor.staffId),1000),items=[];
+   for(const r of found){
+    if(r.data().active!==true)continue;
+    try{const a=await assignment(tx,school,r.id,actor);items.push({id:r.id,staffId:a.staffId,classId:a.classId,className:a.className,subjectId:a.subjectId,subject:a.subject,active:true});}
+    catch(e){if(!(e instanceof TenantAccessError))throw e;}
+   }
+   return {items};
+  }
+  if(b.action==='classworkTeacherTopics'){
+   const a=await assignment(tx,school,b.assignmentId,actor);
+   if(!date(b.date))fail('Choose a valid date');
+   const years=(await rows(tx,school.collection('academic_years'),100)).filter(r=>r.data().start<=b.date&&r.data().end>=b.date);
+   if(years.length!==1)fail('No unique academic year contains this date',409);
+   const y=years[0],plan=(await tx.get(school.collection('syllabus_classes').doc(a.classId).collection('years').doc(y.id).collection('plans').doc(a.subjectId))).data();
+   if(plan?.published!==true||!Array.isArray(plan.topics)||plan.topics.length>100)fail('No published syllabus for this subject and year',409);
+   return {year: y.data().title,topics:plan.topics};
   }
   if(b.action==='classworkTeacherList'){
    const found=await rows(tx,work.where('staffId','==',actor.staffId),1000);
@@ -86,7 +104,7 @@ async function classworkAction(scope,b,role='owner'){
   }
   if(b.action==='classworkTeacherRegister'){
    const [roster,marks,settings,submitted]=await Promise.all([rows(tx,students.where('classId','==',w.classId),1000),rows(tx,scores,1000),tx.get(config),rows(tx,submissions,1000)]);
-   return {work:publicWork(w),roster:roster.filter(r=>samePlacement(r.data(),w)).map(r=>({id:r.id,fullName:r.data().fullName??'',rollNo:r.data().rollNo??''})),scores:Object.fromEntries(marks.map(r=>[r.id,{score:r.data().score,maximum:r.data().maximum}])),configured:!!settings.data(),maximum:settings.data()?.maximum??null,submissions:submitted.map(r=>({id:r.id,status:r.data().status,answer:r.data().answer,feedback:r.data().feedback??''}))};
+   return {work:publicWork(w),roster:roster.filter(r=>samePlacement(r.data(),w)).map(r=>({id:r.id,fullName:r.data().fullName??'',rollNo:r.data().rollNo??'',admissionNo:r.data().admissionNo??r.id,guardianName:r.data().guardianName??''})),scores:Object.fromEntries(marks.map(r=>[r.id,{score:r.data().score,maximum:r.data().maximum}])),configured:!!settings.data(),maximum:settings.data()?.maximum??null,submissions:submitted.map(r=>({id:r.id,status:r.data().status,answer:r.data().answer,feedback:r.data().feedback??''}))};
   }
   if(w.active!==true)fail('Classwork is archived',409);
   if(b.action==='classworkReview'){

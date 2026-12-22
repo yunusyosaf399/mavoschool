@@ -71,9 +71,15 @@ test('teacher permissions and current assignment are verified; owner route gated
  const f=await setupWork(),teacher=await f.member('teacher','teacher','teacher@example.test',{staffId:f.teacher},'teacher_classwork');
  const self=(action,v={})=>classworkAction(teacher,{action,workId:f.id,...v},'teacher');
  assert.equal((await self('classworkTeacherList')).items.length,1);
+ assert.equal((await self('classworkTeacherAssignments')).items.length,1);
+ f.seed('academic_years/y',{title:'2026–2027',start:'2026-01-01',end:'2027-01-01'});
+ f.seed('syllabus_classes/c/years/y/plans/math',{published:true,topics:[{id:'one',topic:'Addition'}]});
+ assert.equal((await self('classworkTeacherTopics',{assignmentId:'a',date:'2026-12-22'})).topics[0].id,'one');
  assert.equal((await self('classworkTeacherRegister')).roster.length,2);
  f.seed('teacher_assignments/a',{...f.get('teacher_assignments/a'),active:false});
  assert.equal((await self('classworkTeacherList')).items.length,0);
+ assert.equal((await self('classworkTeacherAssignments')).items.length,0);
+ await assert.rejects(self('classworkTeacherTopics',{assignmentId:'a',date:'2026-12-22'}),{status:403});
  await assert.rejects(self('classworkSaveScores',{maximum:10,scores:{[f.student]:5}}),{status:403});
  await assert.rejects(directoryAction(f.scope,{action:'classworkCreate'},()=>null),{status:403});
 });
