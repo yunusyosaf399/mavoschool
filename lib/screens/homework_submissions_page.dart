@@ -1,16 +1,18 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import '../data/school_tenant_scope.dart';
 import 'package:flutter/material.dart';
 import '../data/homework_submission_repository.dart';
 import '../data/school_errors.dart';
 import '../data/attendance_repository.dart';
 
 class ParentHomeworkSubmissionPage extends StatefulWidget{
-  const ParentHomeworkSubmissionPage({super.key,required this.workId,required this.studentId,required this.work});
+  const ParentHomeworkSubmissionPage({super.key,required this.workId,required this.studentId,required this.work,this.memberSchoolId,this.accountUid});
+  final String? memberSchoolId,accountUid;
   final String workId,studentId;final Map<String,dynamic> work;
   @override State<ParentHomeworkSubmissionPage> createState()=>_ParentHomeworkSubmissionPageState();
 }
 class _ParentHomeworkSubmissionPageState extends State<ParentHomeworkSubmissionPage>{
-  final _repo=HomeworkSubmissionRepository();
+  late final _repo=HomeworkSubmissionRepository(memberSchoolId:widget.memberSchoolId,accountUid:widget.accountUid);
   final _answer=TextEditingController();
   Map<String,dynamic>? _saved,_grade;
   bool _busy=false,_ready=false;
@@ -73,12 +75,13 @@ class _ParentHomeworkSubmissionPageState extends State<ParentHomeworkSubmissionP
 }
 
 class TeacherHomeworkSubmissionsPage extends StatefulWidget{
-  const TeacherHomeworkSubmissionsPage({super.key,required this.workId,required this.work});
+  const TeacherHomeworkSubmissionsPage({super.key,required this.workId,required this.work,this.tenant});
+  final SchoolTenantScope? tenant;
   final String workId;final Map<String,dynamic> work;
   @override State<TeacherHomeworkSubmissionsPage> createState()=>_TeacherHomeworkSubmissionsPageState();
 }
 class _TeacherHomeworkSubmissionsPageState extends State<TeacherHomeworkSubmissionsPage>{
-  final _repo=HomeworkSubmissionRepository();
+  late final _repo=HomeworkSubmissionRepository(tenant:widget.tenant);
   List<QueryDocumentSnapshot<Map<String,dynamic>>> _rows=[];
   Map<String,String> _names={};
   bool _busy=false;String? _error;
@@ -90,8 +93,8 @@ class _TeacherHomeworkSubmissionsPageState extends State<TeacherHomeworkSubmissi
       final rows=await _repo.list(widget.workId);
       Map<String,String> names={};
       try{
-        final roster=await AttendanceRepository().loadSafeRoster(widget.work['classId'] as String,preferLocal:false);
-        names={for(final s in roster)s.id:s.listName};
+        if(widget.tenant!=null){final docs=await widget.tenant!.collection('students').where('classId',isEqualTo:widget.work['classId']).get(const GetOptions(source:Source.server));names={for(final d in docs.docs)d.id:(d.data()['fullName']??d.id).toString()};}
+        else{final roster=await AttendanceRepository().loadSafeRoster(widget.work['classId'] as String,preferLocal:false);names={for(final s in roster)s.id:s.listName};}
       }catch(_){/* Submission access is independent; keep verified IDs. */}
       if(mounted)setState((){
         _rows=rows..sort((a,b)=>(a.data()['status'] as String).compareTo(b.data()['status'] as String));

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../data/school_tenant_scope.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../data/class_subject_repository.dart';
@@ -11,7 +12,8 @@ import '../data/syllabus_repository.dart';
 
 class ExamCreationWizard extends StatefulWidget {
   const ExamCreationWizard({super.key, required this.role, required this.assignments,
-    this.teacherNames = const {}, this.classSubjects = const {}, this.classNames = const {}, this.initialKind = 'term', this.initialDateRange, this.activeCycle, this.initialDraft, this.initialTerm, this.initialYear});
+    this.teacherNames = const {}, this.classSubjects = const {}, this.classNames = const {}, this.initialKind = 'term', this.initialDateRange, this.activeCycle, this.initialDraft, this.initialTerm, this.initialYear,this.tenant});
+  final SchoolTenantScope? tenant;
   final String role;
   final List<TeacherAssignment> assignments;
   final Map<String, String> teacherNames;
@@ -49,7 +51,7 @@ class _ExamCreationWizardState extends State<ExamCreationWizard> {
   int _step = 0;
   bool _saving = false;
   String? _error;
-  bool get _assignment => _kind == 'assignment';
+  bool get _assignment => ['assignment','homework','activity'].contains(_kind);
   bool get _formal => _kind == 'term';
   Timestamp? _draftUpdate;
   final _pendingDates=<String>{};
@@ -326,7 +328,7 @@ class _ExamCreationWizardState extends State<ExamCreationWizard> {
     final messages=<String>[];
     final suggested=<ExamPaperDraft,String>{};
     try{
-      final repo=SyllabusRepository();
+      final repo=SyllabusRepository(tenant:widget.tenant);
       for(final paper in papers.where((p)=>p.syllabusCoverage.isEmpty&&p.assignment.active)){
         try{
           final result=await repo.assessmentTopics(paper.assignment,paper.date);
@@ -351,7 +353,7 @@ class _ExamCreationWizardState extends State<ExamCreationWizard> {
 
   Future<void> _chooseCoverage(int index) async {
     final paper=_papers[index];
-    final value=await pickSyllabusCoverage(context,paper.assignment,paper.date);
+    final value=await pickSyllabusCoverage(context,paper.assignment,paper.date,tenant:widget.tenant);
     if(value!=null&&mounted&&!_saving&&_papers.contains(paper)){
       setState(()=>_papers[_papers.indexOf(paper)]=paper.copyWith(syllabusCoverage:value));
     }
@@ -363,10 +365,11 @@ class _ExamCreationWizardState extends State<ExamCreationWizard> {
     if(validation!=null) { setState(()=>_error=validation); return; }
     setState(() { _saving = true; _error = null; });
     try {
-      final repo = ExaminationRepository();
+      if(widget.tenant!=null&&!_assignment)throw StateError('Formal examinations and class tests are not connected yet.');
+      final repo = ExaminationRepository(tenant:widget.tenant);
       if (_assignment) {
         await repo.createAssignment(assignment: _papers.single.assignment,
-          title: _title.text, instructions: _instructions.text, dueDate: _start, syllabusCoverage:_papers.single.syllabusCoverage,role:widget.role);
+          title: _title.text, instructions: _instructions.text, dueDate: _start, syllabusCoverage:_papers.single.syllabusCoverage,role:widget.role,kind:_kind);
       } else {
         if(_formal&&(_draftUpdate!=null||_sheets.isNotEmpty))await _persistDraft(repo);
         await repo.publishSchedule(role: widget.role, kind: _kind,
@@ -397,11 +400,12 @@ class _ExamCreationWizardState extends State<ExamCreationWizard> {
       initialValue: _kind, isExpanded: true,
       decoration: const InputDecoration(labelText: 'Assessment type'),
       items: [
-        if (canScheduleFormalExams(widget.role))
+        if (widget.tenant==null&&canScheduleFormalExams(widget.role))
           const DropdownMenuItem(value: 'term', child: Text('Term Examination')),
-        const DropdownMenuItem(value: 'test', child: Text('Classwise Test')),
+        if(widget.tenant==null)const DropdownMenuItem(value: 'test', child: Text('Classwise Test')),
         if (canManageExamCentre(widget.role))
           const DropdownMenuItem(value: 'assignment', child: Text('Class Assignment')),
+        if(widget.tenant!=null)...[const DropdownMenuItem(value:'homework',child:Text('Homework')),const DropdownMenuItem(value:'activity',child:Text('Class Activity'))],
       ],
       onChanged: _fixedTerm ? null : (v) {
         if (v != null) setState(() {
@@ -516,7 +520,7 @@ class _ExamCreationWizardState extends State<ExamCreationWizard> {
     if(_saving||widget.activeCycle!=null)return;
     setState((){_saving=true;_error=null;});
     try{
-      final repo=SyllabusRepository();
+      final repo=SyllabusRepository(tenant:widget.tenant);
       final years=(await repo.list(repo.years)).where((y){
         final data=y.data();
         return academicSessionStart(syllabusText(data['title']))==_academicYear&&

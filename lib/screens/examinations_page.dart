@@ -1,4 +1,5 @@
 import '../data/school_sync_session.dart';
+import '../data/school_tenant_scope.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
@@ -24,7 +25,8 @@ import '../data/exam_paper.dart';
 import '../data/assessment_marks_status.dart';
 
 class ExaminationsPage extends StatefulWidget {
-  const ExaminationsPage({super.key, required this.role,this.initialFilter='term',this.openCreate=false,this.initialTerm,this.initialYear,this.initialDateRange});
+  const ExaminationsPage({super.key, required this.role,this.initialFilter='term',this.openCreate=false,this.initialTerm,this.initialYear,this.initialDateRange,this.tenant});
+  final SchoolTenantScope? tenant;
   final String initialFilter;
   final bool openCreate;
   final String? initialTerm;
@@ -36,15 +38,21 @@ class ExaminationsPage extends StatefulWidget {
 }
 
 class _ExaminationsPageState extends State<ExaminationsPage> with SingleTickerProviderStateMixin {
-  late final _repo = ExaminationRepository();
+  late final _repo = ExaminationRepository(tenant:widget.tenant);
   late final _db = _repo.db;
   // Retained tabs remain mounted simultaneously. Each StreamBuilder needs
   // its own subscription, even though the synchronization service shares the
   // underlying Firestore listener and immediately replays verified records.
   final _tabStreams=<String,Stream<List<QueryDocumentSnapshot<Map<String,dynamic>>>>>{};
   Stream<List<QueryDocumentSnapshot<Map<String,dynamic>>>> _recordsForTab(String filter)=>
-    _tabStreams.putIfAbsent(filter,()=>SchoolSyncSession.instance.watchReadOnly(
-      _db.collection(filter=='assignment'||filter=='homework'?'classwork':'examinations')));
+    _tabStreams.putIfAbsent(filter,(){
+      final tenant=widget.tenant;
+      if(tenant!=null){
+        if(!['assignment','homework','activity'].contains(filter))throw StateError('Examination module not connected yet.');
+        return tenant.collection('classwork').where('kind',isEqualTo:filter).snapshots(includeMetadataChanges:true).where((s)=>!s.metadata.isFromCache&&!s.metadata.hasPendingWrites&&FirebaseAuth.instance.currentUser?.uid==tenant.uid).map((s)=>s.docs);
+      }
+      return SchoolSyncSession.instance.watchReadOnly(_db.collection(filter=='assignment'||filter=='homework'?'classwork':'examinations'));
+    });
   // One aggregate count per visible assessment per refresh, shared between
   // collapsed cards and expanded details. Never fetch full mark documents.
   final _markCounts=<String,Future<int>>{};
@@ -87,8 +95,8 @@ class _ExaminationsPageState extends State<ExaminationsPage> with SingleTickerPr
     });
   }
   bool _busy = false;
-  late String _filter = const ['term','test','assignment','homework','dmc','policy','paper','marks_sheet','exam_attendance','roll_slips'].contains(widget.initialFilter) && (widget.initialFilter!='paper'||canCreateExamPaper(widget.role))?widget.initialFilter:'term';
-  late final _tabItems=[
+  late String _filter = widget.tenant!=null?(['assignment','homework','activity'].contains(widget.initialFilter)?widget.initialFilter:'assignment'):const ['term','test','assignment','homework','dmc','policy','paper','marks_sheet','exam_attendance','roll_slips'].contains(widget.initialFilter) && (widget.initialFilter!='paper'||canCreateExamPaper(widget.role))?widget.initialFilter:'term';
+  late final _tabItems=widget.tenant!=null?const [('assignment','Assignments'),('homework','Homework'),('activity','Activities')]:[
     for(final item in const [('term','Term Exams'),('test','Class Tests'),('assignment','Assignments'),('homework','Homework'),('dmc','DMC'),('policy','Grade Policy'),('paper','Create Paper'),('marks_sheet','Marks Sheet'),('exam_attendance','Exam Attendance'),('roll_slips','Roll No. Slips')])
       if(item.$1!='paper'||canCreateExamPaper(widget.role))item,
   ];
@@ -149,6 +157,25 @@ class _ExaminationsPageState extends State<ExaminationsPage> with SingleTickerPr
     final filter=_filter;
     setState(() => _busy = true);
     try {
+      if(widget.tenant!=null){
+        final tenant=widget.tenant!;
+        if(!SchoolTenantScope.classworkEnabled||widget.role!='owner'||FirebaseAuth.instance.currentUser?.uid!=tenant.uid)throw StateError('Classwork access unavailable.');
+        final assignmentDocs=await tenant.collection('teacher_assignments').get(const GetOptions(source:Source.server));
+        final classDocs=await tenant.collection('classes').get(const GetOptions(source:Source.server));
+        final staffDocs=await tenant.collection('staff').get(const GetOptions(source:Source.server));
+        final classes=classDocs.docs.map(SchoolClass.fromSnapshot).where((c)=>c.active).toList();
+        final classNames={for(final c in classes)c.id:c.label};
+        final names={for(final d in staffDocs.docs)if(d.data()['active']==true&&d.data()['roleType']=='teacher')d.id:(d.data()['fullName']??d.id).toString()};
+        final catalog=<String,List<ClassSubject>>{};
+        await Future.wait(classes.map((c)async{final docs=await tenant.collection('classes').doc(c.id).collection('subjects').get(const GetOptions(source:Source.server));catalog[c.id]=docs.docs.map(ClassSubject.fromSnapshot).where((s)=>s.active).toList();}));
+        final assignments=assignmentDocs.docs.map(TeacherAssignment.fromSnapshot).where((a)=>a.active&&names.containsKey(a.staffId)&&classNames.containsKey(a.classId)&&(catalog[a.classId]?.any((s)=>s.id==a.subjectId)??false)).toList();
+        if(assignments.isEmpty)throw StateError('Create an active class subject and teacher assignment first.');
+        if(!mounted||FirebaseAuth.instance.currentUser?.uid!=tenant.uid)return;
+        setState(()=>_busy=false);
+        final saved=await Navigator.of(context).push<bool>(MaterialPageRoute(builder:(_)=>ExamCreationWizard(role:widget.role,assignments:assignments,teacherNames:names,classNames:classNames,classSubjects:catalog,initialKind:filter,tenant:tenant)));
+        if(saved==true&&mounted)_message('Classwork published.');
+        return;
+      }
       if(filter=='term' && !canScheduleFormalExams(widget.role)) {_message('Only the owner or principal can create formal examinations.');return;}
       final cycle = filter == 'term' ? await _repo.loadActiveTerm() : null;
       final presetId=widget.initialTerm!=null&&widget.initialYear!=null?termCycleId(widget.initialYear!,widget.initialTerm!):null;
@@ -422,7 +449,7 @@ class _ExaminationsPageState extends State<ExaminationsPage> with SingleTickerPr
             leading: const Icon(Icons.assignment_outlined),
             title: Text((d['title'] ?? 'Classwork').toString()),
             subtitle: Column(crossAxisAlignment:CrossAxisAlignment.start,mainAxisSize:MainAxisSize.min,children:[Text('${d['className'] ?? d['classId']} • ${d['subject']} • Due ${d['dueDate']}'),if(_showMarkStatus)_markStatus(doc,classwork:true)]),
-            children: [Padding(padding: const EdgeInsets.all(14), child: Text((d['instructions'] ?? '').toString())),OutlinedButton.icon(onPressed:()async{await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>ClassworkScoresPage(workId:doc.id,work:d,role:widget.role)));if(_showMarkStatus)_invalidateMarkStatus(doc.reference,'grade_scores');},icon:const Icon(Icons.fact_check_outlined),label:const Text('Record / view student marks'))],
+            children: [Padding(padding: const EdgeInsets.all(14), child: Text((d['instructions'] ?? '').toString())),OutlinedButton.icon(onPressed:()async{await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>ClassworkScoresPage(workId:doc.id,work:d,role:widget.role,tenant:widget.tenant)));if(_showMarkStatus)_invalidateMarkStatus(doc.reference,'grade_scores');},icon:const Icon(Icons.fact_check_outlined),label:const Text('Record / view student marks'))],
           ));
         });
     });
@@ -431,11 +458,11 @@ class _ExaminationsPageState extends State<ExaminationsPage> with SingleTickerPr
   Widget build(BuildContext context) {
     if (!canManageExamCentre(widget.role)) return const Scaffold(body: Center(child: Text('Access denied.')));
     return Scaffold(
-      appBar: AppBar(title: const Text('Examinations'),
+      appBar: AppBar(title: Text(widget.tenant==null?'Examinations':'Classwork & homework'),
         actions: [
           IconButton(tooltip:'Previous examination tab',onPressed:_busy||_tabs.index==0?null:()=>_changeTab(_tabs.index-1),icon:const Icon(Icons.chevron_left)),
           IconButton(tooltip:'Next examination tab',onPressed:_busy||_tabs.index==_tabs.length-1?null:()=>_changeTab(_tabs.index+1),icon:const Icon(Icons.chevron_right)),
-          if (_admissionsAdmin) IconButton(tooltip: 'Sync student rosters & teachers', onPressed: _busy ? null : _sync,
+          if (widget.tenant==null&&_admissionsAdmin) IconButton(tooltip: 'Sync student rosters & teachers', onPressed: _busy ? null : _sync,
             icon: const Icon(Icons.sync)),
           if(widget.role=='examiner')IconButton(tooltip:'Global search',onPressed:_busy?null:_searchExamTabs,icon:const Icon(Icons.search)),
           if (widget.role == 'examiner') IconButton(tooltip: 'Sign out',
@@ -443,7 +470,7 @@ class _ExaminationsPageState extends State<ExaminationsPage> with SingleTickerPr
         ],
         bottom:TabBar(controller:_tabs,isScrollable:true,tabAlignment:TabAlignment.start,
           tabs:[for(final item in _tabItems)Tab(text:item.$2)])),
-      floatingActionButton: ['homework','dmc','policy','paper','marks_sheet','exam_attendance','roll_slips'].contains(_filter) || (_filter=='term' && !canScheduleFormalExams(widget.role)) ? null : FloatingActionButton.extended(
+      floatingActionButton: (widget.tenant==null&&['homework','dmc','policy','paper','marks_sheet','exam_attendance','roll_slips'].contains(_filter) || (_filter=='term' && !canScheduleFormalExams(widget.role))) ? null : FloatingActionButton.extended(
         onPressed: _busy ? null : () => _create(), icon: const Icon(Icons.add), label: const Text('Create assessment')),
       body: SafeArea(child: Column(children:[
         if(_busy)const LinearProgressIndicator(),
@@ -456,6 +483,7 @@ class _ExaminationsPageState extends State<ExaminationsPage> with SingleTickerPr
     );
   }
   Widget _tabContent(String filter){
+    if(widget.tenant!=null)return Column(children:[Align(alignment:Alignment.centerRight,child:TextButton.icon(onPressed:_refreshMarkStatus,icon:const Icon(Icons.refresh),label:const Text('Refresh marks status'))),Expanded(child:_workList(filter))]);
     if(filter=='marks_sheet')return ExamDocumentsPanel(key:const ValueKey('marks-sheet'),role:widget.role,kind:ExamDocumentKind.marks);
     if(filter=='exam_attendance')return ExamDocumentsPanel(key:const ValueKey('exam-attendance'),role:widget.role,kind:ExamDocumentKind.attendance);
     if(filter=='roll_slips')return ExamDocumentsPanel(key:const ValueKey('roll-slips'),role:widget.role,kind:ExamDocumentKind.slips);

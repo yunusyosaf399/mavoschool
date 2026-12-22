@@ -1,18 +1,20 @@
 import 'package:flutter/material.dart';
+import '../data/school_tenant_scope.dart';
 import '../data/syllabus_repository.dart';
 import '../data/staff_repository.dart';
 import '../data/school_errors.dart';
 
-Future<String?> pickSyllabusCoverage(BuildContext context,TeacherAssignment assignment,DateTime date) =>
-  showDialog<String>(context:context,builder:(_)=>_CoverageDialog(assignment:assignment,date:date));
+Future<String?> pickSyllabusCoverage(BuildContext context,TeacherAssignment assignment,DateTime date,{SchoolTenantScope? tenant}) =>
+  showDialog<String>(context:context,builder:(_)=>_CoverageDialog(assignment:assignment,date:date,tenant:tenant));
 
 class _CoverageDialog extends StatefulWidget{
-  const _CoverageDialog({required this.assignment,required this.date});
+  const _CoverageDialog({required this.assignment,required this.date,this.tenant});
+  final SchoolTenantScope? tenant;
   final TeacherAssignment assignment;final DateTime date;
   @override State<_CoverageDialog> createState()=>_CoverageDialogState();
 }
 class _CoverageDialogState extends State<_CoverageDialog>{
-  final repo=SyllabusRepository();
+  late final repo=SyllabusRepository(tenant:widget.tenant);
   late final future=_load();
   List<SyllabusData> topics=[];final selected=<String>{};
   String yearTitle='';

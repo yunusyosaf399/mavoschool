@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import '../data/school_tenant_scope.dart';
+import '../data/school_admin_client.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../data/school_repository.dart';
@@ -12,7 +14,8 @@ import 'school_upload_queue_page.dart';
 import 'homework_submissions_page.dart';
 
 class ClassworkScoresPage extends StatefulWidget{
-  const ClassworkScoresPage({super.key,required this.workId,required this.work,required this.role});
+  const ClassworkScoresPage({super.key,required this.workId,required this.work,required this.role,this.tenant});
+  final SchoolTenantScope? tenant;
   final String workId,role;final Map<String,dynamic> work;
   @override State<ClassworkScoresPage> createState()=>_ClassworkScoresPageState();
 }
@@ -23,18 +26,19 @@ class _ClassworkScoresPageState extends State<ClassworkScoresPage>{
   final _saved=<String,Map<String,dynamic>>{};
   final _queued=<String,Map<String,dynamic>>{};
   int _blocked=0;
-  bool get _offlineTeacher=>widget.role=='teacher'&&OfflineAttendance.supported;
+  bool get _offlineTeacher=>widget.tenant==null&&widget.role=='teacher'&&OfflineAttendance.supported;
   List<StudentRecord> _roster=[];
   bool _loading=true,_saving=false,_configured=false;
   String? _error;
   String get _classId=>gradeText(widget.work['classId']);
-  CollectionReference<Map<String,dynamic>> get _scores=>_db.collection('classwork').doc(widget.workId).collection('grade_scores');
+  CollectionReference<Map<String,dynamic>> _collection(String name)=>widget.tenant?.collection(name)??_db.collection(name);
+  CollectionReference<Map<String,dynamic>> get _scores=>_collection('classwork').doc(widget.workId).collection('grade_scores');
   @override void initState(){super.initState();_load();}
   Future<void> _load()async{
     try{
       const server=GetOptions(source:Source.server);
       final account=FirebaseAuth.instance.currentUser?.uid;
-      if(account==null)throw StateError('Sign in again.');
+      if(account==null||widget.tenant!=null&&account!=widget.tenant!.uid)throw StateError('Sign in again.');
       final List<StudentRecord> roster;
       final Map<String,dynamic> register;
       final jobs=<Map<String,dynamic>>[];
@@ -43,11 +47,11 @@ class _ClassworkScoresPageState extends State<ClassworkScoresPage>{
         register=await OfflineAttendance.academicRegister('classwork',widget.workId,accountUid:account);
         jobs.addAll(await OfflineAttendance.academicPending('classwork',widget.workId));
       }else{
-        final rows=await _db.collection('class_rosters').doc(_classId).collection('students').where('active',isEqualTo:true).limit(1001).get(server);
+        final rows=await (widget.tenant==null?_db.collection('class_rosters').doc(_classId).collection('students'):_collection('students').where('classId',isEqualTo:_classId)).where('active',isEqualTo:true).limit(1001).get(server);
         final scores=await _scores.limit(1001).get(server);
-        final config=await _db.collection('classwork').doc(widget.workId).collection('grade_settings').doc('current').get(server);
+        final config=await _collection('classwork').doc(widget.workId).collection('grade_settings').doc('current').get(server);
         if(rows.docs.length>1000||scores.docs.length>1000)throw StateError('Roster exceeds safe class limit.');
-        roster=rows.docs.map(StudentRecord.fromSnapshot).toList();
+        roster=rows.docs.map(StudentRecord.fromSnapshot).where((s)=>widget.tenant==null||s.status=='admitted').toList();
         register={'scores':{for(final d in scores.docs)d.id:d.data()},
           'configured':config.exists,'maximum':config.data()?['maximum']};
       }
@@ -95,6 +99,15 @@ class _ClassworkScoresPageState extends State<ClassworkScoresPage>{
     setState((){_saving=true;_error=null;});
     try{
       final uid=FirebaseAuth.instance.currentUser!.uid;
+      if(widget.tenant!=null){
+        if(uid!=widget.tenant!.uid||!SchoolTenantScope.classworkEnabled)throw StateError('School classwork access unavailable.');
+        final entries=pending.entries.toList();
+        for(var i=0;i<entries.length;i+=200){
+          if(FirebaseAuth.instance.currentUser?.uid!=uid)throw StateError('School session changed.');
+          await SchoolAdminClient().request('classworkSaveScores',{'workId':widget.workId,'maximum':max,'scores':Map<String,double>.fromEntries(entries.skip(i).take(200))},widget.tenant!.schoolId);
+        }
+        await _load();return;
+      }
       if(_offlineTeacher){
         await OfflineAttendance.enqueueAcademic('classwork',widget.workId,_classId,max,pending);
         if(!mounted)return;
@@ -106,7 +119,7 @@ class _ClassworkScoresPageState extends State<ClassworkScoresPage>{
           'New marks saved on device. They will upload automatically when connected.')));
         return;
       }
-      final config=_db.collection('classwork').doc(widget.workId).collection('grade_settings').doc('current');
+      final config=_collection('classwork').doc(widget.workId).collection('grade_settings').doc('current');
       await _db.runTransaction((tx)async{final old=await tx.get(config);if(old.exists){if(old.data()?['maximum']!=max)throw StateError('Maximum marks changed. Refresh.');}else{tx.set(config,{'maximum':max,'recordedBy':uid,'recordedAt':FieldValue.serverTimestamp()});}});
       for(final e in pending.entries){
         final ref=_scores.doc(e.key);
@@ -123,7 +136,7 @@ class _ClassworkScoresPageState extends State<ClassworkScoresPage>{
   @override void dispose(){_maximum.dispose();for(final c in _fields.values)c.dispose();super.dispose();}
   @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Activity marks'),actions:[
       if(['homework','assignment'].contains(widget.work['kind']))IconButton(tooltip:'Homework submissions',icon:const Icon(Icons.assignment_turned_in_outlined),
-        onPressed:_saving?null:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>TeacherHomeworkSubmissionsPage(workId:widget.workId,work:widget.work)))),
+        onPressed:_saving?null:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>TeacherHomeworkSubmissionsPage(workId:widget.workId,work:widget.work,tenant:widget.tenant)))),
       if(widget.role=='teacher')IconButton(tooltip:'Change requests',icon:const Icon(Icons.fact_check_outlined),onPressed:_saving?null:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>const ChangeRequestsPage(role:'teacher')))),
       IconButton(onPressed:_saving?null:(){setState(()=>_loading=true);_load();},icon:const Icon(Icons.refresh),tooltip:'Refresh')]),
     body:_loading?const Center(child:CircularProgressIndicator()):Column(children:[
@@ -137,7 +150,7 @@ class _ClassworkScoresPageState extends State<ClassworkScoresPage>{
           Text(_blocked>0?'$_blocked mark(s) need school review. Refresh to check upload status.':'${_queued.length} mark(s) saved locally, awaiting confirmation. Refresh to check status.'),
           TextButton.icon(onPressed:_saving?null:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>const SchoolUploadQueuePage())),icon:const Icon(Icons.cloud_sync_outlined),label:const Text('Review offline uploads')),
         ],
-        for(final s in _roster)ListTile(dense:true,leading:StudentAvatar(studentId:s.id,name:s.fullName),title:Text(s.listName),subtitle:Column(crossAxisAlignment:CrossAxisAlignment.start,mainAxisSize:MainAxisSize.min,children:[
+        for(final s in _roster)ListTile(dense:true,leading:StudentAvatar(studentId:s.id,name:s.fullName,photoPath:s.photoPath,tenant:widget.tenant),title:Text(s.listName),subtitle:Column(crossAxisAlignment:CrossAxisAlignment.start,mainAxisSize:MainAxisSize.min,children:[
           Text(s.id+' · '+s.rollNo),
           if(widget.role=='teacher'&&(_saved.containsKey(s.id)||_queued.containsKey(s.id)))
             TextButton.icon(onPressed:_saving?null:()=>_requestScore(s.id),icon:const Icon(Icons.edit_note,size:18),

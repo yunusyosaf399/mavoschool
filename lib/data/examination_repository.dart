@@ -1,4 +1,6 @@
 import 'parent_portal_repository.dart';
+import 'school_tenant_scope.dart';
+import 'school_admin_client.dart';
 import 'dart:math';
 import 'dart:convert';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -212,10 +214,12 @@ bool termReadyToClose(Map<String,dynamic> cycle) {
 }
 
 class ExaminationRepository {
-  ExaminationRepository({FirebaseFirestore? firestore, FirebaseAuth? auth})
-      : db = firestore ?? FirebaseFirestore.instance,
+  ExaminationRepository({FirebaseFirestore? firestore, FirebaseAuth? auth,this.tenant})
+      : _db = firestore ?? FirebaseFirestore.instance,
         _auth = auth ?? FirebaseAuth.instance;
-  final FirebaseFirestore db;
+  final FirebaseFirestore _db;
+  final SchoolTenantScope? tenant;
+  FirebaseFirestore get db=>tenant==null?_db:throw StateError('Legacy examination database unavailable for registered schools.');
   final FirebaseAuth _auth;
   bool parentSyncPending=false;
   Future<void> syncParentPaper(String id)async{
@@ -550,6 +554,12 @@ class ExaminationRepository {
     if (user == null) throw StateError('Sign in again.');
     if (title.trim().isEmpty || title.trim().length > 100) throw ArgumentError('Enter an assignment title.');
     if(!['assignment','homework','activity'].contains(kind))throw ArgumentError('Invalid classwork type.');
+    if(tenant!=null){
+      if(!SchoolTenantScope.classworkEnabled||user.uid!=tenant!.uid)throw StateError('School classwork access unavailable.');
+      await SchoolAdminClient().request('classworkCreate',{'assignmentId':assignment.id,'title':title,'instructions':instructions,'dueDate':examDateKey(dueDate),'syllabusCoverage':syllabusCoverage,'kind':kind},tenant!.schoolId);
+      if(_auth.currentUser?.uid!=tenant!.uid)throw StateError('School session changed.');
+      return;
+    }
     final collection=db.collection('classwork');
     final key=assessmentDocumentId(assignment,kind,examDateKey(dueDate),title);
     final query=role=='teacher'?collection.where('staffId',isEqualTo:assignment.staffId):collection.where('classId',isEqualTo:assignment.classId);

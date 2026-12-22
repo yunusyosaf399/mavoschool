@@ -181,7 +181,7 @@ class SyllabusRepository{
   /// Read the original assessment IDs. Parent reads use the safe timetable
   /// projection, never private examination rosters or other students' marks.
   Future<(List<SyllabusData>,List<String>)> linkedAssessments(SyllabusData plan,SyllabusData year,{required String role,String staffId='',String studentId=''})async{
-    if(tenant!=null)return (<SyllabusData>[],['Examinations and classwork are not connected to the school syllabus yet.']);
+    if(tenant!=null&&!SchoolTenantScope.classworkEnabled)return (<SyllabusData>[],['Examinations and classwork are not connected to the school syllabus yet.']);
     final classId=syllabusText(plan['classId']),subject=syllabusText(plan['subject']);
     final first=syllabusText(year['start']),last=syllabusText(year['end']);
     final out=<SyllabusData>[],warnings=<String>[];
@@ -201,6 +201,7 @@ class SyllabusRepository{
         }
       }catch(e){warnings.add((papers?'Examinations':'Classwork')+' could not be loaded: '+e.toString());}
     }
+    if(tenant!=null){await readSource(collection('classwork').where('classId',isEqualTo:classId),false);out.sort((a,b)=>syllabusText(a['date']).compareTo(syllabusText(b['date'])));warnings.add('Formal examinations and classroom tests are not connected yet.');return (out,warnings);}
     final Query<SyllabusData> exams=role=='parent'?db.collection('parent_class_schedules').doc(classId).collection('papers'):
       role=='teacher'?db.collection('examinations').where('staffId',isEqualTo:staffId).where('active',isEqualTo:true):
       db.collection('examinations').where('classId',isEqualTo:classId);
