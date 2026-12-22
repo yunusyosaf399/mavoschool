@@ -3,11 +3,17 @@ const {TenantAccessError}=require('./tenant_authorization');
 const {staffAction}=require('./tenant_staff');
 const {saveAdmission,version}=require('./tenant_admission');
 const {promoteStudent}=require('./tenant_promotion');
+const {yearClosingAction}=require('./tenant_year_closing');
 const {Timestamp}=require('firebase-admin/firestore');
 async function directoryAction(scope,body,stamp){
  if(['directoryCreateStaff','directoryUpdateStaff','directorySetStaffActive','directoryAssignTeacherSubjects','directorySetAssignmentActive'].includes(body.action))return staffAction(scope,body,stamp);
+ if(['academicYearClosingPreview','academicYearClosingFinalize'].includes(body.action)){
+  if(process.env.TENANT_YEAR_CLOSING_ENABLED!=='true')throw new TenantAccessError('Tenant academic-year closing is not enabled yet',403);
+  return yearClosingAction(scope,body);
+ }
  if(body.action==='directoryPromoteStudent'){
   if(process.env.TENANT_PROMOTION_ENABLED!=='true')throw new TenantAccessError('Tenant promotion is not enabled yet',403);
+  if((body.sourceYearId!==undefined||body.targetYearId!==undefined)&&process.env.TENANT_YEAR_CLOSING_ENABLED!=='true')throw new TenantAccessError('Tenant academic-year closing is not enabled yet',403);
   return promoteStudent(scope,body);
  }
  if(body.action==='directorySaveAdmission')return saveAdmission(scope,body);

@@ -1,6 +1,7 @@
 'use strict';
 const {TenantAccessError}=require('./tenant_authorization');
 const {Timestamp,FieldValue}=require('firebase-admin/firestore');
+const {sourceSession,targetSession,verifyClosingStudent}=require('./tenant_year_closing');
 const fail=(m,status=409)=>{throw new TenantAccessError(m,status);};
 const safeId=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,250}$/.test(v);
 const map=v=>v&&typeof v==='object'&&!Array.isArray(v)?v:{};
@@ -13,16 +14,17 @@ const workFields=['title','subject','instructions','syllabusCoverage','dueDate',
 // Adapt the original directory-promotion history contract to the verified
 // school reference. Never use a global collection-group query or root path.
 async function promoteStudent(scope,b){
- const {studentId,fromClass,toClass,academicYear,term,operationId}=b;
+ const {studentId,fromClass,toClass,academicYear,term,operationId,sourceYearId,targetYearId}=b;
+ const closing=sourceYearId!==undefined||targetYearId!==undefined;
  const y=typeof academicYear==='string'?/^(\d{4})[-–](\d{4})$/.exec(academicYear):null;
- if(!/^ST-\d{4}-\d{4}$/.test(studentId??'')||![fromClass,toClass,operationId].every(safeId)||fromClass===toClass||!y||Number(y[2])!==Number(y[1])+1||!['Annual','Term 1','Term 2','Term 3'].includes(term)||b.sourceYearId!==undefined||b.targetYearId!==undefined)fail('Invalid standard promotion details',400);
+ if(!/^ST-\d{4}-\d{4}$/.test(studentId??'')||![fromClass,toClass,operationId].every(safeId)||(!closing&&fromClass===toClass)||!y||Number(y[2])!==Number(y[1])+1||!['Annual','Term 1','Term 2','Term 3'].includes(term)||(closing&&(!safeId(sourceYearId)||!safeId(targetYearId)||term!=='Annual')))fail('Invalid promotion details',400);
  const historyId=operationId+'_'+studentId;
  if(!safeId(historyId))fail('Invalid operation ID',400);
  return scope.runTransaction(async(tx,school)=>{
   const col=n=>school.collection(n),student=col('students').doc(studentId),history=col('student_enrollment_history').doc(historyId);
   const oldHistory=(await tx.get(history)).data();
   if(oldHistory){
-   if(oldHistory.studentId!==studentId||oldHistory.fromClassId!==fromClass||oldHistory.toClassId!==toClass||oldHistory.academicYear!==academicYear||oldHistory.term!==term)fail('Operation ID already used');
+   if(oldHistory.studentId!==studentId||oldHistory.fromClassId!==fromClass||oldHistory.toClassId!==toClass||oldHistory.academicYear!==academicYear||oldHistory.term!==term||(oldHistory.closingSourceId??null)!==(sourceYearId??null)||(oldHistory.closingTargetId??null)!==(targetYearId??null))fail('Operation ID already used');
    return {id:historyId,alreadyCompleted:true};
   }
   const [s,f,t,x]=await Promise.all([tx.get(student),tx.get(col('classes').doc(fromClass)),tx.get(col('classes').doc(toClass)),tx.get(col('student_exit_clearances').doc(studentId))]);
@@ -42,7 +44,12 @@ async function promoteStudent(scope,b){
    bounded(col('finance_ledger').where('studentId','==',studentId),2000),
    bounded(col('classwork').where('classId','==',fromClass),2000)
   ]);
-  if(years.length&&!years.some(r=>r.data().status==='active'&&yearKey(r.data().title)===yearKey(academicYear)))fail('The selected academic session is no longer active.');
+  if(closing){
+   const source=await sourceSession(tx,school,sourceYearId),target=await targetSession(tx,school,source,targetYearId);
+   if(target.key!==yearKey(academicYear))fail('Destination year changed. Refresh.');
+   if(years.some(r=>r.id!==source.id&&r.data().status==='active'))fail('Resolve multiple active academic sessions before closing.');
+   await verifyClosingStudent(tx,school,source,studentId,d,papers);
+  }else if(years.length&&!years.some(r=>r.data().status==='active'&&yearKey(r.data().title)===yearKey(academicYear)))fail('The selected academic session is no longer active.');
   const matchedYears=oldYear?years.filter(r=>yearKey(r.data().title)===oldYear):[],yearId=matchedYears.length===1?matchedYears[0].id:'';
   if(yearId&&!safeId(yearId))fail('Invalid academic year ID.');
   const plans=yearId?await bounded(col('syllabus_classes').doc(fromClass).collection('years').doc(yearId).collection('plans').where('published','==',true),220):[];
@@ -73,12 +80,12 @@ async function promoteStudent(scope,b){
   for(const r of selectedWork)if(!safeId(r.id))fail('Invalid classwork ID.');
   const academic={...previousAcademic,classId:toClass,academicYear,term};
   // Every read is complete before the first transaction write.
-  tx.create(history,{studentId,admissionNo:d.admissionNo??studentId,fullName:d.fullName??'',guardianName:d.guardianName??'',rollNo:d.rollNo??'',fromClassId:fromClass,fromClassName:label(from,fromClass),toClassId:toClass,toClassName:label(to,toClass),previousAcademic,academicYear,term,startedAt:d.enrollmentStartedAt??null,closedAt:now,promotedBy:scope.uid,records:paths,classworkCount:selectedWork.length,legacyStartUnknown:!started,syllabusCount:plans.length,syllabusYearId:yearId,syllabusMatch:matchedYears.length===1?'matched':matchedYears.length===0?'not recorded / no matching year':'ambiguous year'});
+  tx.create(history,{studentId,admissionNo:d.admissionNo??studentId,fullName:d.fullName??'',guardianName:d.guardianName??'',rollNo:d.rollNo??'',fromClassId:fromClass,fromClassName:label(from,fromClass),toClassId:toClass,toClassName:label(to,toClass),previousAcademic,academicYear,term,...(closing?{closingSourceId:sourceYearId,closingTargetId:targetYearId,decision:fromClass===toClass?'repeat':'promote'}:{}),startedAt:d.enrollmentStartedAt??null,closedAt:now,promotedBy:scope.uid,records:paths,classworkCount:selectedWork.length,legacyStartUnknown:!started,syllabusCount:plans.length,syllabusYearId:yearId,syllabusMatch:matchedYears.length===1?'matched':matchedYears.length===0?'not recorded / no matching year':'ambiguous year'});
   tx.update(student,{classId:toClass,details:{...details,academic},lastEnrollmentHistoryId:historyId,enrollmentStartedAt:now,updatedAt:now});
   const roster=(classId,active)=>({studentId,classId,fullName:d.fullName??'',guardianName:d.guardianName??'',rollNo:d.rollNo??'',active,updatedAt:now});
-  tx.set(col('class_rosters').doc(fromClass).collection('students').doc(studentId),roster(fromClass,false),{merge:true});
+  if(fromClass!==toClass)tx.set(col('class_rosters').doc(fromClass).collection('students').doc(studentId),roster(fromClass,false),{merge:true});
   tx.set(col('class_rosters').doc(toClass).collection('students').doc(studentId),roster(toClass,true),{merge:true});
-  tx.set(col('parent_children').doc(studentId),{fullName:d.fullName??'Student',guardianName:d.guardianName??'',classId:toClass,className:label(to,toClass),academicYear,historyClassIds:FieldValue.arrayUnion(fromClass)},{merge:true});
+  tx.set(col('parent_children').doc(studentId),{fullName:d.fullName??'Student',guardianName:d.guardianName??'',classId:toClass,className:label(to,toClass),academicYear,...(fromClass!==toClass?{historyClassIds:FieldValue.arrayUnion(fromClass)}:{})},{merge:true});
   const profile={...pick(d,['fullName','admissionNo','rollNo','gender','status','active']),...pick(map(details.student),['dateOfBirth','gender','nationality']),classId:toClass};
   if(academic.admissionDate!=null)profile.admissionDate=academic.admissionDate;
   else if(d.admittedAt)profile.admissionDate=day(d.admittedAt);
