@@ -13,7 +13,12 @@ const {tenantStaffAttendance,staffAttendanceActions}=require('./tenant_staff_att
 const {academicActions,academicAction}=require('./tenant_academic');
 const {timetableActions,timetableAction}=require('./tenant_timetable');
 const {classworkAction,classworkOwnerActions}=require('./tenant_classwork');
+const {examActions,examAction}=require('./tenant_exams');
 async function directoryAction(scope,body,stamp){
+ if(examActions.includes(body.action)){
+  if(process.env.TENANT_EXAMS_ENABLED!=='true')throw new TenantAccessError('Tenant examinations are not enabled yet',403);
+  return examAction(scope,body);
+ }
  if(classworkOwnerActions.includes(body.action)){
   if(process.env.TENANT_CLASSWORK_ENABLED!=='true')throw new TenantAccessError('Tenant classwork is not enabled yet',403);
   return classworkAction(scope,body);
