@@ -53,6 +53,7 @@ service cloud.firestore {
     allow get, list: if activeSchoolOwner(schoolId);
     match /status_history/{changeId} { allow get, list: if activeSchoolOwner(schoolId); }
    }
+   match /teacher_leave_days/{dayId} { allow get: if activeSchoolOwner(schoolId); }
    match /attendance_days/{dayId} {
     allow get, list: if activeSchoolOwner(schoolId);
     match /marks/{studentId} { allow get, list: if activeSchoolOwner(schoolId); }
@@ -63,6 +64,11 @@ service cloud.firestore {
     allow get, list: if activeSchoolOwner(schoolId);
     match /term_dates/{termId} { allow get, list: if activeSchoolOwner(schoolId); }
     match /closures/{closureId} { allow get, list: if activeSchoolOwner(schoolId); }
+    match /{section}/{recordId} { allow get, list: if activeSchoolOwner(schoolId) && section in ['timetable_state','timetable','timetable_control','substitution_days','substitution_assignments']; }
+    match /timetable_schedules/{scheduleId} {
+     allow get, list: if activeSchoolOwner(schoolId);
+     match /{section}/{recordId} { allow get, list: if activeSchoolOwner(schoolId) && section in ['periods','control']; }
+    }
    }
    match /syllabus_classes/{classId}/years/{yearId}/plans/{subjectId} {
     allow get, list: if activeSchoolOwner(schoolId);
