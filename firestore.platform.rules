@@ -67,7 +67,7 @@ service cloud.firestore {
    match /syllabus_classes/{classId}/years/{yearId}/plans/{subjectId} {
     allow get, list: if activeSchoolOwner(schoolId);
     match /{section}/{recordId} {
-     allow get, list: if activeSchoolOwner(schoolId) && section in ['progress','progress_history','lessons','revisions','assessments'];
+     allow get, list: if activeSchoolOwner(schoolId) && section in ['progress','progress_history','lessons','revisions','assessments','daily_lesson_plans'];
     }
    }
    match /student_enrollment_history/{historyId} {

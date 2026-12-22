@@ -320,6 +320,13 @@ class SyllabusRepository{
     return (copied,skipped,errors);
   }
 
+  Future<void> createDailyLesson(DocumentReference<SyllabusData> plan,SyllabusData data)async{
+    await _request('academicCreateDailyLesson',{..._planKeys(plan),'itemId':newId(),'value':data});
+  }
+  Future<void> finishDailyLesson(DocumentReference<SyllabusData> plan,SyllabusRecord row,{required bool completed,String notes=''})async{
+    if(row.reference.path!=plan.path+'/daily_lesson_plans/'+row.id)throw StateError('Invalid lesson plan reference.');
+    await _request('academicFinishDailyLesson',{..._planKeys(plan),'itemId':row.id,'expectedUpdatedAt':version(row.data()?['updatedAt']),'completed':completed,'notes':notes});
+  }
   Future<void> logLesson(DocumentReference<SyllabusData> plan,SyllabusData data)async{
     if(tenant!=null){await _request('academicLogLesson',{..._planKeys(plan),'itemId':newId(),'value':data});return;}
     await plan.collection('lessons').add({...data,'createdBy':uid,'createdAt':FieldValue.serverTimestamp()})

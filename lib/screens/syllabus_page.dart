@@ -597,7 +597,7 @@ class _PlanPageState extends State<_PlanPage>{
     }
     final weeks=grouped.keys.toList()..sort((a,b)=>b.compareTo(a));
     return ListView(padding:const EdgeInsets.all(16),children:[
-      if(widget.repo.tenant==null&&published)OutlinedButton.icon(onPressed:busy?null:()async{
+      if(published)OutlinedButton.icon(onPressed:busy?null:()async{
         await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>DailyLessonPlanningPage(repo:widget.repo,plan:widget.record,year:widget.year,admin:widget.admin)));
         if(mounted)await _load();
       },icon:const Icon(Icons.event_note),label:const Text('Daily lesson planning')),

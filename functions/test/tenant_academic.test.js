@@ -52,3 +52,24 @@ test('copy is draft only, cross-school class is denied, route is gated',async()=
  await assert.rejects(f.act('academicSavePlan',{classId:'foreign',expectedUpdatedAt:null,value:{book:'',topics:[f.topic],published:false}}),{status:409});
  await assert.rejects(directoryAction(f.scope,{action:'academicSaveYear'},()=>null),{status:403});
 });
+
+test('daily lesson plan completion creates one teaching log; cancelled and future lessons do not',async()=>{
+ const f=fixture();await f.setup();await f.act('academicSavePlan',{expectedUpdatedAt:null,value:{book:'Math',topics:[f.topic],published:true}});
+ const data={date:'2025-01-03',topicId:'topic1',objective:'Practice addition',activities:'Examples',homework:'Exercise 1',periods:2};
+ await f.act('academicCreateDailyLesson',{itemId:'daily1',value:data});
+ const p=f.plan+'/daily_lesson_plans/daily1';
+ assert.equal(f.get(p).homework,'Exercise 1');
+ await f.act('academicFinishDailyLesson',{itemId:'daily1',expectedUpdatedAt:version(f.get(p).updatedAt),completed:true,notes:'Taught'});
+ assert.equal(f.get(p).status,'completed');assert.equal(f.get(f.plan+'/lessons/daily1').notes,'Taught');
+ await assert.rejects(f.act('academicFinishDailyLesson',{itemId:'daily1',expectedUpdatedAt:version(f.get(p).updatedAt),completed:true}),{status:409});
+ await f.act('academicCreateDailyLesson',{itemId:'daily2',value:data});
+ await f.act('academicFinishDailyLesson',{itemId:'daily2',expectedUpdatedAt:version(f.get(f.plan+'/daily_lesson_plans/daily2').updatedAt),completed:false});
+ assert.equal(f.get(f.plan+'/lessons/daily2'),undefined);
+ await f.act('academicSaveYear',{yearId:'future',expectedUpdatedAt:null,value:{title:'2199–2200',start:'2199-01-01',end:'2200-01-01',terms:[],status:'planning'}});
+ await f.act('academicCopyPlan',{yearId:'future',sourceYearId:'y1'});
+ const future='syllabus_classes/c/years/future/plans/math',draft=f.get(future);
+ await f.act('academicSavePlan',{yearId:'future',expectedUpdatedAt:version(draft.updatedAt),value:{...draft,published:true}});
+ await f.act('academicCreateDailyLesson',{yearId:'future',itemId:'future1',value:{...data,date:'2199-01-03'}});
+ await assert.rejects(f.act('academicFinishDailyLesson',{yearId:'future',itemId:'future1',expectedUpdatedAt:version(f.get(future+'/daily_lesson_plans/future1').updatedAt),completed:true}),{status:409});
+ assert.equal(f.get(future+'/lessons/future1'),undefined);
+});

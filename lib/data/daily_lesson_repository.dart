@@ -19,10 +19,12 @@ class DailyLessonRepository{
   Future<void> create(DocumentReference<SyllabusData> plan,SyllabusData year,SyllabusData data)async{
     final problem=dailyLessonProblem(data,year);
     if(problem!=null)throw ArgumentError(problem);
+    if(repo.tenant!=null){await repo.createDailyLesson(plan,data);return;}
     await plans(plan).add({...data,'status':'planned','createdBy':repo.uid,
       'createdAt':FieldValue.serverTimestamp(),'updatedAt':FieldValue.serverTimestamp()}).timeout(const Duration(seconds:20));
   }
   Future<void> finish(DocumentReference<SyllabusData> plan,SyllabusRecord row,{required bool completed,String notes=''})async{
+    if(repo.tenant!=null){await repo.finishDailyLesson(plan,row,completed:completed,notes:notes);return;}
     final uid=repo.uid;
     if(notes.length>2000)throw ArgumentError('Notes exceed 2000 characters.');
     await repo.db.runTransaction((tx)async{

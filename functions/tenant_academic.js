@@ -9,7 +9,7 @@ const date=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinit
 const today=()=>new Date(Date.now()+5*3600000).toISOString().slice(0,10);
 const key=x=>String(x??'').trim().replaceAll('–','-').replace(/\s+/g,'');
 const str=(v,max,required=false)=>{if(typeof v!=='string'||v.length>max||(required&&!v.trim()))fail('Invalid curriculum text');return v.trim();};
-const actions=['academicSaveYear','academicSavePlan','academicCopyPlan','academicSaveProgress','academicLogLesson','academicProposeRevision','academicDecideRevision','academicSaveTerm','academicSaveClosure','academicRemoveClosure'];
+const actions=['academicSaveYear','academicSavePlan','academicCopyPlan','academicSaveProgress','academicLogLesson','academicProposeRevision','academicDecideRevision','academicSaveTerm','academicSaveClosure','academicRemoveClosure','academicCreateDailyLesson','academicFinishDailyLesson'];
 async function bounded(tx,q,n){const s=await tx.get(q.limit(n+1));if(s.docs.length>n)fail('Too many academic records; narrow the request.',409);return s.docs;}
 function expected(old,b){if(version(old?.updatedAt)!==b.expectedUpdatedAt)fail('Record changed. Reload before saving.',409);}
 function yearInput(v){
@@ -92,6 +92,26 @@ async function academicAction(scope,b){
   if(!current||current.published!==true)fail('Publish syllabus first',409);
   const topicMap=new Map(current.topics.map(t=>[t.id,t]));
   if(!id(b.itemId))fail('Invalid operation reference');
+  if(b.action==='academicCreateDailyLesson'||b.action==='academicFinishDailyLesson'){
+   const ref=plan.collection('daily_lesson_plans').doc(b.itemId),prior=(await tx.get(ref)).data();
+   if(b.action==='academicCreateDailyLesson'){
+    if(prior)fail('Lesson plan already exists',409);
+    const v=b.value,t=topicMap.get(v?.topicId);
+    if(!t||!date(v.date)||v.date<old.start||v.date>old.end||!Number.isInteger(v.periods)||v.periods<1||v.periods>20)fail('Invalid daily lesson plan');
+    tx.create(ref,{date:v.date,topicId:t.id,topic:t.chapter+' — '+t.topic,objective:str(v.objective,1000,true),activities:str(v.activities??'',2000),homework:str(v.homework??'',1000),periods:v.periods,status:'planned',createdBy:scope.uid,createdAt:now,updatedAt:now});
+    return {};
+   }
+   if(!prior||prior.status!=='planned'||typeof b.completed!=='boolean')fail('Lesson plan changed. Refresh.',409);
+   expected(prior,b);
+   if(b.completed){
+    if(!date(prior.date)||prior.date>today()||!topicMap.has(prior.topicId)||prior.date<old.start||prior.date>old.end)fail('Future or invalid lessons cannot be marked taught.',409);
+    const log=plan.collection('lessons').doc(b.itemId);
+    if((await tx.get(log)).data())fail('Teaching log already exists',409);
+    tx.create(log,{date:prior.date,topicId:prior.topicId,topic:prior.topic,periods:prior.periods,notes:str(b.notes??'',2000),createdBy:scope.uid,createdAt:now});
+   }
+   tx.update(ref,{status:b.completed?'completed':'cancelled',finishedBy:scope.uid,updatedAt:now});
+   return {};
+  }
   if(b.action==='academicSaveProgress'){
    const ref=plan.collection('progress').doc('current'),history=plan.collection('progress_history').doc(b.itemId);
    const [prior,already]=(await Promise.all([tx.get(ref),tx.get(history)])).map(x=>x.data());
