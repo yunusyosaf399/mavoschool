@@ -70,3 +70,38 @@ test('release independently verifies actual marks and blocks future submission',
  await assert.rejects(req('examSetResult',{examId,release:true}),{status:409});
  assert.equal(f.get('examinations/'+examId).resultStatus,'submitted');
 });
+
+test('closure blocks marks, rescheduling preserves roster and old date, and stale calendar changes fail',async()=>{
+ const f=await setupExam(),{req,publish}=f;
+ const year=new Date().getUTCFullYear()+1,startDate=year+'-01-01',endDate=year+'-01-20',oldDate=year+'-01-03',newDate=year+'-01-21';
+ f.seed(f.yr,{...f.year,title:year+'–'+(year+1),start:startDate,end:year+'-12-31'});
+ const {paperIds:[examId]}=await req('examPublish',{...publish,year,startDate,endDate,papers:[{...publish.papers[0],date:oldDate}]});
+ const cycleId=year+'_final',cp='exam_term_cycles/'+cycleId,pp='examinations/'+examId;
+ const firstVersion=version(f.get(cp).updatedAt);
+ await req('examClosure',{cycleId,date:oldDate,reason:'Public holiday',remove:false,expectedUpdatedAt:firstVersion});
+ await assert.rejects(req('examClosure',{cycleId,date:oldDate,remove:true,expectedUpdatedAt:'stale'}),{status:409});
+ await assert.rejects(req('examSaveMarks',{examId,scores:{[f.student]:5},expected:{[f.student]:null}}),{status:409});
+ await assert.rejects(req('examReschedule',{examId,date:oldDate,startMinute:540,endMinute:600,reason:'Holiday',expectedUpdatedAt:version(f.get(pp).updatedAt)}),{status:409});
+ const before=f.get(pp).expectedStudentIds;
+ await req('examReschedule',{examId,date:newDate,startMinute:540,endMinute:630,reason:'Holiday',expectedUpdatedAt:version(f.get(pp).updatedAt)});
+ assert.equal(f.get(pp).examDate,newDate);assert.deepEqual(f.get(pp).expectedStudentIds,before);
+ assert.equal(f.get(pp).rescheduleHistory[0].previousDate,oldDate);assert.equal(f.get(cp).slots['c__'+oldDate],undefined);
+ assert.equal(f.get(cp).slots['c__'+newDate],examId);assert.equal(f.get(cp).endDate,newDate);
+ await req('examSaveMarks',{examId,scores:{[f.student]:5},expected:{[f.student]:null}});
+ await assert.rejects(req('examClosure',{cycleId,date:newDate,reason:'Late closure',remove:false,expectedUpdatedAt:version(f.get(cp).updatedAt)}),{status:409});
+ await assert.rejects(req('examReschedule',{examId,date:year+'-01-22',startMinute:540,endMinute:600,reason:'Change',expectedUpdatedAt:version(f.get(pp).updatedAt)}),{status:409});
+ await req('examClosure',{cycleId,date:oldDate,remove:true,expectedUpdatedAt:version(f.get(cp).updatedAt)});
+ assert.equal(f.get(pp).examDate,newDate);
+});
+test('archive and restore a class test without losing recorded marks; term archive forbidden',async()=>{
+ const f=await setupExam(),{req,publish}=f;
+ const {paperIds:[examId]}=await req('examPublish',{...publish,kind:'test',category:'Monthly Test'});
+ const p='examinations/'+examId;
+ await req('examSaveMarks',{examId,scores:{[f.student]:4},expected:{[f.student]:null}});
+ await req('examSetActive',{examId,active:false,expectedUpdatedAt:version(f.get(p).updatedAt)});
+ await assert.rejects(req('examSaveMarks',{examId,scores:{[f.other]:5},expected:{[f.other]:null}}),{status:409});
+ await req('examSetActive',{examId,active:true,expectedUpdatedAt:version(f.get(p).updatedAt)});
+ assert.equal(f.get(p+'/marks/'+f.student).score,4);
+ const {paperIds:[term]}=await req('examPublish',publish);
+ await assert.rejects(req('examSetActive',{examId:term,active:false,expectedUpdatedAt:version(f.get('examinations/'+term).updatedAt)}),{status:409});
+});

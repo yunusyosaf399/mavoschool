@@ -498,7 +498,8 @@ class ExaminationRepository {
     await _syncParentCycle(id);
   }
 
-  Future<void> markSchoolClosure(String id,String date,String reason) async {
+  Future<void> markSchoolClosure(String id,String date,String reason,{Timestamp? expectedUpdate}) async {
+    if(tenant!=null){await examRequest('examClosure',{'cycleId':id,'date':date,'reason':reason,'remove':false,'expectedUpdatedAt':examVersion(expectedUpdate)});return;}
     if(reason.trim().isEmpty || reason.length>200) throw ArgumentError('Enter a reason (up to 200 characters).');
     final affected=await db.collection('examinations').where('cycleId',isEqualTo:id)
       .get(const GetOptions(source:Source.server));
@@ -517,7 +518,8 @@ class ExaminationRepository {
     await _syncParentCycle(id);
   }
 
-  Future<void> removeSchoolClosure(String id,String date) async {
+  Future<void> removeSchoolClosure(String id,String date,{Timestamp? expectedUpdate}) async {
+    if(tenant!=null){await examRequest('examClosure',{'cycleId':id,'date':date,'remove':true,'expectedUpdatedAt':examVersion(expectedUpdate)});return;}
     await db.runTransaction((tx) async {
       final ref=terms.doc(id);
       final cycle=(await tx.get(ref)).data();
@@ -529,7 +531,8 @@ class ExaminationRepository {
     await _syncParentCycle(id);
   }
 
-  Future<void> reschedulePaper(String examId,DateTime newDate,int startMinute,int endMinute,String reason) async {
+  Future<void> reschedulePaper(String examId,DateTime newDate,int startMinute,int endMinute,String reason,{Timestamp? expectedUpdate}) async {
+    if(tenant!=null){await examRequest('examReschedule',{'examId':examId,'date':examDateKey(newDate),'startMinute':startMinute,'endMinute':endMinute,'reason':reason,'expectedUpdatedAt':examVersion(expectedUpdate)});return;}
     final user=_auth.currentUser;
     if(user==null) throw StateError('Sign in again.');
     if(reason.trim().isEmpty || reason.length>200 || startMinute<0 || endMinute>=1440 ||

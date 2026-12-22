@@ -10,7 +10,7 @@ const map=x=>x&&typeof x==='object'&&!Array.isArray(x);
 const text=(x,max,required=false)=>{if(typeof x!=='string'||x.length>max||required&&!x.trim())fail('Invalid examination text');return x.trim();};
 const termNames={'First Term':'first','Mid Term':'mid','Final Term':'final'};
 const testNames=['Monthly Test','Weekly Test','Unit Test','Quiz','Other Test'];
-const actions=['examPublish','examSaveMarks','examSubmit','examSetResult','examClose','examSaveDraft','examDiscardDraft'];
+const actions=['examPublish','examSaveMarks','examSubmit','examSetResult','examClose','examSaveDraft','examDiscardDraft','examClosure','examReschedule','examSetActive'];
 const list=(v,n)=>Array.isArray(v)&&v.length<=n&&v.every(id)&&new Set(v).size===v.length;
 const same=(a,b)=>a.length===b.length&&a.every(x=>b.includes(x));
 const mark=(n,m)=>typeof n==='number'&&Number.isFinite(n)&&n>=0&&n<=m;
@@ -95,6 +95,30 @@ async function examAction(scope,b){
    }
    return {paperIds:ids};
   }
+  if(b.action==='examClosure'){
+   if(!id(b.cycleId)||!date(b.date)||typeof b.remove!=='boolean')fail('Invalid school closure');
+   const ref=terms.doc(b.cycleId),c=(await tx.get(ref)).data(),ctrl=(await tx.get(control)).data();
+   if(c?.status!=='active'||ctrl?.cycleId!==b.cycleId||version(c.updatedAt)!==b.expectedUpdatedAt)fail('Examination calendar changed. Refresh.',409);
+   const academic=(await tx.get(school.collection('academic_years').doc(c.academicYearId))).data();
+   if(academic?.status!=='active'||b.date<c.startDate||b.date>academic.end)fail('Closure must be within the active academic year',409);
+   const off={...c.excludedDates};
+   if(b.remove){if(!Object.hasOwn(off,b.date))fail('Closure already removed',409);delete off[b.date];}
+   else{
+    const papers=await rows(tx,exams.where('cycleId','==',b.cycleId),1200);
+    for(const row of papers.filter(r=>r.data().examDate===b.date)){
+     const p=row.data();
+     if(p.resultStatus!=='draft'||p.markedStudentIds?.length||(await rows(tx,exams.doc(row.id).collection('marks'),1000)).length)fail('A paper on this date already has recorded marks or results',409);
+    }
+    off[b.date]=text(b.reason,200,true);
+    if(Object.keys(off).length>366)fail('Too many closure dates',409);
+   }
+   const endDate=b.remove||b.date<=c.endDate?c.endDate:b.date;
+   calendar({...c,endDate,excludedDates:off});
+   const draftRef=drafts.doc(b.cycleId),draft=(await tx.get(draftRef)).data();
+   tx.update(ref,{excludedDates:off,endDate,updatedAt:now});
+   if(draft)tx.update(draftRef,{excludedDates:off,endDate,updatedBy:scope.uid,updatedAt:now});
+   return {};
+  }
   if(b.action==='examClose'){
    if(!id(b.cycleId))fail('Invalid term');
    const ref=terms.doc(b.cycleId),c=(await tx.get(ref)).data();
@@ -106,10 +130,36 @@ async function examAction(scope,b){
   }
   if(!id(b.examId))fail('Invalid paper');
   const ref=exams.doc(b.examId),p=(await tx.get(ref)).data();
-  if(!p||p.active!==true||!mark(p.maxMarks,1000)||p.maxMarks===0)fail('Paper unavailable',409);
+  if(!p||!['term','test'].includes(p.kind)||!mark(p.maxMarks,1000)||p.maxMarks===0)fail('Paper unavailable',409);
+  if(b.action==='examSetActive'){
+   if(p.kind!=='test'||p.cycleId||typeof b.active!=='boolean'||version(p.updatedAt)!==b.expectedUpdatedAt)fail('Only unchanged class tests may be archived or restored',409);
+   if(p.active===b.active)return {};
+   tx.update(ref,{active:b.active,updatedAt:now,activeChangedBy:scope.uid});return {};
+  }
+  if(p.active!==true)fail('Paper archived',409);
   const cref=p.cycleId?terms.doc(p.cycleId):null,c=cref?(await tx.get(cref)).data():null;
   if(cref&&c?.status!=='active')fail('Examination closed',409);
+  if(b.action==='examReschedule'){
+   if(!c||p.resultStatus!=='draft'||p.markedStudentIds?.length||version(p.updatedAt)!==b.expectedUpdatedAt||!date(b.date)||!Number.isInteger(b.startMinute)||!Number.isInteger(b.endMinute)||b.startMinute<0||b.endMinute>=1440||b.endMinute<=b.startMinute||b.endMinute-b.startMinute>600)fail('Only unchanged unmarked draft papers can be rescheduled',409);
+   const ctrl=(await tx.get(control)).data();
+   if(ctrl?.cycleId!==p.cycleId)fail('Active examination changed',409);
+   if((await rows(tx,ref.collection('marks'),1000)).length)fail('Paper already has recorded marks',409);
+   const endAt=Timestamp.fromMillis(Date.parse(b.date+'T00:00:00Z')+(b.endMinute-300)*60000),endDate=b.date>c.endDate?b.date:c.endDate;
+   const cal=calendar({...c,endDate});
+   if(await session(tx,school,cal,c.academicYear)!==c.academicYearId||b.date<c.startDate||endAt.toMillis()<=now.toMillis()||Object.hasOwn(cal.excludedDates,b.date)||cal.skipSunday&&new Date(b.date+'T00:00:00Z').getUTCDay()===0)fail('Choose an available future examination date in the active academic year',409);
+   const slots={...c.slots},old=p.classId+'__'+p.examDate,key=p.classId+'__'+b.date;
+   if(slots[old]!==b.examId||Object.hasOwn(slots,key)&&slots[key]!==b.examId)fail('Class date slot changed',409);
+   delete slots[old];slots[key]=b.examId;
+   const history=p.rescheduleHistory??[];
+   if(!Array.isArray(history)||history.length>=50)fail('Reschedule history limit reached',409);
+   const reason=text(b.reason,200,true),draftRef=drafts.doc(p.cycleId),draft=(await tx.get(draftRef)).data();
+   tx.update(ref,{examDate:b.date,startMinute:b.startMinute,endMinute:b.endMinute,durationMinutes:b.endMinute-b.startMinute,endAt,endDate,rescheduleReason:reason,rescheduleHistory:[...history,{previousDate:p.examDate,previousStartMinute:p.startMinute,previousEndMinute:p.endMinute,newDate:b.date,newStartMinute:b.startMinute,newEndMinute:b.endMinute,reason,by:scope.uid,at:now}],updatedAt:now});
+   tx.update(cref,{slots,endDate,lastPaperId:b.examId,updatedAt:now});
+   if(draft)tx.update(draftRef,{endDate,updatedBy:scope.uid,updatedAt:now});
+   return {};
+  }
   if(b.action==='examSaveMarks'){
+   if(c&&Object.hasOwn(c.excludedDates??{},p.examDate))fail('Reschedule the paper from the school closure date first',409);
    if(p.resultStatus!=='draft'||!map(b.scores)||!map(b.expected)||!list(p.expectedStudentIds,1000)||!list(p.markedStudentIds,1000))fail('Marks locked or register invalid',409);
    const entries=Object.entries(b.scores);
    if(!entries.length||entries.length>200||!same(Object.keys(b.expected),Object.keys(b.scores))||entries.some(([i,n])=>!p.expectedStudentIds.includes(i)||!mark(n,p.maxMarks)||b.expected[i]!==null&&!mark(b.expected[i],p.maxMarks)))fail('Invalid marks');

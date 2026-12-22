@@ -279,6 +279,11 @@ class _ExaminationsPageState extends State<ExaminationsPage> with SingleTickerPr
         await _repo.setTermResult(doc.id,release:action=='release');
         _message(_repo.parentSyncPending?'Paper updated. Owner: sync parent records.':'Paper updated.'); return;
       }
+      if(widget.tenant!=null){
+        if(!['archive','restore'].contains(action))throw StateError('Unsupported school examination action.');
+        await _repo.examRequest('examSetActive',{'examId':doc.id,'active':action=='restore','expectedUpdatedAt':ExaminationRepository.examVersion(doc.data()['updatedAt'] as Timestamp?)});
+        _message('Paper updated.');return;
+      }
       await doc.reference.update({
         if (action == 'archive' || action == 'restore') 'active': action == 'restore',
         if (action == 'release' || action == 'reopen') 'resultStatus': action == 'release' ? 'released' : 'draft',
@@ -326,7 +331,7 @@ class _ExaminationsPageState extends State<ExaminationsPage> with SingleTickerPr
           actions:[TextButton(onPressed:()=>Navigator.pop(context,false),child:const Text('Cancel')),
             FilledButton(onPressed:()=>Navigator.pop(context,true),child:const Text('Remove'))]));
         if(confirmed==true) {
-          await _repo.removeSchoolClosure(id,choice);
+          await _repo.removeSchoolClosure(id,choice,expectedUpdate:cycle['updatedAt'] as Timestamp?);
           _message('Closure removed.');
         }
         return;
@@ -337,7 +342,7 @@ class _ExaminationsPageState extends State<ExaminationsPage> with SingleTickerPr
       if(day==null || !mounted)return;
       final reason=await showDialog<String>(context:context,builder:(_)=>const _ReasonDialog(title:'School holiday / closure',label:'Reason (Eid, disaster, public holiday, etc.)'));
       if(reason==null)return;
-      await _repo.markSchoolClosure(id,examDateKey(day),reason);
+      await _repo.markSchoolClosure(id,examDateKey(day),reason,expectedUpdate:cycle['updatedAt'] as Timestamp?);
       _message('Closure saved. Reschedule any affected papers using their menu.');
     } catch(error){_message(schoolErrorMessage(error));}
   }
@@ -371,7 +376,7 @@ class _ExaminationsPageState extends State<ExaminationsPage> with SingleTickerPr
     final timing=await showDialog<_RescheduleDetails>(context:context,builder:(_)=>_RescheduleDialog(start:start,end:end));
     if(timing==null)return;
     try {
-      await _repo.reschedulePaper(doc.id,date,timing.start,timing.end,timing.reason);
+      await _repo.reschedulePaper(doc.id,date,timing.start,timing.end,timing.reason,expectedUpdate:d['updatedAt'] as Timestamp?);
       _message(_repo.parentSyncPending?'Paper rescheduled. Owner: sync parent records.':'Paper rescheduled to ${examDateKey(date)}.');
     } catch(error){_message(schoolErrorMessage(error));}
   }
@@ -392,9 +397,9 @@ class _ExaminationsPageState extends State<ExaminationsPage> with SingleTickerPr
           if(active&&status=='draft')const PopupMenuItem(value:'enterMarks',child:Text('Enter / update marks')),
           if (active && status == 'submitted') const PopupMenuItem(value: 'release', child: Text('Release results')),
           if (active && status != 'draft') const PopupMenuItem(value: 'reopen', child: Text('Reopen marks')),
-          if (widget.tenant==null&&managed && active && status=='draft' && examStrings(d['markedStudentIds']).isEmpty)
+          if (managed && active && status=='draft' && examStrings(d['markedStudentIds']).isEmpty)
             const PopupMenuItem(value:'reschedule',child:Text('Reschedule paper')),
-          if (widget.tenant==null&&!managed) PopupMenuItem(value: active ? 'archive' : 'restore', child: Text(active ? 'Archive paper' : 'Restore paper')),
+          if (!managed) PopupMenuItem(value: active ? 'archive' : 'restore', child: Text(active ? 'Archive paper' : 'Restore paper')),
         ]),
     );
   }
@@ -498,7 +503,7 @@ class _ExaminationsPageState extends State<ExaminationsPage> with SingleTickerPr
     if(widget.tenant!=null){final isWork=['assignment','homework','activity'].contains(filter);return Column(children:[
       Align(alignment:Alignment.centerRight,child:TextButton.icon(onPressed:_refreshMarkStatus,icon:const Icon(Icons.refresh),label:const Text('Refresh marks status'))),
       if(filter=='term')TextButton.icon(onPressed:_busy?null:_resumeDraft,icon:const Icon(Icons.edit_calendar),label:const Text('Resume saved term draft')),
-      if(filter=='term')ExamTermOverview(tenant:widget.tenant,onAddClass:_busy?null:()=>_create(addClass:true),onClose:_closeTerm,compact:true),
+      if(filter=='term')ExamTermOverview(tenant:widget.tenant,onAddClass:_busy?null:()=>_create(addClass:true),onClose:_closeTerm,onHoliday:_holiday,compact:true),
       Expanded(child:isWork?_workList(filter):_paperList(filter))]);}
     if(filter=='marks_sheet')return ExamDocumentsPanel(key:const ValueKey('marks-sheet'),role:widget.role,kind:ExamDocumentKind.marks);
     if(filter=='exam_attendance')return ExamDocumentsPanel(key:const ValueKey('exam-attendance'),role:widget.role,kind:ExamDocumentKind.attendance);
