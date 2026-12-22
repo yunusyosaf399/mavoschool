@@ -3,6 +3,7 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {studentAction}=require('../tenant_student_actions');
 const {directoryAction}=require('../tenant_directory');
+const {certificateAction}=require('../tenant_leaving_certificate');
 function fixture(){
  const prefix='schools/a/',id='ST-2026-0001',records=new Map(),writes=[];
  const ref=path=>({path,id:path.split('/').at(-1),collection:n=>query(path+'/'+n),doc:n=>ref(path+'/'+n)});
@@ -71,4 +72,38 @@ test('advance refund records actual debit once and clears account review',async(
 test('student exit and discipline APIs are disabled by default',async()=>{
  const f=fixture();await assert.rejects(directoryAction(f.scope,{action:'studentExitGet',id:f.id},()=>null),{status:403});
  assert.equal(f.writes.length,0);
+});
+
+async function approvedDeparture(f){
+ let c=(await f.create('withdrawn')).case;
+ for(const dept of ['accounts','library','property','academic'])c=await f.review(c,dept);
+ return (await f.request('studentExitFinalize',{operationId:c.operationId,revision:c.revision,confirmed:true,note:'Approved'})).case;
+}
+test('certificate issue is atomic, per-school, immutable and uses registered identity',async()=>{
+ const f=fixture(),{scope,id,records,writes}=f;
+ records.set('schools/a',{name:'Alpha School',address:'Alpha address',phone:'123',email:'alpha@example.test'});
+ records.set('schools/b/school_leaving_certificate_control/sequence',{lastSequence:999});
+ const c=await approvedDeparture(f),values={name:'Student',admissionNo:id,issued:c.effectiveDate,leaving:c.effectiveDate,reason:'Transfer',dues:'Cleared',library:'Cleared'};
+ const body={action:'leavingCertificateIssue',id,values};
+ const r=(await certificateAction(scope,body)).record;
+ assert.equal(r.sequence,1);assert.equal(r.branding.name,'Alpha School');assert.equal(r.values.serialNo,'MVS-SLC-000001');
+ records.set('schools/a',{name:'Renamed School'});
+ const count=writes.length;
+ const reprint=(await certificateAction(scope,{...body,values:{...values,reason:'Changed'}})).record;
+ assert.deepEqual(reprint,r);assert.equal(writes.length,count);
+ assert.deepEqual((await certificateAction(scope,{action:'leavingCertificateHistory',id})).rows,[r]);
+ assert(writes.every(p=>p.startsWith(f.prefix)));
+});
+test('certificate blocks unapproved exits, altered identity and newly outstanding balances',async()=>{
+ const f=fixture(),{scope,id,records,seed}=f;
+ records.set('schools/a',{name:'Alpha School'});
+ const today=new Date(Date.now()+5*3600000).toISOString().slice(0,10);
+ const body={action:'leavingCertificateIssue',id,values:{name:'Student',admissionNo:id,issued:today,leaving:today,reason:'Transfer',dues:'Cleared',library:'Cleared'}};
+ await assert.rejects(certificateAction(scope,body),{status:409});
+ await approvedDeparture(f);
+ await assert.rejects(certificateAction(scope,{...body,values:{...body.values,name:'Wrong student'}}),{status:409});
+ seed('finance_fee_bills/new',{studentId:id,amountMinor:1000,paidMinor:0});
+ await assert.rejects(certificateAction(scope,body),{status:409});
+ assert.equal(f.get('school_leaving_certificate_control/sequence'),undefined);
+ await assert.rejects(directoryAction(scope,body,()=>null),{status:403});
 });

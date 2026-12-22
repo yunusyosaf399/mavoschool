@@ -5,8 +5,13 @@ const {saveAdmission,version}=require('./tenant_admission');
 const {promoteStudent}=require('./tenant_promotion');
 const {yearClosingAction}=require('./tenant_year_closing');
 const {studentActions,studentAction}=require('./tenant_student_actions');
+const {certificateActions,certificateAction}=require('./tenant_leaving_certificate');
 const {Timestamp}=require('firebase-admin/firestore');
 async function directoryAction(scope,body,stamp){
+ if(certificateActions.includes(body.action)){
+  if(process.env.TENANT_STUDENT_EXIT_ENABLED!=='true'||process.env.TENANT_CERTIFICATE_ENABLED!=='true')throw new TenantAccessError('Tenant certificates are not enabled yet',403);
+  return certificateAction(scope,body);
+ }
  if(studentActions.includes(body.action)){
   if(process.env.TENANT_STUDENT_EXIT_ENABLED!=='true')throw new TenantAccessError('Tenant exit and discipline are not enabled yet',403);
   if(body.action==='studentExitCreate'&&body.yearClosingSourceId!==undefined&&process.env.TENANT_YEAR_CLOSING_ENABLED!=='true')throw new TenantAccessError('Tenant academic-year closing is not enabled yet',403);

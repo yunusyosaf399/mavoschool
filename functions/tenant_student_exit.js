@@ -134,4 +134,4 @@ async function studentExitAction(db,uid,b){
  },{retryAborted:true});
 }
 
-module.exports={exitActions,studentExitAction};
+module.exports={exitActions,studentExitAction,balances,requireZero};
