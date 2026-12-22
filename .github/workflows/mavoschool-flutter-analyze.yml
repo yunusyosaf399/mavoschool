@@ -21,3 +21,5 @@ jobs:
           flutter-version: '3.38.5'
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos
+      - name: Verify original student management screens and admission helpers
+        run: flutter test test/students_page_test.dart test/student_profile_test.dart test/admission_wizard_test.dart test/admission_repository_test.dart test/student_photo_cache_test.dart

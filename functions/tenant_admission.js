@@ -45,7 +45,7 @@ async function saveAdmission(scope,b){
    verifiedAttachments[key]={path:item.path,kind:item.kind,contentType:item.contentType,bytes:item.bytes,name:file.name.replace(/[\r\n]/g,' ')};
   }
   let cls;
-  if(classId){cls=(await tx.get(school.collection('classes').doc(classId))).data();if(!cls)fail('Class not found',400);}
+  if(classId){cls=(await tx.get(school.collection('classes').doc(classId))).data();if(!cls)fail('Class not found',400);if(b.complete&&old.status==='draft'&&cls.active!==true)fail('Choose an active class before completing admission.',409);}
   const now=Timestamp.now(),status=b.complete?'admitted':old.status,active=old.status==='admitted'?old.active:b.complete;
   const fullName=name('student')||'Draft – '+old.admissionNo,guardianName=name('guardian');
   const data={details,currentStep:Math.max(0,Math.min(6,b.currentStep)),fullName,searchName:name('student').toLowerCase(),guardianName,guardianPhone:val('guardian','phone'),classId,gender:val('student','gender'),status,active,photoPath,attachments:verifiedAttachments,updatedAt:now};

@@ -113,7 +113,7 @@ class AdmissionStorage {
     ).timeout(const Duration(seconds: 45));
     _verify(response, successCode: 201);
     final data = jsonDecode(response.body) as Map<String, dynamic>;
-    StudentPhotoCache.shared.invalidate(registrationNo);
+    StudentPhotoCache.shared.invalidate(tenant==null?registrationNo:'${tenant!.schoolId}/$registrationNo');
     return UploadedProfilePhoto(
       path: data['path'] as String,
       bytes: compressed,
