@@ -4,8 +4,13 @@ const {staffAction}=require('./tenant_staff');
 const {saveAdmission,version}=require('./tenant_admission');
 const {promoteStudent}=require('./tenant_promotion');
 const {yearClosingAction}=require('./tenant_year_closing');
+const {studentActions,studentAction}=require('./tenant_student_actions');
 const {Timestamp}=require('firebase-admin/firestore');
 async function directoryAction(scope,body,stamp){
+ if(studentActions.includes(body.action)){
+  if(process.env.TENANT_STUDENT_EXIT_ENABLED!=='true')throw new TenantAccessError('Tenant exit and discipline are not enabled yet',403);
+  return studentAction(scope,body);
+ }
  if(['directoryCreateStaff','directoryUpdateStaff','directorySetStaffActive','directoryAssignTeacherSubjects','directorySetAssignmentActive'].includes(body.action))return staffAction(scope,body,stamp);
  if(['academicYearClosingPreview','academicYearClosingFinalize'].includes(body.action)){
   if(process.env.TENANT_YEAR_CLOSING_ENABLED!=='true')throw new TenantAccessError('Tenant academic-year closing is not enabled yet',403);
