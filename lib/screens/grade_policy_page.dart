@@ -1,7 +1,6 @@
 import 'dart:typed_data';
 import '../data/admission_storage.dart';
 import '../data/school_tenant_scope.dart';
-import '../data/school_print_identity.dart';
 import 'package:flutter/material.dart';
 import 'school_responsive_layout.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';

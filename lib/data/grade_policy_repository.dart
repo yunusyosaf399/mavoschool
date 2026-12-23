@@ -138,6 +138,7 @@ class GradePolicyRepository{
     final policy=GradePolicy.fromData(gradeMap(assignment['policy'])),policyId=gradeText(assignment['policyId']);
     final papers=await list(collection('examinations').where('classId',isEqualTo:classId),cap:500);
     final selected=papers.where((d)=>d.data()['cycleId']==cycleId).toList();
+    if(tenant!=null){final planned=gradeMap(cycle['slots']).entries.where((e)=>e.key.startsWith(classId+'__')).map((e)=>e.value).toSet();if(planned.isEmpty||planned.length!=selected.length||selected.any((p)=>!planned.contains(p.id)))throw StateError('Incomplete closed examination papers.');}
     if(selected.isEmpty||selected.any((d)=>d.data()['resultStatus']!='released'))throw StateError('Every examination paper must have released results.');
     final rosterMap=gradeMap(selected.first.data()['rosterSnapshot']);
     final roster=rosterMap.entries.map((e){

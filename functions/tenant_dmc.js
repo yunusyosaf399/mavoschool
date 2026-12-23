@@ -152,6 +152,7 @@ async function issueDmc(db,uid,b){
     const roster=selected[0].data.rosterSnapshot[studentId];
     const rosterIds=Object.keys(selected[0].data.rosterSnapshot);if(selected.some(p=>Object.keys(p.data.rosterSnapshot??{}).length!==rosterIds.length||rosterIds.some(i=>!Object.hasOwn(p.data.rosterSnapshot??{},i))))fail(409,'Inconsistent examination rosters.');
     const subjects=new Map(selected.map(p=>[subj(p.data),text(p.data.subject)]));
+    if([...subjects.keys()].some(s=>['__proto__','constructor','prototype'].includes(s)))fail(409,'Invalid subject name in the examination.');
     if(!subjects.size||subjects.size>24||subjects.has(''))fail(409,'Invalid subject count.');
     const sources={term:selected};
     for(const k of ['first','mid','final']){
@@ -168,7 +169,7 @@ async function issueDmc(db,uid,b){
     const manual=saved?.policyId===policyId&&saved.periodStart===start&&saved.periodEnd===end?saved.scores||{}:{};
     const marks=await db.batchGet([...Object.values(sources).flat().map(p=>p.path+'/marks/'+studentId),...days.map(p=>p.path+'/marks/'+studentId),...work.flatMap(p=>[p.path+'/grade_settings/current',p.path+'/grade_scores/'+studentId])],tx);
     let attended=0,marked=0;
-    for(const day of days){const status=marks.get(day.path+'/marks/'+studentId)?.data.status;if(['present','late','absent','leave'].includes(status)){marked++;if(['present','late'].includes(status))attended++;}}
+    for(const day of days){const record=marks.get(day.path+'/marks/'+studentId)?.data,status=record?.status;if(record?.studentId===studentId&&record.classId===classId&&record.date===day.data.date&&['present','late','absent','leave'].includes(status)){marked++;if(['present','late'].includes(status))attended++;}}
     const rows=[];
     for(const [sid,name] of [...subjects].sort((a,b)=>a[1].localeCompare(b[1]))){
       const components={};
@@ -211,7 +212,8 @@ async function issueDmc(db,uid,b){
     const positions=await examPositions(db,cycleId,cycle,classId,studentId,tx,card.subjects);
     if(positions)Object.assign(card,positions);
     else card.rankMethod='unavailable';
-    return {writes:[db.write(path,card,null,null,['issuedAt'])],result:{card}};
+    card.issuedAt=Timestamp.now();
+    return {writes:[db.write(path,card,null,null)],result:{card}};
   });
 }
 
@@ -242,7 +244,7 @@ async function gradeAction(scope,b){
   const subjects=new Set(papers.map(p=>subj(p.data))),scores={};
   if(Object.keys(b.scores).length>24)fail(400,'Too many subjects');
   for(const [s,values] of Object.entries(b.scores)){
-   if(!subjects.has(s)||!map(values)||Object.keys(values).length>3)fail(400,'Invalid subject scores');
+   if(!subjects.has(s)||['__proto__','constructor','prototype'].includes(s)||!map(values)||Object.keys(values).length>3)fail(400,'Invalid subject scores');
    scores[s]={};for(const [k,v] of Object.entries(values)){
     if(!['homework','assignment','activities'].includes(k)||!policy.weights[k]||!validScore(v?.obtained,v?.maximum)||v.maximum>1000000)fail(400,'Invalid manual activity score');
     scores[s][k]={obtained:v.obtained,maximum:v.maximum};
