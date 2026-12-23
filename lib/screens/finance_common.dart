@@ -1,4 +1,5 @@
 import 'student_avatar.dart';
+import '../data/school_tenant_scope.dart';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -28,11 +29,12 @@ class FinanceStudentPicker extends StatefulWidget {
     super.key,
     required this.students,
     required this.classes,
-    this.initialIds = const {},
+    this.initialIds = const {},this.tenant,
   });
   final List<StudentRecord> students;
   final List<SchoolClass> classes;
   final Set<String> initialIds;
+  final SchoolTenantScope? tenant;
 
   @override
   State<FinanceStudentPicker> createState() => _FinanceStudentPickerState();
@@ -119,7 +121,7 @@ class _FinanceStudentPickerState extends State<FinanceStudentPicker> {
                       dense: true,
                       contentPadding: EdgeInsets.zero,
                       value: _selected.contains(student.id),
-                      secondary: StudentAvatar(studentId:student.id,name:student.fullName,photoPath:student.photoPath),
+                      secondary: StudentAvatar(studentId:student.id,name:student.fullName,photoPath:student.photoPath,tenant:widget.tenant),
                       title: Text(student.listName, maxLines:2,overflow:TextOverflow.ellipsis,
                         style: const TextStyle(fontSize: 13)),
                       subtitle: Text(
@@ -156,11 +158,11 @@ class _FinanceStudentPickerState extends State<FinanceStudentPicker> {
 }
 
 Future<List<StudentRecord>?> pickFinanceStudents(
-    BuildContext context, FinanceScope scope) =>
+    BuildContext context, FinanceScope scope,{SchoolTenantScope? tenant}) =>
     showDialog<List<StudentRecord>>(
       context: context,
       builder: (_) => FinanceStudentPicker(
-        students: scope.students, classes: scope.classes),
+        students: scope.students, classes: scope.classes,tenant:tenant),
     );
 
 String? financeValidateAmount(String? input, {bool allowZero = false}) {
@@ -212,15 +214,16 @@ class FinanceMonthSelector extends StatelessWidget {
     super.key,
     required this.value,
     required this.onChanged,
-    this.label = 'Financial month',
+    this.label = 'Financial month',this.schoolTime=false,
   });
   final String value;
   final ValueChanged<String> onChanged;
   final String label;
+  final bool schoolTime;
 
   @override
   Widget build(BuildContext context) {
-    final now = DateTime.now();
+    final now = schoolTime?DateTime.now().toUtc().add(const Duration(hours:5)):DateTime.now();
     final options = [financeMonth(now), previousFinanceMonth(now)];
     return DropdownButtonFormField<String>(
       key: const Key('finance_month_selector'),

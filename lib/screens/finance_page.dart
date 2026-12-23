@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'school_tab_motion.dart';
+import '../data/school_tenant_scope.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 
 import '../data/finance_repository.dart';
 import '../data/school_errors.dart';
@@ -23,8 +25,9 @@ class FinancePage extends StatefulWidget {
     this.scopeLoader,
     this.repository,
     this.initialTab=0,
-    this.initialAction='',
+    this.initialAction='',this.tenant,
   });
+  final SchoolTenantScope? tenant;
   final int initialTab;
   final String initialAction;
   final String role;
@@ -37,7 +40,7 @@ class FinancePage extends StatefulWidget {
 
 class _FinancePageState extends State<FinancePage>
     with SingleTickerProviderStateMixin {
-  late final _repo = widget.repository ?? FinanceRepository();
+  late final _repo = widget.repository ?? FinanceRepository(tenant:widget.tenant);
   late final TabController _tabs;
   Future<FinanceScope>? _scope;
   int _scopeVersion = 0;
@@ -49,8 +52,9 @@ class _FinancePageState extends State<FinancePage>
   void initState() {
     super.initState();
     // Initialize before build, including for roles that have no finance access.
-    _selectedTab=widget.initialTab.clamp(0,12).toInt();
-    _tabs = TabController(length: 13, vsync: this,initialIndex:_selectedTab, animationDuration: schoolTabDuration);
+    final length=widget.tenant==null?13:4;
+    _selectedTab=widget.initialTab.clamp(0,length-1).toInt();
+    _tabs = TabController(length: length, vsync: this,initialIndex:_selectedTab, animationDuration: schoolTabDuration);
     _tabs.addListener(_syncTab);
   }
 
@@ -77,7 +81,7 @@ class _FinancePageState extends State<FinancePage>
     _dragDistance = 0;
   }
 
-  bool get _canManage => widget.role == 'owner' || widget.role == 'principal';
+  bool get _canManage => widget.tenant!=null?widget.role=='owner'&&SchoolTenantScope.financeEnabled&&FirebaseAuth.instance.currentUser?.uid==widget.tenant!.uid:widget.role == 'owner' || widget.role == 'principal';
 
   Future<FinanceScope> _load() => _scope ??= _fetchScope();
 
@@ -139,12 +143,12 @@ class _FinancePageState extends State<FinancePage>
           controller: _tabs,
           isScrollable: true,
           tabAlignment: TabAlignment.start,
-          tabs: const [
+          tabs: [
             Tab(text: 'Fee Setup'),
             Tab(text: 'Generate Finance'),
             Tab(text: 'One-time Fees'),
             Tab(text: 'Collections'),
-            Tab(text: 'Salary Setup'),
+            if(widget.tenant==null)...const [Tab(text: 'Salary Setup'),
             Tab(text: 'Pay Salary'),
             Tab(text: 'Expenses'),
             Tab(text: 'Analytics'),
@@ -152,7 +156,7 @@ class _FinancePageState extends State<FinancePage>
             Tab(text: 'Cashbook'),
             Tab(text: 'Corrections'),
             Tab(text: 'Reconciliation'),
-            Tab(text: 'Fee Adjustments'),
+            Tab(text: 'Fee Adjustments')],
           ],
         ),
       ),
@@ -191,6 +195,7 @@ class _FinancePageState extends State<FinancePage>
               FinanceOneTimeTab(scope: scope, repository: _repo),
         );
       case 3:
+        if(widget.tenant!=null)return FinanceCollectionsTab(repository:_repo,serverHistory:true);
         return SchoolCachedModule(title:'Fee collections',categories:const ['Fee bills'],embedded:true,
           enabled:widget.repository==null,liveBuilder:(_)=>FinanceCollectionsTab(repository:_repo,serverHistory:widget.repository==null));
       case 4:

@@ -8,6 +8,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
 import 'finance_models.dart';
+import 'school_tenant_scope.dart';
 import 'recurring_scholarship.dart';
 import 'school_admin_client.dart';
 import 'finance_scheduler_models.dart';
@@ -51,42 +52,60 @@ class FinanceGenerationResult {
 }
 
 class FinanceRepository {
-  FinanceRepository({FirebaseFirestore? firestore, FirebaseAuth? auth})
+  FinanceRepository({FirebaseFirestore? firestore, FirebaseAuth? auth,this.tenant})
       : _givenDb = firestore, _givenAuth = auth;
 
   final FirebaseFirestore? _givenDb;
   final FirebaseAuth? _givenAuth;
   // Lazy initialization allows UI/widget tests to inject fake repository methods.
-  late final FirebaseFirestore _db =
-      _givenDb ?? FirebaseFirestore.instance;
+  final SchoolTenantScope? tenant;
+  late final FirebaseFirestore _legacyDb = _givenDb ?? FirebaseFirestore.instance;
+  FirebaseFirestore get _db=>tenant==null?_legacyDb:throw StateError('Legacy finance database unavailable for registered schools.');
+  void checkTenant(){if(tenant!=null&&(!SchoolTenantScope.financeEnabled||_auth.currentUser?.uid!=tenant!.uid))throw StateError('School finance access unavailable.');}
+  CollectionReference<Map<String,dynamic>> _collection(String name){checkTenant();return tenant?.collection(name)??_db.collection(name);}
+  Future<Map<String,dynamic>> _request(String action,Map<String,dynamic> data)async{
+    checkTenant();final result=await SchoolAdminClient().request(action,data,tenant!.schoolId);checkTenant();return result;
+  }
+  static String? rateVersion(dynamic t){if(t is! Timestamp)return null;final second=DateTime.fromMillisecondsSinceEpoch(t.seconds*1000,isUtc:true).toIso8601String().split('.').first;return '$second.${t.nanoseconds.toString().padLeft(9,'0')}Z';}
+  String newFeeOperation()=>feeBills.doc().id;
+  Future<void> setTenantTuition({required String classId,required int amountMinor,required dynamic expected})async{await _request('financeSetTuition',{'classId':classId,'amountMinor':amountMinor,'expectedUpdatedAt':rateVersion(expected)});}
+  Future<String> collectTenantFee({required FinanceBill bill,required String operationId,required int amountMinor,required String method,String reference='',String notes='',String payerName=''})async{
+    final r=await _request('financeCollectFee',{'billId':bill.id,'paymentId':operationId,'amountMinor':amountMinor,'expectedPaidMinor':bill.paidMinor,'method':method,'reference':reference,'notes':notes,'payerName':payerName});return r['receiptId'] as String;
+  }
+  Future<int> createTenantOneTimeFees({required String groupId,required String category,required String description,required int amountMinor,required List<StudentRecord> students})async{
+    if(students.isEmpty||students.length>100)throw StateError('Select 1–100 students per one-time fee batch.');
+    final r=await _request('financeOneTimeFees',{'groupId':groupId,'month':financeMonth(DateTime.now().toUtc().add(const Duration(hours:5))),'category':category,'description':description,'amountMinor':amountMinor,'studentIds':students.map((s)=>s.id).toList()});return (r['created'] as int)+(r['existing'] as int);
+  }
   late final FirebaseAuth _auth = _givenAuth ?? FirebaseAuth.instance;
 
   CollectionReference<Map<String, dynamic>> get tuitionRates =>
-      _db.collection('finance_tuition_rates');
+      _collection('finance_tuition_rates');
   CollectionReference<Map<String, dynamic>> get transportRates =>
-      _db.collection('finance_transport_rates');
+      _collection('finance_transport_rates');
   CollectionReference<Map<String, dynamic>> get salaryRates =>
       _db.collection('finance_salary_rates');
   CollectionReference<Map<String, dynamic>> get recurringPlans =>
       _db.collection('finance_recurring_plans');
 
   CollectionReference<Map<String, dynamic>> get feeBills =>
-      _db.collection('finance_fee_bills');
+      _collection('finance_fee_bills');
   CollectionReference<Map<String, dynamic>> get salaryBills =>
       _db.collection('finance_salary_bills');
   CollectionReference<Map<String, dynamic>> get recurringBills =>
       _db.collection('finance_recurring_bills');
   CollectionReference<Map<String, dynamic>> get ledger =>
-      _db.collection('finance_ledger');
+      _collection('finance_ledger');
 
   String get _uid {
+    checkTenant();
     final uid = _auth.currentUser?.uid;
     if (uid == null) throw StateError('Sign in before recording finances.');
     return uid;
   }
 
   Future<List<StudentRecord>> loadStudents() async {
-    final snapshot = await _db.collection('students')
+    if(tenant!=null){final docs=await analyticsDocuments(_collection('students').where('active',isEqualTo:true),limit:2000,checkAccount:checkTenant);return docs.where((d)=>d.data()['status']=='admitted').map(StudentRecord.fromSnapshot).toList()..sort((a,b)=>a.fullName.compareTo(b.fullName));}
+    final snapshot = await _collection('students')
         .orderBy('fullName')
         .limit(1000)
         .get(const GetOptions(source: Source.server));
@@ -96,7 +115,8 @@ class FinanceRepository {
   }
 
   Future<List<SchoolClass>> loadClasses() async {
-    final snap = await _db.collection('classes')
+    if(tenant!=null){final docs=await analyticsDocuments(_collection('classes'),limit:300,checkAccount:checkTenant);return docs.where((d)=>d.data()['active']==true).map(SchoolClass.fromSnapshot).toList()..sort((a,b)=>a.label.compareTo(b.label));}
+    final snap = await _collection('classes')
         .get(const GetOptions(source: Source.server));
     final classes = snap.docs.map(SchoolClass.fromSnapshot)
         .where((item) => item.active).toList();
@@ -105,6 +125,7 @@ class FinanceRepository {
   }
 
   Future<List<StaffMember>> loadTeachers() async {
+    if(tenant!=null)return [];
     final snap = await _db.collection('staff')
         .where('roleType', isEqualTo: 'teacher')
         .limit(500)
@@ -115,6 +136,7 @@ class FinanceRepository {
 
   Future<Map<String, Map<String, dynamic>>> _rates(
       CollectionReference<Map<String, dynamic>> source) async {
+    if(tenant!=null){final docs=await analyticsDocuments(source,limit:2000,checkAccount:checkTenant);return {for(final d in docs)d.id:d.data()};}
     final snap = await source.limit(1000)
         .get(const GetOptions(source: Source.server));
     return {for (final d in snap.docs) d.id: d.data()};
@@ -131,6 +153,7 @@ class FinanceRepository {
     required SchoolClass schoolClass,
     required int amountMinor,
   }) async {
+    if(tenant!=null)throw StateError('Use the verified tuition rate editor.');
     if (amountMinor <= 0) throw ArgumentError('Tuition must be positive.');
     final ref = tuitionRates.doc(schoolClass.id);
     final uid = _uid;
@@ -156,6 +179,7 @@ class FinanceRepository {
   }) async {
     if (amountMinor < 0) throw ArgumentError('Amount cannot be negative.');
     if (students.isEmpty) throw ArgumentError('Choose students first.');
+    if(tenant!=null){var saved=0;for(var i=0;i<students.length;i+=100){final r=await _request('financeSetTransport',{'studentIds':students.skip(i).take(100).map((s)=>s.id).toList(),'amountMinor':amountMinor});saved+=r['saved'] as int;}return saved;}
     final uid = _uid;
     var saved = 0;
     for (var start = 0; start < students.length; start += 300) {
@@ -186,6 +210,13 @@ class FinanceRepository {
     required bool tuition,
     required bool transport,
   }) async {
+    if(tenant!=null){
+      if(!tuition&&!transport)throw ArgumentError('Select tuition or transport.');
+      final students=await loadStudents(),classes=(await loadClasses()).map((c)=>c.id).toSet();final eligible=students.where((s)=>classes.contains(s.classId)).toList();
+      var created=0,existing=0,missing=0;
+      for(var i=0;i<eligible.length;i+=50){final r=await _request('financeGenerateFees',{'month':month,'tuition':tuition,'transport':transport,'studentIds':eligible.skip(i).take(50).map((s)=>s.id).toList()});created+=r['created'] as int;existing+=r['existing'] as int;missing+=r['missingSetup'] as int;}
+      return FinanceGenerationResult(created:created,existing:existing,missingSetup:missing);
+    }
     _requireGenerationMonth(month);
     if (!tuition && !transport) {
       throw ArgumentError('Select tuition, transport, or both.');
@@ -290,6 +321,7 @@ class FinanceRepository {
     required List<StudentRecord> students,
     required Map<String, SchoolClass> classes,
   }) async {
+    if(tenant!=null)throw StateError('Use the verified one-time fee editor.');
     if (!financeOneTimeCategories.contains(category)) {
       throw ArgumentError('Select an approved one-time fee category.');
     }

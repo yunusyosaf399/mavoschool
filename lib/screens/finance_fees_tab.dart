@@ -148,7 +148,7 @@ class FinanceGenerateTab extends StatefulWidget {
 class _FinanceGenerateTabState extends State<FinanceGenerateTab> {
   @override
   void initState(){super.initState();if(widget.openScheduler)WidgetsBinding.instance.addPostFrameCallback((_) {if(mounted)_editGenerationDay();});}
-  String _month = financeMonth(DateTime.now());
+  late String _month = financeMonth(widget.repository.tenant==null?DateTime.now():DateTime.now().toUtc().add(const Duration(hours:5)));
   bool _tuition = true;
   bool _transport = false;
   bool _salary = false;
@@ -157,6 +157,7 @@ class _FinanceGenerateTabState extends State<FinanceGenerateTab> {
   String? _result;
 
   Future<void> _editGenerationDay() async {
+    if(widget.repository.tenant!=null)return;
     await Navigator.of(context).push<void>(MaterialPageRoute(
       builder: (_) => FinanceMonthlySchedulerPage(
         repository: widget.repository),
@@ -206,7 +207,7 @@ class _FinanceGenerateTabState extends State<FinanceGenerateTab> {
           'It never adds money to credit or debit.',
         style: TextStyle(fontSize: 12)),
       const SizedBox(height: 16),
-      FinanceMonthSelector(value: _month, onChanged: (s) =>
+      FinanceMonthSelector(value: _month, schoolTime:widget.repository.tenant!=null,onChanged: (s) =>
           setState(() => _month = s)),
       const SizedBox(height: 12),
       CheckboxListTile(
@@ -221,13 +222,13 @@ class _FinanceGenerateTabState extends State<FinanceGenerateTab> {
         title: const Text('Monthly transport fees'),
         subtitle: const Text('Only students with an individual transport rate'),
         onChanged: _busy ? null : (v) => setState(() => _transport = v ?? false)),
-      CheckboxListTile(
+      if(widget.repository.tenant==null)CheckboxListTile(
         key: const Key('generate_salaries'),
         value: _salary,
         title: const Text('Monthly teacher salaries'),
         subtitle: const Text('All active teachers with salary setup'),
         onChanged: _busy ? null : (v) => setState(() => _salary = v ?? false)),
-      CheckboxListTile(
+      if(widget.repository.tenant==null)CheckboxListTile(
         key: const Key('generate_recurring_expenses'),
         value: _recurringExpenses,
         title: const Text('Monthly recurring expenses'),
@@ -245,7 +246,7 @@ class _FinanceGenerateTabState extends State<FinanceGenerateTab> {
         padding: const EdgeInsets.all(16),
         child: SelectableText(_result!))),
       const SizedBox(height: 16),
-      Card(child: ListTile(
+      if(widget.repository.tenant==null)Card(child: ListTile(
         leading: const Icon(Icons.edit_calendar_outlined),
         title: const Text('Monthly finance scheduler'),
         subtitle: const Text('Schedule tuition, transport, salary and '
@@ -254,7 +255,7 @@ class _FinanceGenerateTabState extends State<FinanceGenerateTab> {
         onTap: _editGenerationDay,
       )),
       const SizedBox(height: 8),
-      const Text('Automatic execution requires a deployed Firebase Functions '
+      if(widget.repository.tenant==null)const Text('Automatic execution requires a deployed Firebase Functions '
           'scheduler on the Blaze plan. View its real deployment status and '
           'configure each type in Monthly finance scheduler.',
         style: TextStyle(fontSize: 11)),
@@ -278,6 +279,8 @@ class _FinanceOneTimeTabState extends State<FinanceOneTimeTab> {
   final _description = TextEditingController();
   String _category = financeOneTimeCategories.first;
   List<StudentRecord> _selected = [];
+  String? _operation;
+  String? _operationInput;
   bool _busy = false;
 
   @override
@@ -295,14 +298,16 @@ class _FinanceOneTimeTabState extends State<FinanceOneTimeTab> {
     }
     setState(() => _busy = true);
     try {
-      final count = await widget.repository.createOneTimeFees(
+      final input=(_category,_description.text,financeMinorUnits(_amount.text),(_selected.map((s)=>s.id).toList()..sort()).join(','));
+      if(widget.repository.tenant!=null){if(_operationInput!=null&&_operationInput!=input.toString())throw StateError('Previous request may have been recorded. Restore its original details and retry, or verify Collections before reopening this screen.');_operation??=widget.repository.newFeeOperation();_operationInput=input.toString();}
+      final count = widget.repository.tenant!=null?await widget.repository.createTenantOneTimeFees(groupId:_operation!,category:_category,description:_description.text,amountMinor:financeMinorUnits(_amount.text),students:_selected):await widget.repository.createOneTimeFees(
         category: _category, description: _description.text,
         amountMinor: financeMinorUnits(_amount.text),
         students: _selected, classes: widget.scope.classesById);
       if (!mounted) return;
       financeSnack(context, '$count one-time fee bills added. '
           'No credit has been recorded; collect payment in Collections.');
-      setState(() => _selected = []);
+      setState((){_selected=[];_operation=null;_operationInput=null;});
       _amount.clear();
       _description.clear();
     } catch (error) {
@@ -352,7 +357,7 @@ class _FinanceOneTimeTabState extends State<FinanceOneTimeTab> {
       OutlinedButton.icon(
         key: const Key('one_time_pick_students'),
         onPressed: _busy ? null : () async {
-          final picked = await pickFinanceStudents(context, widget.scope);
+          final picked = await pickFinanceStudents(context, widget.scope,tenant:widget.repository.tenant);
           if (picked != null) setState(() => _selected = picked);
         },
         icon: const Icon(Icons.people_outline),
@@ -542,6 +547,7 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
   }
 
   Future<void> _collect(FinanceBill bill) async {
+    final operation=widget.repository.tenant==null?null:widget.repository.newFeeOperation();
     final receipt = await showDialog<String>(
       context: context,
       builder: (_) => FinancePaymentDialog(
@@ -549,7 +555,7 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
         title: 'Collect student fee',
         submitLabel: 'Collect & record credit',
         onPay: (amount, method, reference, notes, payerName) =>
-            widget.repository.collectFee(
+            operation!=null?widget.repository.collectTenantFee(bill:bill,operationId:operation,amountMinor:amount,method:method,reference:reference,notes:notes,payerName:payerName):widget.repository.collectFee(
               billId: bill.id,
               amountMinor: amount,
               method: method,
@@ -683,7 +689,7 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        StudentAvatar(studentId:bill.studentId,name:bill.studentName,photoPath:_students[bill.studentId]?.photoPath),
+                        StudentAvatar(studentId:bill.studentId,name:bill.studentName,photoPath:_students[bill.studentId]?.photoPath,tenant:widget.repository.tenant),
                         const SizedBox(width:8),
                         Expanded(child: Text(
                           studentListName(bill.studentName,_students[bill.studentId]?.guardianName??''),
@@ -940,7 +946,7 @@ class _FinanceTuitionDialogState extends State<_FinanceTuitionDialog> {
     if (!_formKey.currentState!.validate() || _saving) return;
     setState(() => _saving = true);
     try {
-      await widget.repository.setTuition(
+      if(widget.repository.tenant!=null){await widget.repository.setTenantTuition(classId:_classId,amountMinor:financeMinorUnits(_amount.text),expected:widget.rates[_classId]?['updatedAt']);}else await widget.repository.setTuition(
         schoolClass: widget.scope.classes.firstWhere((c) => c.id == _classId),
         amountMinor: financeMinorUnits(_amount.text),
       );
@@ -1034,7 +1040,7 @@ class _FinanceTransportDialogState extends State<_FinanceTransportDialog> {
   }
 
   Future<void> _pickStudents() async {
-    final selection = await pickFinanceStudents(context, widget.scope);
+    final selection = await pickFinanceStudents(context, widget.scope,tenant:widget.repository.tenant);
     if (mounted && selection != null) {
       setState(() => _selected = selection);
     }
