@@ -11,6 +11,7 @@ import 'student_enrollment_history_page.dart';
 import 'student_status_dialog.dart';
 import 'student_exit_page.dart';
 import 'student_discipline_page.dart';
+import 'tenant_student_performance_page.dart';
 
 bool canEditAdmittedStudent(String role) =>
     role == 'owner' || role == 'principal';
@@ -311,6 +312,7 @@ class _StudentProfilePageState extends State<StudentProfilePage> {
               ListTile(leading:const Icon(Icons.history),title:const Text('Status history'),subtitle:const Text('Confidential enrollment decisions'),trailing:const Icon(Icons.chevron_right),
                 onTap:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentStatusHistoryPage(studentId:record.id,name:name,tenant:widget.tenant)))),
             ])),
+            if(widget.role=='owner'&&!record.isDraft&&widget.tenant!=null&&SchoolTenantScope.performanceEnabled&&SchoolTenantScope.examsEnabled)Card(child:ListTile(leading:const Icon(Icons.analytics_outlined),title:const Text('Academic performance'),subtitle:const Text('Released examination marks, recorded attendance and issued DMCs'),trailing:const Icon(Icons.chevron_right),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>TenantStudentPerformancePage(tenant:widget.tenant!,studentId:record.id,name:name))))),
             if(widget.role=='owner'&&!record.isDraft)Card(child:ListTile(leading:const Icon(Icons.history_edu),title:const Text('Enrollment history'),subtitle:const Text('Previous classes, attendance, fees and examination records'),trailing:const Icon(Icons.chevron_right),onTap:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>StudentEnrollmentHistoryPage(studentId:widget.studentId,name:name,tenant:widget.tenant))))),
             _section(context, 'Health and special needs', 'health', details),
             Card(
