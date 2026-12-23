@@ -73,3 +73,20 @@ test('daily lesson plan completion creates one teaching log; cancelled and futur
  await assert.rejects(f.act('academicFinishDailyLesson',{yearId:'future',itemId:'future1',expectedUpdatedAt:version(f.get(future+'/daily_lesson_plans/future1').updatedAt),completed:true}),{status:409});
  assert.equal(f.get(future+'/lessons/future1'),undefined);
 });
+
+test('formative topic scores are scoped, independent of exam marks, and unique per school date',async()=>{
+ const f=fixture(),day=new Date(Date.now()+5*3600000).toISOString().slice(0,10),year=Number(day.slice(0,4));
+ await f.act('academicSaveYear',{expectedUpdatedAt:null,value:{...f.year,title:year+'–'+(year+1),start:year+'-01-01',end:(year+1)+'-01-01'}});
+ await f.act('academicSavePlan',{expectedUpdatedAt:null,value:{book:'Math',topics:[{...f.topic,due:''}],published:true}});
+ const studentId='ST-2026-0001',value={topicId:'topic1',studentId,date:day,score:0,maxMarks:10,studentName:'Forged'};
+ f.seed('students/'+studentId,{active:true,status:'admitted',classId:'c',fullName:'Verified Student'});
+ await f.act('academicRecordTopicResult',{value});
+ const row=f.get(f.plan+'/topic_results/topic1__'+studentId+'__'+day);
+ assert.equal(row.studentName,'Verified Student');assert.equal(row.score,0);
+ await assert.rejects(f.act('academicRecordTopicResult',{value}),{status:409});
+ await assert.rejects(f.act('academicRecordTopicResult',{value:{...value,score:11}}),{status:400});
+ f.m.set('schools/b/students/ST-2026-0002',{active:true,status:'admitted',classId:'c'});
+ await assert.rejects(f.act('academicRecordTopicResult',{value:{...value,studentId:'ST-2026-0002'}}),{status:409});
+ assert(f.writes.every(x=>x.startsWith(f.root)));
+ assert(!f.writes.some(x=>x.includes('/examinations/')));
+});

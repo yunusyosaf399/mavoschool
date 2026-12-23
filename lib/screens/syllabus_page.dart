@@ -670,7 +670,7 @@ class _PlanPageState extends State<_PlanPage>{
         ListView(padding:const EdgeInsets.all(16),children:[
           Text(_s(plan['className'])+' · '+_s(widget.year['title'])+' · '+(published?'Published':'Draft')),
           if(_s(plan['book']).isNotEmpty)Text('Textbook: '+_s(plan['book'])),
-          if(widget.repo.tenant==null&&published&&progressAccess)OutlinedButton.icon(onPressed:busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>TopicPerformancePage(repo:widget.repo,plan:widget.record,year:widget.year))),icon:const Icon(Icons.analytics_outlined),label:const Text('Topic performance')),
+          if((widget.repo.tenant==null||SchoolTenantScope.performanceEnabled)&&published&&progressAccess)OutlinedButton.icon(onPressed:busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>TopicPerformancePage(repo:widget.repo,plan:widget.record,year:widget.year))),icon:const Icon(Icons.analytics_outlined),label:const Text('Topic performance')),
           if(widget.repo.tenant==null&&published)OutlinedButton.icon(onPressed:busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>LearningResourcesPage(repo:widget.repo,plan:widget.record,canEdit:widget.admin&&open))),icon:const Icon(Icons.folder_open),label:const Text('Learning resources')),
           if(plan['lastRevisionId']!=null)Text('Curriculum revised: '+(plan['updatedAt'] is Timestamp?syllabusDate((plan['updatedAt'] as Timestamp).toDate()):'Updated')),
           for(final t in topics)_topic(t),

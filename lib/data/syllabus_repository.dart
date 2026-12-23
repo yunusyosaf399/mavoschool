@@ -79,13 +79,21 @@ class SyllabusRepository{
     if(p.length!=8||p[0]!='schools'||p[1]!=t.schoolId||p[2]!='syllabus_classes'||p[4]!='years'||p[6]!='plans')throw StateError('Invalid school curriculum reference.');
     return {'classId':p[3],'yearId':p[5],'subjectId':p[7]};
   }
+  Future<void> recordTopicResult(DocumentReference<SyllabusData> plan,SyllabusData data)async{
+    if(tenant!=null){if(!SchoolTenantScope.performanceEnabled)throw StateError('Topic performance unavailable.');await _request('academicRecordTopicResult',{..._planKeys(plan),'value':data});return;}
+    final id=syllabusText(data['topicId'])+'__'+syllabusText(data['studentId'])+'__'+syllabusText(data['date']);
+    await db.runTransaction((tx)async{final target=plan.collection('topic_results').doc(id);if((await tx.get(target)).exists)throw StateError('A topic observation for this student and date already exists.');tx.set(target,{...data,'createdBy':uid,'createdAt':FieldValue.serverTimestamp()});});
+  }
   final DashboardLiveCache? dashboardCache;
   static const server=GetOptions(source:Source.server);
   String get uid=>auth.currentUser?.uid??(throw StateError('Sign in again.'));
-  Future<List<QueryDocumentSnapshot<SyllabusData>>> list(Query<SyllabusData> q)async=>
-    (await q.get(server).timeout(const Duration(seconds:20))).docs;
-  Future<SyllabusRecord> get(DocumentReference<SyllabusData> ref)=>
-    ref.get(server).timeout(const Duration(seconds:20));
+  void _checkTenant(){if(tenant!=null&&auth.currentUser?.uid!=tenant!.uid)throw StateError('School session changed.');}
+  Future<List<QueryDocumentSnapshot<SyllabusData>>> list(Query<SyllabusData> q)async{
+    _checkTenant();final result=await q.get(server).timeout(const Duration(seconds:20));_checkTenant();if(tenant!=null&&(result.metadata.isFromCache||result.metadata.hasPendingWrites||result.docs.any((d)=>!d.reference.path.startsWith('schools/${tenant!.schoolId}/'))))throw StateError('School records could not be verified.');return result.docs;
+  }
+  Future<SyllabusRecord> get(DocumentReference<SyllabusData> ref)async{
+    _checkTenant();if(tenant!=null&&!ref.path.startsWith('schools/${tenant!.schoolId}/'))throw StateError('Invalid school reference.');final result=await ref.get(server).timeout(const Duration(seconds:20));_checkTenant();if(tenant!=null&&(result.metadata.isFromCache||result.metadata.hasPendingWrites))throw StateError('School records could not be verified.');return result;
+  }
   CollectionReference<SyllabusData> get years=>collection('academic_years');
   CollectionReference<SyllabusData> plans(String c,String y)=>
     collection('syllabus_classes').doc(c).collection('years').doc(y).collection('plans');
@@ -181,7 +189,7 @@ class SyllabusRepository{
   /// Read the original assessment IDs. Parent reads use the safe timetable
   /// projection, never private examination rosters or other students' marks.
   Future<(List<SyllabusData>,List<String>)> linkedAssessments(SyllabusData plan,SyllabusData year,{required String role,String staffId='',String studentId=''})async{
-    if(tenant!=null&&!SchoolTenantScope.classworkEnabled)return (<SyllabusData>[],['Examinations and classwork are not connected to the school syllabus yet.']);
+    if(tenant!=null&&!SchoolTenantScope.classworkEnabled&&!SchoolTenantScope.examsEnabled)return (<SyllabusData>[],['Examinations and classwork are not connected to the school syllabus yet.']);
     final classId=syllabusText(plan['classId']),subject=syllabusText(plan['subject']);
     final first=syllabusText(year['start']),last=syllabusText(year['end']);
     final out=<SyllabusData>[],warnings=<String>[];
@@ -193,7 +201,7 @@ class SyllabusRepository{
       try{
         for(final doc in await list(query)){
           final d=doc.data(),date=syllabusText(doc.data()[papers?'examDate':'dueDate']);
-          if(d['classId']!=classId||d['subject']!=subject||date.compareTo(first)<0||date.compareTo(last)>0)continue;
+          if(d['classId']!=classId||(tenant==null?d['subject']!=subject:d['subjectId']!=plan['subjectId'])||date.compareTo(first)<0||date.compareTo(last)>0)continue;
           if(d['active']==false&&d['resultStatus']!='released')continue;
           out.add({'id':doc.id,'kind':d['kind']??(papers?'term':'assignment'),'title':d['sessionTitle']??d['title'],
             'date':date,'coverage':d['syllabusCoverage']??'','status':d['resultStatus']??'published',
@@ -201,7 +209,7 @@ class SyllabusRepository{
         }
       }catch(e){warnings.add((papers?'Examinations':'Classwork')+' could not be loaded: '+e.toString());}
     }
-    if(tenant!=null){await readSource(collection('classwork').where('classId',isEqualTo:classId),false);out.sort((a,b)=>syllabusText(a['date']).compareTo(syllabusText(b['date'])));warnings.add('Formal examinations and classroom tests are not connected yet.');return (out,warnings);}
+    if(tenant!=null){if(role!='owner')throw StateError('School assessment access unavailable.');if(SchoolTenantScope.classworkEnabled)await readSource(collection('classwork').where('classId',isEqualTo:classId),false);if(SchoolTenantScope.examsEnabled)await readSource(collection('examinations').where('classId',isEqualTo:classId),true);out.sort((a,b)=>syllabusText(a['date']).compareTo(syllabusText(b['date'])));return (out,warnings);}
     final Query<SyllabusData> exams=role=='parent'?db.collection('parent_class_schedules').doc(classId).collection('papers'):
       role=='teacher'?db.collection('examinations').where('staffId',isEqualTo:staffId).where('active',isEqualTo:true):
       db.collection('examinations').where('classId',isEqualTo:classId);

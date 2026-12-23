@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
+import '../data/school_tenant_scope.dart';
 import '../data/syllabus_repository.dart';
 import '../data/school_errors.dart';
 
@@ -12,16 +12,16 @@ class _TopicPerformancePageState extends State<TopicPerformancePage>{
   late final ref=widget.plan.reference.collection('topic_results');
   List<SyllabusRecord> rows=[],roster=[];
   List<SyllabusData> get topics=>syllabusRows(widget.plan.data()?['topics']);
-  bool get editable=>widget.year['status']!='archived';
+  bool get editable=>widget.repo.tenant==null?widget.year['status']!='archived':widget.year['status']=='active'&&SchoolTenantScope.performanceEnabled;
   bool busy=false;String? error,topicId;
   @override void initState(){super.initState();_run(_load);}
   Future<void> _run(Future<void> Function() f)async{
     if(busy)return;setState((){busy=true;error=null;});
-    try{await f();}catch(e){if(mounted)setState(()=>error=schoolErrorMessage(e));}
+    try{await f();}catch(e){if(mounted)setState((){rows=[];roster=[];error=schoolErrorMessage(e);});}
     finally{if(mounted)setState(()=>busy=false);}
   }
   Future<void> _load()async{
-    if(editable)roster=(await widget.repo.list(widget.repo.db.collection('class_rosters').doc(syllabusText(widget.plan.data()?['classId'])).collection('students').where('active',isEqualTo:true))).toList();
+    if(editable){final c=syllabusText(widget.plan.data()?['classId']);final query=widget.repo.tenant==null?widget.repo.collection('class_rosters').doc(c).collection('students').where('active',isEqualTo:true):widget.repo.collection('students').where('classId',isEqualTo:c);roster=(await widget.repo.list(query)).where((r)=>widget.repo.tenant==null||r.data()['active']==true&&r.data()['status']=='admitted').toList();}
     if(topicId!=null)rows=(await widget.repo.list(ref.where('topicId',isEqualTo:topicId))).toList();else{rows=[];}
   }
   Future<void> _record()async{
@@ -45,12 +45,7 @@ class _TopicPerformancePageState extends State<TopicPerformancePage>{
     score.dispose();max.dispose();
     if(data==null||!mounted)return;
     await _run(()async{
-      final id=syllabusText(data['topicId'])+'__'+syllabusText(data['studentId'])+'__'+syllabusText(data['date']);
-      await widget.repo.db.runTransaction((tx)async{
-        final target=ref.doc(id);
-        if((await tx.get(target)).exists)throw StateError('A topic observation for this student and date already exists.');
-        tx.set(target,{...data,'createdBy':widget.repo.uid,'createdAt':FieldValue.serverTimestamp()});
-      });
+      await widget.repo.recordTopicResult(widget.plan.reference,data);
       await _load();
     });
   }

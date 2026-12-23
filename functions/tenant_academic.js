@@ -9,7 +9,7 @@ const date=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinit
 const today=()=>new Date(Date.now()+5*3600000).toISOString().slice(0,10);
 const key=x=>String(x??'').trim().replaceAll('–','-').replace(/\s+/g,'');
 const str=(v,max,required=false)=>{if(typeof v!=='string'||v.length>max||(required&&!v.trim()))fail('Invalid curriculum text');return v.trim();};
-const actions=['academicSaveYear','academicSavePlan','academicCopyPlan','academicSaveProgress','academicLogLesson','academicProposeRevision','academicDecideRevision','academicSaveTerm','academicSaveClosure','academicRemoveClosure','academicCreateDailyLesson','academicFinishDailyLesson'];
+const actions=['academicSaveYear','academicSavePlan','academicCopyPlan','academicSaveProgress','academicLogLesson','academicProposeRevision','academicDecideRevision','academicSaveTerm','academicSaveClosure','academicRemoveClosure','academicCreateDailyLesson','academicFinishDailyLesson','academicRecordTopicResult'];
 async function bounded(tx,q,n){const s=await tx.get(q.limit(n+1));if(s.docs.length>n)fail('Too many academic records; narrow the request.',409);return s.docs;}
 function expected(old,b){if(version(old?.updatedAt)!==b.expectedUpdatedAt)fail('Record changed. Reload before saving.',409);}
 function yearInput(v){
@@ -91,6 +91,16 @@ async function academicAction(scope,b){
   }
   if(!current||current.published!==true)fail('Publish syllabus first',409);
   const topicMap=new Map(current.topics.map(t=>[t.id,t]));
+  if(b.action==='academicRecordTopicResult'){
+   const v=b.value,t=topicMap.get(v?.topicId);
+   if(old.status!=='active'||!t||!id(v.studentId)||!date(v.date)||v.date!==today()||v.date<old.start||v.date>old.end||typeof v.score!=='number'||typeof v.maxMarks!=='number'||!Number.isFinite(v.score)||!Number.isFinite(v.maxMarks)||v.maxMarks<=0||v.maxMarks>1000||v.score<0||v.score>v.maxMarks)fail('Invalid formative assessment or school date');
+   const student=(await tx.get(school.collection('students').doc(v.studentId))).data();
+   if(student?.active!==true||student.status!=='admitted'||student.classId!==b.classId)fail('Student is not enrolled in this class',409);
+   const ref=plan.collection('topic_results').doc(t.id+'__'+v.studentId+'__'+v.date);
+   if((await tx.get(ref)).data())fail('A topic observation for this student and date already exists',409);
+   tx.create(ref,{studentId:v.studentId,studentName:str(student.fullName??v.studentId,200,true),topicId:t.id,topic:t.topic,score:v.score,maxMarks:v.maxMarks,date:v.date,createdBy:scope.uid,createdAt:now});
+   return {};
+  }
   if(!id(b.itemId))fail('Invalid operation reference');
   if(b.action==='academicCreateDailyLesson'||b.action==='academicFinishDailyLesson'){
    const ref=plan.collection('daily_lesson_plans').doc(b.itemId),prior=(await tx.get(ref)).data();
