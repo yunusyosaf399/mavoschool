@@ -16,7 +16,12 @@ const {classworkAction,classworkOwnerActions}=require('./tenant_classwork');
 const {examActions,examAction}=require('./tenant_exams');
 const {gradeActions,gradeAction}=require('./tenant_dmc');
 const {authorActions,authorAction}=require('./tenant_exam_authoring');
+const {financeActions,financeAction}=require('./tenant_finance');
 async function directoryAction(scope,body,stamp){
+ if(financeActions.includes(body.action)){
+  if(process.env.TENANT_FINANCE_ENABLED!=='true')throw new TenantAccessError('Tenant finance is not enabled yet',403);
+  return financeAction(scope,body);
+ }
  if(authorActions.includes(body.action)){
   if(process.env.TENANT_EXAMS_ENABLED!=='true'||process.env.TENANT_EXAM_AUTHORING_ENABLED!=='true')throw new TenantAccessError('Question paper authoring is not enabled yet',403);
   return authorAction(scope,body);

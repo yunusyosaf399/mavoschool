@@ -1,0 +1,71 @@
+'use strict';
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {academicAction}=require('../tenant_academic');
+const {financeAction}=require('../tenant_finance');
+const {authorizeClassworkMember}=require('../tenant_authorization');
+const {Timestamp}=require('firebase-admin/firestore');
+const {version}=require('../tenant_admission');
+const {directoryAction}=require('../tenant_directory');
+function fixture(){
+ const root='schools/a/',m=new Map(),writes=[];
+ const ref=path=>({path,id:path.split('/').at(-1),collection:n=>query(path+'/'+n),doc:n=>ref(path+'/'+n)});
+ const query=(path,cap=Infinity,filters=[])=>({...ref(path),q:true,cap,filters,limit:n=>query(path,n,filters),where:(k,op,v)=>query(path,cap,[...filters,[k,v,op]])});
+ const snap=r=>({id:r.id,data:()=>m.get(r.path)});
+ const tx={get:async r=>r.q?{docs:[...m.keys()].filter(p=>p.startsWith(r.path+'/')&&!p.slice(r.path.length+1).includes('/')).filter(p=>r.filters.every(([k,v,op])=>op==='array-contains'?m.get(p)[k]?.includes(v):m.get(p)[k]===v)).sort().slice(0,r.cap).map(p=>snap(ref(p)))}:snap(r),create:(r,d)=>{assert(!m.has(r.path));writes.push(r.path);m.set(r.path,d);},set:(r,d)=>{writes.push(r.path);m.set(r.path,d);},update:(r,d)=>{writes.push(r.path);m.set(r.path,{...m.get(r.path),...d});},delete:r=>{writes.push(r.path);m.delete(r.path);}};
+ const scope={uid:'owner-a',schoolId:'a',runTransaction:async fn=>fn(tx,ref('schools/a'))};
+ const seed=(p,d)=>m.set(root+p,d),get=p=>m.get(root+p);
+ seed('classes/c',{name:'Grade 1',active:true});seed('classes/c/subjects/math',{name:'Math',active:true});
+ const yearId='y1',year={title:'2025–2026',start:'2025-01-01',end:'2026-01-01',status:'active',terms:['First Term','Final Term']};
+ const topic={id:'topic1',chapter:'Numbers',topic:'Addition',periods:2,due:'2025-01-05',term:'First Term',pages:'',objective:''};
+ const act=(action,b={})=>academicAction(scope,{action,yearId,classId:'c',subjectId:'math',...b});
+ const plan='syllabus_classes/c/years/y1/plans/math',yr='academic_years/y1';
+ const setup=()=>act('academicSaveYear',{expectedUpdatedAt:null,value:year});
+ return {root,m,writes,seed,get,act,scope,year,topic,plan,yr,setup,db:{collection:n=>query(n),runTransaction:async fn=>fn(tx)}};
+}
+
+
+
+test('monthly fee generation is deterministic, uses live class rates and does not create cash entries',async()=>{
+ const f=fixture(),sid='ST-2026-0001',month=new Date(Date.now()+5*3600000).toISOString().slice(0,7);
+ f.seed('students/'+sid,{fullName:'Student',active:true,status:'admitted',classId:'c'});
+ const act=(action,b={})=>financeAction(f.scope,{action,...b});
+ await act('financeSetTuition',{classId:'c',amountMinor:50000,expectedUpdatedAt:null});
+ await assert.rejects(act('financeSetTuition',{classId:'c',amountMinor:60000,expectedUpdatedAt:null}),{status:409});
+ await act('financeSetTransport',{studentIds:[sid],amountMinor:10000});
+ const args={studentIds:[sid],month,tuition:true,transport:true};
+ assert.equal((await act('financeGenerateFees',args)).created,2);
+ assert.equal((await act('financeGenerateFees',args)).existing,2);
+ const key='FEE-'+month.replace('-','')+'-tuition-'+sid;
+ assert.equal(f.get('finance_fee_bills/'+key).amountMinor,50000);
+ assert(!f.writes.some(p=>p.includes('/finance_ledger/')));
+ f.m.set('schools/b/students/foreign',{active:true,status:'admitted',classId:'c'});
+ await assert.rejects(act('financeGenerateFees',{...args,studentIds:['foreign']}),{status:409});
+ assert(f.writes.every(p=>p.startsWith(f.root)));
+});
+test('partial fee payments are atomic, idempotent and reject stale balances and overpayments',async()=>{
+ const f=fixture(),sid='ST-2026-0001',month=new Date(Date.now()+5*3600000).toISOString().slice(0,7),act=(action,b={})=>financeAction(f.scope,{action,...b});
+ f.seed('students/'+sid,{fullName:'Student',active:true,status:'admitted',classId:'c'});
+ const args={studentIds:[sid],month,category:'Examination Fee',amountMinor:10000,groupId:'g',description:''};
+ await act('financeOneTimeFees',args);assert.equal((await act('financeOneTimeFees',args)).existing,1);
+ const billId='ONE-g-'+sid,pay={billId,paymentId:'r1',amountMinor:4000,expectedPaidMinor:0,method:'Cash'};
+ await act('financeCollectFee',pay);assert.equal((await act('financeCollectFee',pay)).existing,true);
+ assert.equal(f.get('finance_fee_bills/'+billId).paidMinor,4000);
+ assert.equal(f.get('finance_ledger/r1').amountMinor,4000);
+ await assert.rejects(act('financeCollectFee',{...pay,paymentId:'r2'}),{status:409});
+ await assert.rejects(act('financeCollectFee',{...pay,paymentId:'r2',expectedPaidMinor:4000,amountMinor:6001}),{status:409});
+ await act('financeCollectFee',{...pay,paymentId:'r2',expectedPaidMinor:4000,amountMinor:6000});
+ assert.equal(f.get('finance_fee_bills/'+billId).status,'paid');
+ await assert.rejects(act('financeCollectFee',{...pay,amountMinor:1}),{status:409});
+ await assert.rejects(directoryAction(f.scope,{action:'financeCollectFee'},()=>null),{status:403});
+});
+test('recurring scholarship reduces generated obligation without cash entry',async()=>{
+ const f=fixture(),sid='ST-2026-0001',month=new Date(Date.now()+5*3600000).toISOString().slice(0,7),key=Number(month.replace('-','')),act=(action,b={})=>financeAction(f.scope,{action,...b});
+ f.seed('students/'+sid,{fullName:'Student',active:true,status:'admitted',classId:'c'});
+ await act('financeSetTuition',{classId:'c',amountMinor:10001,expectedUpdatedAt:null});
+ f.seed('finance_recurring_scholarships/'+sid+'_tuition',{studentId:sid,category:'tuition',current:{id:'s',from:key,to:key,bps:5000,note:'Half'},previous:{id:'',from:0,to:0}});
+ await act('financeGenerateFees',{studentIds:[sid],month,tuition:true,transport:false});
+ const b=f.get('finance_fee_bills/FEE-'+month.replace('-','')+'-tuition-'+sid);
+ assert.equal(b.originalAmountMinor,10001);assert.equal(b.adjustmentMinor,5001);assert.equal(b.amountMinor,5000);
+ assert(!f.writes.some(p=>p.includes('/finance_ledger/')));
+});

@@ -55,6 +55,7 @@ service cloud.firestore {
    }
    match /teacher_leave_days/{dayId} { allow get: if activeSchoolOwner(schoolId); }
    match /{section}/{recordId} { allow get, list: if activeSchoolOwner(schoolId) && section in ['grade_policies','grade_class_policies','dmc_cards','dmc_component_scores']; }
+   match /{section}/{recordId} { allow get, list: if activeSchoolOwner(schoolId) && section in ['finance_tuition_rates','finance_transport_rates','finance_fee_bills','finance_ledger']; }
    match /exam_term_control/{recordId} { allow get, list: if activeSchoolOwner(schoolId); }
    match /exam_term_cycles/{cycleId} { allow get, list: if activeSchoolOwner(schoolId); }
    match /exam_term_drafts/{cycleId} { allow get, list: if activeSchoolOwner(schoolId); }
