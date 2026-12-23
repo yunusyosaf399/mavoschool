@@ -36,11 +36,12 @@ async function paper(tx,school,p,cal){
  const endMinute=p.startMinute+p.durationMinutes;
  return {assignmentId:p.assignmentId,staffId:a.staffId,classId:a.classId,className:a.className??c.name??'',subjectId:a.subjectId,subject:s.name,examDate:p.date,paperType:p.type,startMinute:p.startMinute,endMinute,durationMinutes:p.durationMinutes,endAt:Timestamp.fromMillis(Date.parse(p.date+'T00:00:00Z')+(endMinute-300)*60000),maxMarks:p.maxMarks,instructions:text(p.instructions??'',1000),syllabusCoverage:text(p.syllabusCoverage??'',20000)};
 }
-async function complete(tx,ref,p){
+async function complete(tx,ref,p,expectedScores){
  const expected=p.expectedStudentIds;
  if(!list(expected,1000)||!expected.length||!list(p.markedStudentIds,1000)||!same(expected,p.markedStudentIds))fail('Enter all student marks first',409);
  const marks=await rows(tx,ref.collection('marks'),1000);
  if(!same(marks.map(r=>r.id),expected)||marks.some(r=>{const m=r.data();return m.examId!==ref.id||m.studentId!==r.id||m.classId!==p.classId||!mark(m.score,p.maxMarks);}))fail('Incomplete or inconsistent marks',409);
+ if(expectedScores!==undefined&&(!map(expectedScores)||!same(Object.keys(expectedScores),expected)||marks.some(r=>expectedScores[r.id]!==r.data().score)))fail('Marks changed since you opened the register. Refresh before submission.',409);
 }
 const teacherActions=['examTeacherList','examTeacherRegister','examTeacherAssignments','examTeacherTopics','examPublish','examSaveMarks','examSubmit'];
 const parentActions=['examParentChildren','examParentResults'];
@@ -231,7 +232,8 @@ async function examAction(scope,b,role='owner'){
   }
   if(b.action==='examSubmit'||b.action==='examSetResult'&&b.release===true){
    if(p.resultStatus!==(b.action==='examSubmit'?'draft':'submitted')||typeof p.endAt?.toMillis!=='function'||p.endAt.toMillis()>now.toMillis()||c&&Object.hasOwn(c.excludedDates??{},p.examDate))fail('Paper must have ended and be ready for submission or release',409);
-   await complete(tx,ref,p);
+   if(role==='teacher'&&b.action==='examSubmit'&&!map(b.expectedScores))fail('Verify all displayed marks before submission',409);
+   await complete(tx,ref,p,role==='teacher'?b.expectedScores:undefined);
    tx.update(ref,{resultStatus:b.action==='examSubmit'?'submitted':'released',...(b.action==='examSubmit'?{submittedBy:scope.uid,submittedAt:now}:{releasedBy:scope.uid,releasedAt:now}),updatedAt:now});
    if(b.action==='examSetResult'&&c)tx.update(cref,{releasedPaperIds:[...new Set([...c.releasedPaperIds,b.examId])],lastPaperId:b.examId,updatedAt:now});return {};
   }

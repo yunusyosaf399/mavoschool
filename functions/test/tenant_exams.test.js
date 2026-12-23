@@ -117,7 +117,8 @@ test('verified teacher marks are locked, only assigned papers can be accessed, a
  await self('examSaveMarks',{scores:{[f.student]:0},expected:{[f.student]:null}});
  await assert.rejects(self('examSaveMarks',{scores:{[f.student]:1},expected:{[f.student]:0}}),{status:409});
  await self('examSaveMarks',{scores:{[f.other]:5},expected:{[f.other]:null}});
- await self('examSubmit');
+ await assert.rejects(self('examSubmit',{expectedScores:{[f.student]:1,[f.other]:5}}),{status:409});
+ await self('examSubmit',{expectedScores:{[f.student]:0,[f.other]:5}});
  await assert.rejects(self('examSetResult',{release:true}),{status:403});
  await assert.rejects(self('examPublish',publish),{status:403});
  f.seed('teacher_assignments/a',{...f.get('teacher_assignments/a'),active:false});
@@ -141,4 +142,28 @@ test('parent receives only linked child marks after term declaration and never t
  assert.equal(items.length,1);assert.equal(items[0].score,8);assert.equal(items[0].rosterSnapshot,undefined);
  f.seed('students/'+f.student,{...f.get('students/'+f.student),details:{guardian:{email:'changed@example.test'}}});
  await assert.rejects(self('examParentResults'),{status:403});
+});
+
+test('academic permission is independent of classwork permission; teacher-created tests require own active assignment',async()=>{
+ const f=await setupExam(),uid='teacher-a',email='teacher@example.test',staffId='EMP-2026-0001';
+ f.m.set('schools/a',{status:'active'});f.m.set('school_links/'+uid,{schoolId:'a'});
+ f.seed('members/'+uid,{role:'teacher',active:true});
+ f.seed('staff/'+staffId,{active:true,roleType:'teacher',email});
+ const profile={role:'teacher',active:true,email,staffId,permissions:{teacher_classwork:true}};
+ f.seed('users/'+uid,profile);
+ const auth={verifyIdToken:async()=>({uid,email,email_verified:true})};
+ const authorize=()=>authorizeClassworkMember({auth,db:f.db,token:'ok',schoolId:'a',role:'teacher',examination:true});
+ await assert.rejects(authorize(),{status:403});
+ f.seed('users/'+uid,{...profile,permissions:{teacher_academics:true}});
+ const scope=await authorize();
+ const self=(action,v={})=>examAction(scope,{action,...v},'teacher');
+ assert.equal((await self('examTeacherAssignments')).items.length,1);
+ const {paperIds:[examId]}=await self('examPublish',{...f.publish,kind:'test',category:'Monthly Test',year:null});
+ assert.equal(f.get('examinations/'+examId).academicYear,2025);
+ const list=(await self('examTeacherList')).items;assert.equal(list.length,1);assert.equal(list[0].rosterSnapshot,undefined);
+ const otherStaff='EMP-2026-0002';f.seed('staff/'+otherStaff,{active:true,roleType:'teacher'});
+ f.seed('teacher_assignments/other',{...f.get('teacher_assignments/a'),staffId:otherStaff});
+ await assert.rejects(self('examPublish',{...f.publish,kind:'test',category:'Weekly Test',papers:[{...f.publish.papers[0],assignmentId:'other'}]}),{status:403});
+ f.seed('users/'+uid,{...profile,permissions:{teacher_academics:false}});
+ await assert.rejects(self('examTeacherList'),{status:403});
 });

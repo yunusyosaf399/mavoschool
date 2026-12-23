@@ -295,7 +295,7 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
         final entries=scores.entries.where((e)=>_loadedScores[e.key]!=e.value).toList();
         if(entries.any((e)=>_loadedScores.containsKey(e.key)))throw StateError('Saved marks require school-approved correction.');
         for(var i=0;i<entries.length;i+=200){final chunk=entries.skip(i).take(200).toList();await widget.member!.request('examSaveMarks',{'examId':widget.examId,'scores':Map<String,double>.fromEntries(chunk),'expected':{for(final e in chunk)e.key:_loadedScores[e.key]}});for(final e in chunk)_loadedScores[e.key]=e.value;}
-        if(submit)await widget.member!.request('examSubmit',{'examId':widget.examId});
+        if(submit)await widget.member!.request('examSubmit',{'examId':widget.examId,'expectedScores':scores});
         if(mounted){setState(()=>_locked=submit);ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(submit?'Results submitted for review.':'Examination marks saved.')));}return;
       }
       if(widget.tenant!=null){
