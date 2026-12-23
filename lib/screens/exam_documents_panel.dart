@@ -5,18 +5,21 @@ import '../data/exam_documents_repository.dart';
 import '../data/exam_document_print.dart';
 import '../data/school_errors.dart';
 import '../data/admission_storage.dart';
+import '../data/school_tenant_scope.dart';
+import '../data/school_print_identity.dart';
 import 'student_avatar.dart';
 import 'school_print_wizard.dart';
 
 class ExamDocumentsPanel extends StatefulWidget {
-  const ExamDocumentsPanel({super.key,required this.role,required this.kind});
+  const ExamDocumentsPanel({super.key,required this.role,required this.kind,this.tenant});
+  final SchoolTenantScope? tenant;
   final String role;
   final ExamDocumentKind kind;
   @override
   State<ExamDocumentsPanel> createState()=>_ExamDocumentsPanelState();
 }
 class _ExamDocumentsPanelState extends State<ExamDocumentsPanel>{
-  late final _repo=ExamDocumentsRepository();
+  late final _repo=ExamDocumentsRepository(tenant:widget.tenant);
   late Future<List<ExamDocumentPaper>> _papers=_repo.papers(widget.role);
   String? _session,_classId,_paperId;
   bool _busy=false;
@@ -52,8 +55,8 @@ class _ExamDocumentsPanelState extends State<ExamDocumentsPanel>{
   }
   Future<Map<String,Uint8List>> _loadSlipPhotos(String uid,List<ExamDocumentStudent> students)async{
     final photos=<String,Uint8List>{};
-    if(!AdmissionStorage.isConfigured)return photos;
-    final storage=AdmissionStorage();
+    final storage=AdmissionStorage(tenant:widget.tenant);
+    if(!storage.configured){storage.close();return photos;}
     try{
       // Fetch fresh photos only for selected students, via the authorized
       // photo-only endpoint. Never copy images into Firestore or a public URL.
@@ -63,7 +66,9 @@ class _ExamDocumentsPanelState extends State<ExamDocumentsPanel>{
         setState(()=>_progress='Loading student photos: '+i.toString()+' / '+students.length.toString());
         await Future.wait(group.map((student)async{
           try{
-            final bytes=await storage.downloadStudentPhoto(student.id);
+            final Uint8List bytes;
+            if(widget.tenant!=null){final path=await _repo.photoPath(widget.role,student.id);if(path==null)return;bytes=await storage.downloadFile(path);}
+            else{bytes=await storage.downloadStudentPhoto(student.id);}
             if(FirebaseAuth.instance.currentUser?.uid==uid&&bytes.isNotEmpty&&
                 bytes.length<=AdmissionStorage.maxPhotoBytes)photos[student.id]=bytes;
           }catch(_){/* Missing or unavailable photo: print a placeholder. */}
@@ -86,10 +91,13 @@ class _ExamDocumentsPanelState extends State<ExamDocumentsPanel>{
       if(selected.isEmpty||(_slips&&selected.length!=_selected.length))throw StateError('Student roster changed. Load the document again.');
       final output=ExamDocumentData(papers:fresh.papers,students:selected,scores:fresh.scores,
         remarks:fresh.remarks,policy:fresh.policy,warnings:fresh.warnings,blankMarks:fresh.blankMarks);
+      RegisteredPrintIdentity? branding;Uint8List? logo;
+      if(widget.tenant!=null){final verified=await SchoolTenantScope.verifyOwner(schoolId:widget.tenant!.schoolId);if(verified.uid!=uid)throw StateError('School session changed.');branding=RegisteredPrintIdentity.fromData(await verified.registeredIdentity());final storage=AdmissionStorage(tenant:verified);try{logo=await storage.downloadSchoolLogoIfPresent();}finally{storage.close();}}
       final photos=_slips?await _loadSlipPhotos(uid,selected):<String,Uint8List>{};
       if(!mounted||FirebaseAuth.instance.currentUser?.uid!=uid)return;
       setState(()=>_progress='Generating PDF…');
-      final bytes=await ExamDocumentPrint.build(widget.kind,output,photos:photos);
+      if(widget.tenant!=null){final verified=await SchoolTenantScope.verifyOwner(schoolId:widget.tenant!.schoolId);if(verified.uid!=uid)throw StateError('School session changed.');}
+      final bytes=await ExamDocumentPrint.build(widget.kind,output,photos:photos,branding:branding,registeredLogo:logo);
       if(!mounted||FirebaseAuth.instance.currentUser?.uid!=uid)return;
       if(_slips&&photos.length<selected.length){
         _message((selected.length-photos.length).toString()+' student photo(s) unavailable. Placeholder boxes will be printed.');
@@ -111,6 +119,7 @@ class _ExamDocumentsPanelState extends State<ExamDocumentsPanel>{
     );
   @override Widget build(BuildContext context)=>FutureBuilder<List<ExamDocumentPaper>>(
     future:_papers,builder:(context,snapshot){
+      if(widget.tenant!=null&&FirebaseAuth.instance.currentUser?.uid!=widget.tenant!.uid)return const Center(child:Text('School session changed.'));
       if(snapshot.hasError)return Center(child:Column(mainAxisSize:MainAxisSize.min,children:[
         Text(schoolErrorMessage(snapshot.error!)),TextButton(onPressed:_refresh,child:const Text('Retry')),
       ]));
@@ -164,7 +173,7 @@ class _ExamDocumentsPanelState extends State<ExamDocumentsPanel>{
             ]),
             for(final student in data.students)CheckboxListTile(
               dense:true,contentPadding:EdgeInsets.zero,title:Text(student.name),
-              secondary:StudentAvatar(studentId:student.id,name:student.name),
+              secondary:StudentAvatar(studentId:student.id,name:student.name,tenant:widget.tenant),
               subtitle:Text('Roll No. '+student.roll),value:_selected.contains(student.id),
               onChanged:_busy?null:(v)=>setState((){
                 if(v==true){_selected.add(student.id);}else{_selected.remove(student.id);}

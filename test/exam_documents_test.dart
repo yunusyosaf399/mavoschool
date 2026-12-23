@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:suffah_high_school/data/exam_documents_repository.dart';
 import 'package:suffah_high_school/data/exam_document_print.dart';
 import 'package:suffah_high_school/data/grade_policy.dart';
+import 'package:suffah_high_school/data/school_print_identity.dart';
 
 final policy=GradePolicy(name:'School policy',weights:defaultGradeWeights,thresholds:defaultGradeThresholds);
 ExamDocumentPaper paper({String id='paper-1',String subject='Mathematics'})=>ExamDocumentPaper(id,{
@@ -78,6 +79,11 @@ void main(){
       expect(bytes.take(4),[37,80,68,70]);
       expect(pages(bytes),(count+1)~/2);
     }
+  });
+  test('registered school documents preserve manual registers and two slips per A4 without legacy logo',()async{
+    final p=paper(),d=ExamDocumentData(papers:[p],students:examDocumentRoster(p),blankMarks:true);
+    const branding=RegisteredPrintIdentity(name:'Registered School',address:'School Street');
+    for(final kind in ExamDocumentKind.values){final bytes=await ExamDocumentPrint.build(kind,d,branding:branding);expect(bytes.take(4),[37,80,68,70]);expect(pages(bytes),kind==ExamDocumentKind.slips?2:1);}
   });
   test('student photos decode safely and corrupt images fall back',(){
     final source=img.encodePng(img.Image(width:20,height:30));
