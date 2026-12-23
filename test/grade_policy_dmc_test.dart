@@ -72,6 +72,9 @@ void main(){
     expect(bytes.take(4),[37,80,68,70]);
     final pdf=latin1.decode(bytes);
     expect(RegExp(r'/Type\s*/Page\b').allMatches(pdf).length,4);
+    final registered=await DmcPrintDocuments.build([{...card,'branding':{'name':'Registered School','address':'School Street','phones':'123'},'subjects':manySubjects,'classPosition':1,'classSize':5}],registeredSchool:true);
+    expect(RegExp(r'/Type\s*/Page\b').allMatches(latin1.decode(registered)).length,2);
+    await expectLater(DmcPrintDocuments.build([card],registeredSchool:true),throwsStateError);
     final before=jsonEncode(card);
     final clock=Stopwatch()..start();
     final batch=await DmcPrintDocuments.build([for(var i=0;i<10;i++){...card,'serial':'TEST-'+i.toString()}]);

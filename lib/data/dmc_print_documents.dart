@@ -24,10 +24,10 @@ class DmcPrintDocuments{
       </g>
     </svg>''');
   }
-  static pw.Widget _frame(pw.MemoryImage logo,pw.Widget content)=>pw.Stack(children:[
+  static pw.Widget _frame(pw.MemoryImage? logo,pw.Widget content)=>pw.Stack(children:[
     pw.Positioned.fill(child:pw.Container(decoration:pw.BoxDecoration(border:pw.Border.all(color:navy,width:1.2)),margin:const pw.EdgeInsets.all(2))),
     pw.Positioned.fill(child:pw.Container(decoration:pw.BoxDecoration(border:pw.Border.all(color:gold,width:.5)),margin:const pw.EdgeInsets.all(6))),
-    pw.Positioned.fill(child:pw.Center(child:pw.Opacity(opacity:.30,child:pw.Image(logo,width:235,height:235,fit:pw.BoxFit.contain)))),
+    if(logo!=null)pw.Positioned.fill(child:pw.Center(child:pw.Opacity(opacity:.30,child:pw.Image(logo,width:235,height:235,fit:pw.BoxFit.contain)))),
     pw.Positioned(top:0,left:0,child:_corner(false,false)),
     pw.Positioned(top:0,right:0,child:_corner(true,false)),
     pw.Positioned(bottom:0,left:0,child:_corner(false,true)),
@@ -81,7 +81,8 @@ class DmcPrintDocuments{
     }
     return badges;
   }
-  static pw.Widget _badge(int kind,Map<int,({pw.MemoryImage? image,String? svg})> badges,double size){
+  static pw.Widget _badge(int kind,Map<int,({pw.MemoryImage? image,String? svg})> badges,double size,{bool registeredSchool=false}){
+    if(registeredSchool)return pw.Container(width:size,height:size,alignment:pw.Alignment.center,decoration:pw.BoxDecoration(shape:pw.BoxShape.circle,border:pw.Border.all(color:gold,width:2)),child:_text(kind==0?'CERTIFICATE':const ['','1st','2nd','3rd'][kind],size:kind==0?7:15,bold:true,color:navy));
     final asset=badges[kind];
     final image=asset?.image,svg=asset?.svg;
     return pw.Column(mainAxisSize:pw.MainAxisSize.min,children:[
@@ -91,12 +92,12 @@ class DmcPrintDocuments{
 
     ]);
   }
-  static pw.Widget _awards(Map<String,dynamic> card,Map<int,({pw.MemoryImage? image,String? svg})> badges,double size){
+  static pw.Widget _awards(Map<String,dynamic> card,Map<int,({pw.MemoryImage? image,String? svg})> badges,double size,{bool registeredSchool=false}){
     final kinds=badgeKinds(card['classPosition'],card['schoolPosition']);
     final winner=kinds.length>1?kinds.last:null;
     return pw.Row(mainAxisAlignment:pw.MainAxisAlignment.center,children:[
-      if(winner!=null)...[_badge(winner,badges,size),pw.SizedBox(width:38)],
-      _badge(0,badges,size),
+      if(winner!=null)...[_badge(winner,badges,size,registeredSchool:registeredSchool),pw.SizedBox(width:38)],
+      _badge(0,badges,size,registeredSchool:registeredSchool),
     ]);
   }
   static pw.Widget _photo(Uint8List? bytes){
@@ -110,11 +111,11 @@ class DmcPrintDocuments{
     final s=GradeScore.parse(data);return s==null?'—':gradeNumber(s.obtained)+' / '+gradeNumber(s.maximum);
   }
   static String _number(dynamic v)=>v is num?gradeNumber(v):'—';
-  static pw.Widget _header(pw.MemoryImage logo,String title,String serial)=>pw.Column(children:[
-    pw.Row(children:[pw.Image(logo,width:55,height:55),pw.SizedBox(width:12),pw.Expanded(child:pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
-      _text(SchoolPrintIdentity.name,size:19,bold:true,color:navy),
-      _text(SchoolPrintIdentity.address+' · '+SchoolPrintIdentity.phones,size:8),
-      _text(SchoolPrintIdentity.email,size:8),
+  static pw.Widget _header(pw.MemoryImage? logo,String title,String serial,{RegisteredPrintIdentity? branding})=>pw.Column(children:[
+    pw.Row(children:[if(logo!=null)...[pw.Image(logo,width:55,height:55,fit:pw.BoxFit.contain),pw.SizedBox(width:12)],pw.Expanded(child:pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
+      _text(branding?.name??SchoolPrintIdentity.name,size:19,bold:true,color:navy),
+      _text(branding==null?SchoolPrintIdentity.address+' · '+SchoolPrintIdentity.phones:[branding.address,branding.phones].where((s)=>s.isNotEmpty).join(' · '),size:8),
+      _text(branding?.email??SchoolPrintIdentity.email,size:8),
       _text(title,size:14,bold:true),
     ]))]),
     pw.Divider(color:navy),pw.Align(alignment:pw.Alignment.centerRight,child:_text('Serial: '+serial,size:9,bold:true)),pw.SizedBox(height:8),
@@ -136,13 +137,13 @@ class DmcPrintDocuments{
       if(signer!=null)pw.FittedBox(fit:pw.BoxFit.scaleDown,child:_text(signer.name,size:8,bold:true))else pw.SizedBox(height:9),
       _text(role,size:9,bold:true),
     ]));
-  static Future<Uint8List> build(List<Map<String,dynamic>> cards,{Map<String,Uint8List> photos=const {},AppliedAuthorization authorization=const AppliedAuthorization(),AppliedAuthorization controllerAuthorization=const AppliedAuthorization()})async{
+  static Future<Uint8List> build(List<Map<String,dynamic>> cards,{Map<String,Uint8List> photos=const {},AppliedAuthorization authorization=const AppliedAuthorization(),AppliedAuthorization controllerAuthorization=const AppliedAuthorization(),bool registeredSchool=false,Uint8List? registeredLogo})async{
     _validateSignature(authorization,'Principal');
     _validateSignature(controllerAuthorization,'Controller of Examination');
     if(cards.isEmpty||cards.length>100)throw ArgumentError('Choose 1–100 result cards.');
     final assets=await SchoolPrintAssets.standard();
-    final rawBadges=await _loadBadges();
-    return compute(_render,(cards:cards,photos:photos,assets:assets,rawBadges:rawBadges,authorization:authorization,controllerAuthorization:controllerAuthorization),debugLabel:'school-dmc');
+    final rawBadges=registeredSchool?<int,List<({Uint8List? bytes,String? svg})>>{}:await _loadBadges();
+    return compute(_render,(cards:cards,photos:photos,assets:assets,rawBadges:rawBadges,authorization:authorization,controllerAuthorization:controllerAuthorization,registeredSchool:registeredSchool,registeredLogo:registeredLogo),debugLabel:'school-dmc');
   }
   static Future<Uint8List> _render(({
     List<Map<String,dynamic>> cards,Map<String,Uint8List> photos,
@@ -150,6 +151,7 @@ class DmcPrintDocuments{
     Map<int,List<({Uint8List? bytes,String? svg})>> rawBadges,
     AppliedAuthorization authorization,
     AppliedAuthorization controllerAuthorization,
+    bool registeredSchool,Uint8List? registeredLogo,
   }) input)async{
     final cards=input.cards,photos=input.photos;
     final signer=input.authorization.signature;
@@ -157,7 +159,7 @@ class DmcPrintDocuments{
     final controller=input.controllerAuthorization.signature;
     final controllerImage=input.controllerAuthorization.signatureBytes==null?null:pw.MemoryImage(input.controllerAuthorization.signatureBytes!);
     final (regular:regular,bold:bold,arabic:arabic,icon:icon)=input.assets;
-    final logo=pw.MemoryImage(icon.buffer.asUint8List(icon.offsetInBytes,icon.lengthInBytes));
+    final logo=input.registeredSchool?(input.registeredLogo==null?null:pw.MemoryImage(input.registeredLogo!)):pw.MemoryImage(icon.buffer.asUint8List(icon.offsetInBytes,icon.lengthInBytes));
     final badges=<int,({pw.MemoryImage? image,String? svg})>{};
     for(final entry in input.rawBadges.entries){
       for(final asset in entry.value){
@@ -169,12 +171,13 @@ class DmcPrintDocuments{
     }
     final doc=pw.Document(theme:pw.ThemeData.withFont(base:pw.Font.ttf(regular),bold:pw.Font.ttf(bold),fontFallback:[pw.Font.ttf(arabic)]));
     for(final c in cards){
+      final branding=input.registeredSchool?RegisteredPrintIdentity.fromData(gradeMap(c['branding'])):null;
       final rows=(c['subjects'] as List).map(gradeMap).toList(),policy=GradePolicy.fromData(gradeMap(c['policy'])),serial=gradeText(c['serial']);
       if(rows.isEmpty||rows.length>24)throw StateError('Invalid subject count for DMC '+serial);
       final active=policy.weights.entries.where((e)=>e.value>0).toList();
       final font=rows.length>18?6.6:8.2,padding=rows.length>18?1.6:rows.length<=8?8.0:3.0;
       doc.addPage(pw.Page(pageFormat:PdfPageFormat.a4,margin:const pw.EdgeInsets.all(17),build:(_)=>_frame(logo,pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.stretch,children:[
-        _header(logo,'Detailed Marks Certificate (DMC)',serial),
+        _header(logo,'Detailed Marks Certificate (DMC)',serial,branding:branding),
         _text(gradeText(c['title'])+' · Academic session '+gradeText(c['academicYear']),size:12,bold:true),
         pw.SizedBox(height:6),
         pw.Row(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
@@ -203,7 +206,7 @@ class DmcPrintDocuments{
         pw.SizedBox(height:8),
         _text('Issue date: '+gradeText(c['issueDate'])+' · Grading details on reverse.',size:8),
         pw.Spacer(),
-        _awards(c,badges,rows.length>18?64:rows.length>12?82:104),
+        _awards(c,badges,rows.length>18?64:rows.length>12?82:104,registeredSchool:input.registeredSchool),
         pw.SizedBox(height:3),
         pw.Row(crossAxisAlignment:pw.CrossAxisAlignment.end,children:[
           _signatureBlock('Controller of Examination',controller,controllerImage),
@@ -213,7 +216,7 @@ class DmcPrintDocuments{
       ]))));
       const short={'term':'Term','first':'First','mid':'Mid','final':'Final','tests':'Tests','homework':'HW','assignment':'Assign.','attendance':'Attend.','activities':'Other'};
       doc.addPage(pw.Page(pageFormat:PdfPageFormat.a4,margin:const pw.EdgeInsets.all(17),build:(_)=>_frame(logo,pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.stretch,children:[
-        _header(logo,'Grading policy & serial record',serial),
+        _header(logo,'Grading policy & serial record',serial,branding:branding),
         _text('Policy: '+policy.name,size:12,bold:true),
         _text('Policy reference: '+gradeText(c['policyId']),size:8),
         _text('Examination: '+gradeText(c['cycleId'])+' · Class: '+gradeText(c['className'])+' · Student: '+gradeText(c['studentId']),size:8),

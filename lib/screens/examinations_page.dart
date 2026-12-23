@@ -18,6 +18,7 @@ import 'exam_term_overview.dart';
 import '../data/academic_print_documents.dart';
 import 'school_print_wizard.dart';
 import 'grade_policy_page.dart';
+import '../data/grade_policy_repository.dart';
 import 'classwork_scores_page.dart';
 import 'exam_paper_page.dart';
 import 'exam_documents_panel.dart';
@@ -100,7 +101,7 @@ class _ExaminationsPageState extends State<ExaminationsPage> with SingleTickerPr
   }
   bool _busy = false;
   late String _filter = widget.tenant!=null?(_tabItems.any((t)=>t.$1==widget.initialFilter)?widget.initialFilter:_tabItems.first.$1):const ['term','test','assignment','homework','dmc','policy','paper','marks_sheet','exam_attendance','roll_slips'].contains(widget.initialFilter) && (widget.initialFilter!='paper'||canCreateExamPaper(widget.role))?widget.initialFilter:'term';
-  late final _tabItems=widget.tenant!=null?[if(SchoolTenantScope.examsEnabled)...const [('term','Term Exams'),('test','Class Tests')],if(SchoolTenantScope.classworkEnabled)...const [('assignment','Assignments'),('homework','Homework'),('activity','Activities')]]:[
+  late final _tabItems=widget.tenant!=null?[if(SchoolTenantScope.examsEnabled)...const [('term','Term Exams'),('test','Class Tests')],if(SchoolTenantScope.classworkEnabled)...const [('assignment','Assignments'),('homework','Homework'),('activity','Activities')],if(SchoolTenantScope.examsEnabled&&SchoolTenantScope.dmcEnabled)...const [('dmc','DMC'),('policy','Grade Policy')]]:[
     for(final item in const [('term','Term Exams'),('test','Class Tests'),('assignment','Assignments'),('homework','Homework'),('dmc','DMC'),('policy','Grade Policy'),('paper','Create Paper'),('marks_sheet','Marks Sheet'),('exam_attendance','Exam Attendance'),('roll_slips','Roll No. Slips')])
       if(item.$1!='paper'||canCreateExamPaper(widget.role))item,
   ];
@@ -487,7 +488,7 @@ class _ExaminationsPageState extends State<ExaminationsPage> with SingleTickerPr
         ],
         bottom:TabBar(controller:_tabs,isScrollable:true,tabAlignment:TabAlignment.start,
           tabs:[for(final item in _tabItems)Tab(text:item.$2)])),
-      floatingActionButton: (widget.tenant==null&&['homework','dmc','policy','paper','marks_sheet','exam_attendance','roll_slips'].contains(_filter) || (_filter=='term' && !canScheduleFormalExams(widget.role))) ? null : FloatingActionButton.extended(
+      floatingActionButton: (['dmc','policy','paper','marks_sheet','exam_attendance','roll_slips'].contains(_filter)||widget.tenant==null&&_filter=='homework' || (_filter=='term' && !canScheduleFormalExams(widget.role))) ? null : FloatingActionButton.extended(
         onPressed: _busy ? null : () => _create(), icon: const Icon(Icons.add), label: const Text('Create assessment')),
       body: SafeArea(child: Column(children:[
         if(_busy)const LinearProgressIndicator(),
@@ -500,6 +501,8 @@ class _ExaminationsPageState extends State<ExaminationsPage> with SingleTickerPr
     );
   }
   Widget _tabContent(String filter){
+    if(widget.tenant!=null&&filter=='dmc')return DmcPanel(role:widget.role,repository:GradePolicyRepository(tenant:widget.tenant));
+    if(widget.tenant!=null&&filter=='policy')return GradePolicyPanel(role:widget.role,repository:GradePolicyRepository(tenant:widget.tenant));
     if(widget.tenant!=null){final isWork=['assignment','homework','activity'].contains(filter);return Column(children:[
       Align(alignment:Alignment.centerRight,child:TextButton.icon(onPressed:_refreshMarkStatus,icon:const Icon(Icons.refresh),label:const Text('Refresh marks status'))),
       if(filter=='term')TextButton.icon(onPressed:_busy?null:_resumeDraft,icon:const Icon(Icons.edit_calendar),label:const Text('Resume saved term draft')),

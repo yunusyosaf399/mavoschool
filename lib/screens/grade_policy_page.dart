@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 import '../data/admission_storage.dart';
+import '../data/school_tenant_scope.dart';
+import '../data/school_print_identity.dart';
 import 'package:flutter/material.dart';
 import 'school_responsive_layout.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -210,18 +212,23 @@ class _DmcPanelState extends State<DmcPanel>{
     
     final missing=selected.where((s)=>ctx.missing(s.id).isNotEmpty).toList();
     if(missing.isNotEmpty){_gradeMessage(context,'Missing required scores for '+missing.first.name+'. Complete the preview first.');return;}
-    final confirmed=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:Text(reprint?'Reprint issued DMC?':'Issue result cards?'),content:Text(selected.length.toString()+' student(s). Each new card receives a permanent examination-specific serial and frozen grade calculation. Previously issued marks and serials remain unchanged; missing position and student details may be added from verified records.'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('Generate PDF'))]));
+    final confirmed=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:Text(reprint?'Reprint issued DMC?':'Issue result cards?'),content:Text(selected.length.toString()+' student(s). Each new card receives a permanent examination-specific serial and frozen grade calculation. Previously issued marks and serials remain unchanged; registered-school cards retain their issued details.'),actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('Generate PDF'))]));
     if(confirmed!=true||!mounted||_busy)return;
     setState((){_busy=true;_progress='Selecting signature…';});
     final cards=<Map<String,dynamic>>[];
     var stage='Signature selection';
     try{
-      final authorization=await chooseDocumentAuthorization(context,title:'DMC — Principal signature',allowBadge:false,signatureRole:'Principal');
+      final tenant=_repo.tenant;
+      SchoolTenantScope? verified;
+      if(tenant!=null){verified=await SchoolTenantScope.verifyOwner(schoolId:tenant.schoolId);if(verified.uid!=tenant.uid)throw StateError('School session changed.');}
+      if(!mounted)return;
+      final authorization=await chooseDocumentAuthorization(context,title:'DMC — Principal signature',allowBadge:false,signatureRole:'Principal',tenant:verified);
       if(authorization==null||!mounted)return;
-      final controllerAuthorization=await chooseDocumentAuthorization(context,title:'DMC — Controller of Examination signature',allowBadge:false,signatureRole:'Controller of Examination');
+      final controllerAuthorization=await chooseDocumentAuthorization(context,title:'DMC — Controller of Examination signature',allowBadge:false,signatureRole:'Controller of Examination',tenant:verified);
       if(controllerAuthorization==null||!mounted)return;
       void checkSigning(){
-        if((!authorization.isEmpty||!controllerAuthorization.isEmpty)&&!AuthorizationStorage.canApply)throw StateError('Owner authorization is no longer available.');
+        _repo.checkSession();
+        if(tenant==null&&(!authorization.isEmpty||!controllerAuthorization.isEmpty)&&!AuthorizationStorage.canApply)throw StateError('Owner authorization is no longer available.');
       }
       checkSigning();
       stage='Certificate issuance';
@@ -240,15 +247,18 @@ class _DmcPanelState extends State<DmcPanel>{
         stage='PDF generation';
         final part=cards.skip(i).take(100).toList();
         final photos=<String,Uint8List>{};
-        if(AdmissionStorage.isConfigured){
-          final storage=AdmissionStorage();
+        Uint8List? logo;
+        if(tenant!=null){final current=await SchoolTenantScope.verifyOwner(schoolId:tenant.schoolId);if(current.uid!=tenant.uid)throw StateError('School session changed.');final storage=AdmissionStorage(tenant:current);try{logo=await storage.downloadSchoolLogoIfPresent();}finally{storage.close();}}
+        final storage=AdmissionStorage(tenant:verified);
+        if(storage.configured){
           try{
             for(var j=0;j<part.length;j+=5){
               await Future.wait(part.skip(j).take(5).map((card)async{
                 final id=gradeText(card['studentId']),path=gradeText(card['photoPath']);
                 try{
                   final Uint8List photo;
-                  if(path.startsWith('student-photos/$id/')){
+                  if(tenant!=null){if(!path.startsWith('schools/${tenant.schoolId}/student-photos/$id/'))return;photo=await storage.downloadFile(path);}
+                  else if(path.startsWith('student-photos/$id/')){
                     photo=await storage.downloadFile(path);
                   }else{
                     photo=await storage.downloadStudentPhoto(id);
@@ -258,9 +268,9 @@ class _DmcPanelState extends State<DmcPanel>{
               }));
             }
           }finally{storage.close();}
-        }
+        }else{storage.close();}
         checkSigning();
-        final bytes=await DmcPrintDocuments.build(part,photos:photos,authorization:authorization,controllerAuthorization:controllerAuthorization);
+        final bytes=await DmcPrintDocuments.build(part,photos:photos,authorization:authorization,controllerAuthorization:controllerAuthorization,registeredSchool:tenant!=null,registeredLogo:logo);
         if(!mounted)return;
         checkSigning();
         stage='Print preview';
@@ -316,7 +326,7 @@ class _DmcPanelState extends State<DmcPanel>{
             Text('Issued: '+ctx.cards.length.toString()+' · Ready: '+ctx.roster.where((s)=>ctx.missing(s.id).isEmpty).length.toString()),
             TextField(decoration:const InputDecoration(labelText:'Search student or guardian',prefixIcon:Icon(Icons.search),isDense:true),onChanged:(v)=>setState(()=>_query=v.trim().toLowerCase())),
             Wrap(spacing:6,children:[TextButton(onPressed:_busy?null:()=>setState(()=>_picked.addAll(shown.map((s)=>s.id))),child:const Text('Select shown')),TextButton(onPressed:_busy?null:()=>setState(()=>_picked.clear()),child:const Text('Clear selection'))]),
-            for(final student in shown)Card(child:ListTile(dense:true,leading:StudentAvatar(studentId:student.id,name:student.name),
+            for(final student in shown)Card(child:ListTile(dense:true,leading:StudentAvatar(studentId:student.id,name:student.name,tenant:_repo.tenant),
               title:Text(studentListName(student.name,student.guardian),maxLines:2,overflow:TextOverflow.ellipsis),
               subtitle:Text(student.id+' · '+ctx.className+'\n'+(ctx.cards.containsKey(student.id)?'Issued · reprint available':ctx.missing(student.id).isEmpty?'Ready to issue':ctx.missing(student.id).length.toString()+' missing scores')),
               isThreeLine:true,onTap:_busy?null:()=>_studentPreview(ctx,student),
