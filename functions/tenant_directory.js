@@ -14,7 +14,12 @@ const {academicActions,academicAction}=require('./tenant_academic');
 const {timetableActions,timetableAction}=require('./tenant_timetable');
 const {classworkAction,classworkOwnerActions}=require('./tenant_classwork');
 const {examActions,examAction}=require('./tenant_exams');
+const {gradeActions,gradeAction}=require('./tenant_dmc');
 async function directoryAction(scope,body,stamp){
+ if(gradeActions.includes(body.action)){
+  if(process.env.TENANT_EXAMS_ENABLED!=='true'||process.env.TENANT_DMC_ENABLED!=='true')throw new TenantAccessError('Tenant grade policies and DMCs are not enabled yet',403);
+  return gradeAction(scope,body);
+ }
  if(examActions.includes(body.action)){
   if(process.env.TENANT_EXAMS_ENABLED!=='true')throw new TenantAccessError('Tenant examinations are not enabled yet',403);
   return examAction(scope,body);
