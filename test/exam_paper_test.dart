@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:suffah_high_school/data/school_print_identity.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:suffah_high_school/data/exam_paper.dart';
 import 'package:suffah_high_school/data/exam_paper_pdf.dart';
@@ -86,6 +87,8 @@ void main(){
         PaperQuestion(type:'Mathematics',text:r'Solve \(\frac{x^2}{\sqrt{4}}\)',marks:5),PaperQuestion(type:'Mathematics',text:r'\(\limits{\int}{0}{1} x^2 dx\) and \(\bmatrix{1&2;3&4}\)',marks:5)]);
     final paper=await ExamPaperPdf.build(draft);
     final key=await ExamPaperPdf.build(draft,answerKey:true);
+    final registered=await ExamPaperPdf.build(draft,branding:const RegisteredPrintIdentity(name:'Registered School'));
+    expect(ascii.decode(registered.take(4).toList()),'%PDF');
     expect(ascii.decode(paper.take(4).toList()),'%PDF');
     expect(ascii.decode(key.take(4).toList()),'%PDF');
     expect(paper,isNot(orderedEquals(key)));

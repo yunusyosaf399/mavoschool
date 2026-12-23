@@ -101,7 +101,7 @@ class _ExaminationsPageState extends State<ExaminationsPage> with SingleTickerPr
   }
   bool _busy = false;
   late String _filter = widget.tenant!=null?(_tabItems.any((t)=>t.$1==widget.initialFilter)?widget.initialFilter:_tabItems.first.$1):const ['term','test','assignment','homework','dmc','policy','paper','marks_sheet','exam_attendance','roll_slips'].contains(widget.initialFilter) && (widget.initialFilter!='paper'||canCreateExamPaper(widget.role))?widget.initialFilter:'term';
-  late final _tabItems=widget.tenant!=null?[if(SchoolTenantScope.examsEnabled)...const [('term','Term Exams'),('test','Class Tests')],if(SchoolTenantScope.classworkEnabled)...const [('assignment','Assignments'),('homework','Homework'),('activity','Activities')],if(SchoolTenantScope.examsEnabled&&SchoolTenantScope.dmcEnabled)...const [('dmc','DMC'),('policy','Grade Policy')],if(SchoolTenantScope.examsEnabled&&SchoolTenantScope.examDocumentsEnabled)...const [('marks_sheet','Marks Sheet'),('exam_attendance','Exam Attendance'),('roll_slips','Roll No. Slips')]]:[
+  late final _tabItems=widget.tenant!=null?[if(SchoolTenantScope.examsEnabled)...const [('term','Term Exams'),('test','Class Tests')],if(SchoolTenantScope.classworkEnabled)...const [('assignment','Assignments'),('homework','Homework'),('activity','Activities')],if(SchoolTenantScope.examsEnabled&&SchoolTenantScope.dmcEnabled)...const [('dmc','DMC'),('policy','Grade Policy')],if(SchoolTenantScope.examsEnabled&&SchoolTenantScope.examDocumentsEnabled)...const [('marks_sheet','Marks Sheet'),('exam_attendance','Exam Attendance'),('roll_slips','Roll No. Slips')],if(SchoolTenantScope.examsEnabled&&SchoolTenantScope.examAuthoringEnabled)const ('paper','Create Paper')]:[
     for(final item in const [('term','Term Exams'),('test','Class Tests'),('assignment','Assignments'),('homework','Homework'),('dmc','DMC'),('policy','Grade Policy'),('paper','Create Paper'),('marks_sheet','Marks Sheet'),('exam_attendance','Exam Attendance'),('roll_slips','Roll No. Slips')])
       if(item.$1!='paper'||canCreateExamPaper(widget.role))item,
   ];
@@ -501,6 +501,7 @@ class _ExaminationsPageState extends State<ExaminationsPage> with SingleTickerPr
     );
   }
   Widget _tabContent(String filter){
+    if(widget.tenant!=null&&filter=='paper')return ExamPaperPanel(role:widget.role,tenant:widget.tenant);
     if(widget.tenant!=null&&['marks_sheet','exam_attendance','roll_slips'].contains(filter))return ExamDocumentsPanel(key:ValueKey(filter),role:widget.role,kind:filter=='marks_sheet'?ExamDocumentKind.marks:filter=='exam_attendance'?ExamDocumentKind.attendance:ExamDocumentKind.slips,tenant:widget.tenant);
     if(widget.tenant!=null&&filter=='dmc')return DmcPanel(role:widget.role,repository:GradePolicyRepository(tenant:widget.tenant));
     if(widget.tenant!=null&&filter=='policy')return GradePolicyPanel(role:widget.role,repository:GradePolicyRepository(tenant:widget.tenant));

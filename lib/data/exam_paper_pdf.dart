@@ -57,7 +57,7 @@ class ExamPaperPdf {
       return _UrduParagraph(pw.MemoryImage(bytes.buffer.asUint8List(bytes.offsetInBytes,bytes.lengthInBytes)),width,height);
     }finally{image?.dispose();picture.dispose();}
   }
-  static Future<Uint8List> build(PaperDraft draft,{bool answerKey=false,double fontSize=11})async{
+  static Future<Uint8List> build(PaperDraft draft,{bool answerKey=false,double fontSize=11,RegisteredPrintIdentity? branding,Uint8List? registeredLogo})async{
     if(!fontSize.isFinite||fontSize<8||fontSize>20)throw const FormatException('Choose a font size from 8 to 20 pt.');
     if(draft.questions.isEmpty)throw const FormatException('Add at least one question.');
     if(draft.title.trim().isEmpty||draft.className.trim().isEmpty||draft.subject.trim().isEmpty){
@@ -65,7 +65,7 @@ class ExamPaperPdf {
     }
     final assets=await Future.wait([_asset('assets/fonts/NotoSans-Regular.ttf'),_asset('assets/fonts/NotoSans-Bold.ttf'),_asset('assets/fonts/NotoSansMath-Regular.ttf'),_asset('assets/icon/app_icon.png')]);
     final regular=pw.Font.ttf(assets[0]),bold=pw.Font.ttf(assets[1]),math=pw.Font.ttf(assets[2]),icon=assets[3];
-    final logo=pw.MemoryImage(icon.buffer.asUint8List(icon.offsetInBytes,icon.lengthInBytes));
+    final logo=branding==null?pw.MemoryImage(icon.buffer.asUint8List(icon.offsetInBytes,icon.lengthInBytes)):registeredLogo==null?null:pw.MemoryImage(registeredLogo);
     final doc=pw.Document(theme:pw.ThemeData.withFont(base:regular,bold:bold,fontFallback:[math]));
     final urdu=draft.language=='Urdu';
     String label(String english,String translated)=>urdu?translated:english;
@@ -229,10 +229,10 @@ class ExamPaperPdf {
     }
     doc.addPage(pw.MultiPage(pageFormat:PdfPageFormat.a4,margin:const pw.EdgeInsets.all(36),maxPages:100,
       header:(_)=>pw.Column(children:[
-        pw.Row(children:[pw.Image(logo,width:44,height:44),pw.SizedBox(width:12),pw.Expanded(child:pw.Column(
+        pw.Row(children:[if(logo!=null)...[pw.Image(logo,width:44,height:44,fit:pw.BoxFit.contain),pw.SizedBox(width:12)],pw.Expanded(child:pw.Column(
           crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
-            plain(SchoolPrintIdentity.name,size:17,strong:true),plain(SchoolPrintIdentity.address+' | '+SchoolPrintIdentity.phones,size:8),
-            plain(SchoolPrintIdentity.email,size:8),if(titleImage!=null)titleImage.widget()else plain(title,size:13,strong:true),
+            plain(branding?.name??SchoolPrintIdentity.name,size:17,strong:true),plain(branding==null?SchoolPrintIdentity.address+' | '+SchoolPrintIdentity.phones:[branding.address,branding.phones].where((s)=>s.isNotEmpty).join(' | '),size:8),
+            plain(branding?.email??SchoolPrintIdentity.email,size:8),if(titleImage!=null)titleImage.widget()else plain(title,size:13,strong:true),
           ]))]),pw.Divider(),pw.SizedBox(height:5),
       ]),
       footer:(c)=>pw.Align(alignment:pw.Alignment.centerRight,child:plain('Page '+c.pageNumber.toString()+' of '+c.pagesCount.toString(),size:8)),

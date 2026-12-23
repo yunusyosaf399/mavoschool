@@ -13,10 +13,14 @@ import 'package:flutter/services.dart';
 import '../data/exam_paper.dart';
 import '../data/exam_authoring_repository.dart';
 import '../data/exam_paper_pdf.dart';
+import '../data/school_tenant_scope.dart';
+import '../data/school_print_identity.dart';
+import '../data/admission_storage.dart';
 import 'school_print_wizard.dart';
 
 class ExamPaperPanel extends StatefulWidget {
-  const ExamPaperPanel({super.key,required this.role,this.staffId});
+  const ExamPaperPanel({super.key,required this.role,this.staffId,this.tenant});
+  final SchoolTenantScope? tenant;
   final String role;
   final String? staffId;
   @override
@@ -39,6 +43,7 @@ class _ExamPaperPanelState extends State<ExamPaperPanel> with AutomaticKeepAlive
   Map<String,dynamic>? _manualSelection;
   bool _termReady=false,_manualMode=false;
   Set<String> _eligibleIds={};
+  CollectionReference<Map<String,dynamic>> _collection(String name)=>widget.tenant?.collection(name)??FirebaseFirestore.instance.collection(name);
   late var _papers=_query().snapshots(includeMetadataChanges:true).asyncMap(_eligibleRows);
   void _refreshPapers(){
     if(!mounted)return;
@@ -47,7 +52,8 @@ class _ExamPaperPanelState extends State<ExamPaperPanel> with AutomaticKeepAlive
   Future<bool> _unmarked(DocumentSnapshot<Map<String,dynamic>> doc)async{
     final data=doc.data();
     if(data==null||!eligibleScheduledTermPaper(data,DateTime.now()))return false;
-    if(!paperNeedsLegacyMarksCheck(data))return true;
+    if(widget.tenant!=null){if(!_valid||data['cycleId'] is! String)return false;final c=await _collection('exam_term_cycles').doc(data['cycleId'] as String).get(const GetOptions(source:Source.server));final cycle=c.data();if(c.metadata.isFromCache||cycle?['status']!='active'||!examStrings(cycle?['paperIds']).contains(doc.id)||(cycle?['excludedDates'] as Map?)?.containsKey(data['examDate'])==true)return false;}
+    if(widget.tenant==null&&!paperNeedsLegacyMarksCheck(data))return true;
     final marks=await doc.reference.collection('marks').limit(1).get(const GetOptions(source:Source.server));
     return marks.docs.isEmpty;
   }
@@ -65,7 +71,7 @@ class _ExamPaperPanelState extends State<ExamPaperPanel> with AutomaticKeepAlive
     return checked;
   }
   Query<Map<String,dynamic>> _query(){
-    final q=FirebaseFirestore.instance.collection('examinations');
+    final q=_collection('examinations');
     return widget.role=='teacher'?q.where('staffId',isEqualTo:widget.staffId??'').where('active',isEqualTo:true):q.where('kind',isEqualTo:'term').where('active',isEqualTo:true);
   }
   String _v(Map<String,dynamic> p,String k)=>(p[k]??'').toString();
@@ -107,7 +113,7 @@ class _ExamPaperPanelState extends State<ExamPaperPanel> with AutomaticKeepAlive
       ]);
       final rows=snapshot.data!.where((d)=>eligibleScheduledTermPaper(d.data(),DateTime.now())).toList();
       _termReady=true;_eligibleIds=rows.map((d)=>d.id).toSet();_manualMode=rows.isEmpty;
-      if(rows.isEmpty)return _ManualTermForm(role:widget.role,staffId:widget.staffId,onSelection:(data)=>_manualSelection=data,
+      if(rows.isEmpty)return _ManualTermForm(role:widget.role,staffId:widget.staffId,tenant:widget.tenant,onSelection:(data)=>_manualSelection=data,
         initial:_selected?.startsWith('local:')==true?_paper:null);
       return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
         const Text('Choose an active term paper with no uploaded marks. Completed, overdue and marked papers are hidden.'),
@@ -148,7 +154,7 @@ class _ExamPaperPanelState extends State<ExamPaperPanel> with AutomaticKeepAlive
         if(_selected==null||!_eligibleIds.contains(_selected)){_message('Select an eligible term paper first.');return;}
         setState(()=>_busy=true);
         try{
-          final fresh=await FirebaseFirestore.instance.collection('examinations').doc(_selected!).get(const GetOptions(source:Source.server));
+          final fresh=await _collection('examinations').doc(_selected!).get(const GetOptions(source:Source.server));
           if(!await _unmarked(fresh)){
             _message('This paper has ended or now has marks. Choose another paper.');_refreshPapers();return;
           }
@@ -172,7 +178,7 @@ class _ExamPaperPanelState extends State<ExamPaperPanel> with AutomaticKeepAlive
   }
   @override
   bool get wantKeepAlive=>true;
-  bool get _valid=>mounted&&_uid!=null&&FirebaseAuth.instance.currentUser?.uid==_uid&&canCreateExamPaper(widget.role);
+  bool get _valid=>mounted&&_uid!=null&&FirebaseAuth.instance.currentUser?.uid==_uid&&canCreateExamPaper(widget.role)&&(widget.tenant==null||widget.role=='owner'&&widget.tenant!.uid==_uid&&SchoolTenantScope.examAuthoringEnabled&&SchoolTenantScope.examsEnabled);
   bool get _mathSubject=>RegExp(r'math|ریاضی',caseSensitive:false).hasMatch(_subject.text);
   bool get _urdu=>_language=='Urdu';
   PaperDraft get _draft=>PaperDraft(title:_title.text.trim(),className:_class.text.trim(),
@@ -198,7 +204,7 @@ class _ExamPaperPanelState extends State<ExamPaperPanel> with AutomaticKeepAlive
     if(!_valid||_busy||_selected==null)return;
     setState(()=>_busy=true);
     try{
-      final repo=ExamAuthoringRepository(),scope=_selected!;
+      final repo=ExamAuthoringRepository(tenant:widget.tenant),scope=_selected!;
       final previous=await repo.load('draft',scope);
       if(!_valid)return;
       if(previous.$1!=null){
@@ -217,7 +223,7 @@ class _ExamPaperPanelState extends State<ExamPaperPanel> with AutomaticKeepAlive
     if(!_valid||_busy||_selected==null)return;
     setState(()=>_busy=true);
     try{
-      final loaded=(await ExamAuthoringRepository().load('draft',_selected!)).$1;
+      final loaded=(await ExamAuthoringRepository(tenant:widget.tenant).load('draft',_selected!)).$1;
       if(!_valid)return;
       if(loaded==null){_message('No saved draft for this paper.');return;}
       if(loaded.className!=_class.text.trim()||loaded.subject!=_subject.text.trim()){
@@ -240,7 +246,7 @@ class _ExamPaperPanelState extends State<ExamPaperPanel> with AutomaticKeepAlive
     if(!_valid||_busy||_bank.isEmpty)return;
     setState(()=>_busy=true);
     try{
-      final added=await ExamAuthoringRepository().addQuestions(_bankScope,List.of(_bank));
+      final added=await ExamAuthoringRepository(tenant:widget.tenant).addQuestions(_bankScope,List.of(_bank));
       if(_valid)_message('$added new question(s) saved in your private class and subject bank.');
     }catch(e){_message(schoolErrorMessage(e));}
     finally{if(mounted)setState(()=>_busy=false);}
@@ -249,7 +255,7 @@ class _ExamPaperPanelState extends State<ExamPaperPanel> with AutomaticKeepAlive
     if(!_valid||_busy)return;
     setState(()=>_busy=true);
     try{
-      final bank=(await ExamAuthoringRepository().load('bank',_bankScope)).$1;
+      final bank=(await ExamAuthoringRepository(tenant:widget.tenant).load('bank',_bankScope)).$1;
       if(!_valid)return;
       final questions=bank?.questions??[];
       if(questions.isEmpty){_message('No saved questions for this class and subject.');return;}
@@ -280,15 +286,17 @@ class _ExamPaperPanelState extends State<ExamPaperPanel> with AutomaticKeepAlive
     try{
       final draft=PaperDraft.parse(jsonEncode(_draft.toJson()));
       if(_selected!=null&&!_selected!.startsWith('local:')){
-        final fresh=await FirebaseFirestore.instance.collection('examinations').doc(_selected!).get(const GetOptions(source:Source.server));
+        final fresh=await _collection('examinations').doc(_selected!).get(const GetOptions(source:Source.server));
         if(!await _unmarked(fresh))throw const FormatException('Paper is no longer eligible. Return to selection.');
       }
-      final bytes=await ExamPaperPdf.build(draft,fontSize:_fontSize,answerKey:answerKey);
+      RegisteredPrintIdentity? branding;Uint8List? logo;
+      if(widget.tenant!=null){final verified=await SchoolTenantScope.verifyOwner(schoolId:widget.tenant!.schoolId);if(verified.uid!=_uid)throw StateError('School session changed.');branding=RegisteredPrintIdentity.fromData(await verified.registeredIdentity());final storage=AdmissionStorage(tenant:verified);try{logo=await storage.downloadSchoolLogoIfPresent();}finally{storage.close();}}
+      final bytes=await ExamPaperPdf.build(draft,fontSize:_fontSize,answerKey:answerKey,branding:branding,registeredLogo:logo);
       if(!_valid||!navigator.mounted||sourceRoute?.isCurrent==false)return;
       final route=PageRouteBuilder<bool>(
         transitionDuration:Duration.zero,reverseTransitionDuration:Duration.zero,
         pageBuilder:(_,__,___)=>SchoolPrintWizard(bytes:bytes,name:draft.title+' - '+draft.subject+(answerKey?' - Answer key':''),finishPaper:finish,
-          paperFontSize:_fontSize,rebuildPaper:(size)=>ExamPaperPdf.build(draft,fontSize:size,answerKey:answerKey),
+          paperFontSize:_fontSize,rebuildPaper:(size)async{if(!_valid)throw StateError('School session changed.');if(widget.tenant!=null){final verified=await SchoolTenantScope.verifyOwner(schoolId:widget.tenant!.schoolId);if(verified.uid!=_uid)throw StateError('School session changed.');}return ExamPaperPdf.build(draft,fontSize:size,answerKey:answerKey,branding:branding,registeredLogo:logo);},
           onPaperFontSizeChanged:(size){if(_valid)_fontSize=size;}),
       );
       final done=await navigator.push<bool>(route);
@@ -430,7 +438,8 @@ class _QuestionEditorState extends State<_QuestionEditor>{
 
 /// PDF-only term. The teacher path reads only active assigned subjects.
 class _ManualTermForm extends StatefulWidget {
-  const _ManualTermForm({required this.role,this.staffId,this.initial,required this.onSelection});
+  const _ManualTermForm({required this.role,this.staffId,this.initial,required this.onSelection,this.tenant});
+  final SchoolTenantScope? tenant;
   final ValueChanged<Map<String,dynamic>?> onSelection;
   final String role;
   final String? staffId;
@@ -461,7 +470,7 @@ class _ManualTermFormState extends State<_ManualTermForm>{
       }
       _assignedSubjects={for(final item in grouped.entries)item.key:(item.value.toList()..sort())};
     }else{
-      final snap=await FirebaseFirestore.instance.collection('classes').get(const GetOptions(source:Source.server));
+      final snap=await (widget.tenant?.collection('classes')??FirebaseFirestore.instance.collection('classes')).get(const GetOptions(source:Source.server));
       for(final c in snap.docs.map(SchoolClass.fromSnapshot).where((c)=>c.active&&c.name.isNotEmpty)){names[c.id]=c.label;}
     }
     _classNames=names;
@@ -469,7 +478,7 @@ class _ManualTermFormState extends State<_ManualTermForm>{
   }
   Future<List<String>> _loadSubjects(String classId)async{
     if(_teacher)return _assignedSubjects[classId]??[];
-    final snap=await FirebaseFirestore.instance.collection('classes').doc(classId).collection('subjects').get(const GetOptions(source:Source.server));
+    final snap=await (widget.tenant?.collection('classes')??FirebaseFirestore.instance.collection('classes')).doc(classId).collection('subjects').get(const GetOptions(source:Source.server));
     return snap.docs.map(ClassSubject.fromSnapshot).where((s)=>s.active&&s.name.trim().isNotEmpty)
       .map((s)=>s.name.trim()).toSet().toList()..sort();
   }

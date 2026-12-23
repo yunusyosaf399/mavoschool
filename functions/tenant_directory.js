@@ -15,7 +15,12 @@ const {timetableActions,timetableAction}=require('./tenant_timetable');
 const {classworkAction,classworkOwnerActions}=require('./tenant_classwork');
 const {examActions,examAction}=require('./tenant_exams');
 const {gradeActions,gradeAction}=require('./tenant_dmc');
+const {authorActions,authorAction}=require('./tenant_exam_authoring');
 async function directoryAction(scope,body,stamp){
+ if(authorActions.includes(body.action)){
+  if(process.env.TENANT_EXAMS_ENABLED!=='true'||process.env.TENANT_EXAM_AUTHORING_ENABLED!=='true')throw new TenantAccessError('Question paper authoring is not enabled yet',403);
+  return authorAction(scope,body);
+ }
  if(gradeActions.includes(body.action)){
   if(process.env.TENANT_EXAMS_ENABLED!=='true'||process.env.TENANT_DMC_ENABLED!=='true')throw new TenantAccessError('Tenant grade policies and DMCs are not enabled yet',403);
   return gradeAction(scope,body);
