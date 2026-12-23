@@ -1,5 +1,6 @@
 import 'dart:ui' show PointerDeviceKind;
 import '../data/school_tenant_scope.dart';
+import '../data/tenant_exam_member.dart';
 import '../data/school_repository.dart';
 import 'student_avatar.dart';
 import 'school_data_admin_page.dart';
@@ -20,7 +21,8 @@ import 'exam_paper_page.dart';
 import 'school_tab_motion.dart';
 
 class TeacherExaminationsPage extends StatefulWidget {
-  const TeacherExaminationsPage({super.key, required this.staffId, this.testsOnly = false,this.initialCreatePaper=false});
+  const TeacherExaminationsPage({super.key, required this.staffId, this.testsOnly = false,this.initialCreatePaper=false,this.member});
+  final TenantExamMember? member;
   final bool initialCreatePaper;
   final bool testsOnly;
   final String staffId;
@@ -28,33 +30,38 @@ class TeacherExaminationsPage extends StatefulWidget {
   State<TeacherExaminationsPage> createState()=>_TeacherExaminationsPageState();
 }
 class _TeacherExaminationsPageState extends State<TeacherExaminationsPage>{
-  late final _stream=OfflineAttendance.watchTeacherAssessments(widget.staffId,'exam');
+  late Stream<List<({String id,Map<String,dynamic> data})>> _stream=_records();
+  Stream<List<({String id,Map<String,dynamic> data})>> _records()=>widget.member==null?OfflineAttendance.watchTeacherAssessments(widget.staffId,'exam').map((rows)=>rows.map((r)=>(id:r.id,data:r.data)).toList()):widget.member!.list('examTeacherList').then((rows)=>rows.map((r)=>(id:r['id'] as String,data:r)).toList()).asStream();
+  void _refresh(){if(mounted&&widget.member!=null)setState(()=>_stream=_records());}
   String get staffId=>widget.staffId;
   bool get testsOnly=>widget.testsOnly;
   bool get initialCreatePaper=>widget.initialCreatePaper;
 
   @override
   Widget build(BuildContext context) {
-    return DefaultTabController(length:testsOnly?1:2,initialIndex:!testsOnly&&initialCreatePaper?1:0,animationDuration:schoolTabDuration,child:Scaffold(
+    final single=testsOnly||widget.member!=null;
+    return DefaultTabController(length:single?1:2,initialIndex:!single&&initialCreatePaper?1:0,animationDuration:schoolTabDuration,child:Scaffold(
       appBar: AppBar(title: const Text('Examinations & marks',
         style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-        bottom:testsOnly?null:const TabBar(isScrollable:true,tabAlignment:TabAlignment.start,tabs:[Tab(text:'Examinations'),Tab(text:'Create Paper')])),
+        actions:[if(widget.member!=null)IconButton(onPressed:_refresh,icon:const Icon(Icons.refresh),tooltip:'Refresh examinations')],
+        bottom:single?null:const TabBar(isScrollable:true,tabAlignment:TabAlignment.start,tabs:[Tab(text:'Examinations'),Tab(text:'Create Paper')])),
       floatingActionButton: testsOnly ? Builder(builder:(context)=>AnimatedBuilder(animation:DefaultTabController.of(context),builder:(context,_)=>DefaultTabController.of(context).index!=0?const SizedBox.shrink():FloatingActionButton.extended(
         onPressed: () async {
           try {
-            final assignments = await StaffRepository().watchAssignmentsForStaff(staffId).first.timeout(const Duration(seconds: 20));
+            final assignments = widget.member==null?await StaffRepository().watchAssignmentsForStaff(staffId).first.timeout(const Duration(seconds: 20)):await widget.member!.assignments();
             if (!context.mounted) return;
             if (assignments.isEmpty) {
               ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No assigned subjects.')));
               return;
             }
             await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) =>
-              ExamCreationWizard(role: 'teacher', assignments: assignments, initialKind: 'test')));
+              ExamCreationWizard(role: 'teacher', assignments: assignments, initialKind: 'test',member:widget.member)));
+            _refresh();
           } catch (error) {
             if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(schoolErrorMessage(error))));
           }
         }, icon: const Icon(Icons.add), label: const Text('New class test')))) : null,
-      body: ScrollConfiguration(behavior:ScrollConfiguration.of(context).copyWith(dragDevices:{...ScrollConfiguration.of(context).dragDevices,PointerDeviceKind.mouse}),child:TabBarView(physics:const SchoolTabPhysics(),children:[StreamBuilder<List<OfflineAssessment>>(
+      body: ScrollConfiguration(behavior:ScrollConfiguration.of(context).copyWith(dragDevices:{...ScrollConfiguration.of(context).dragDevices,PointerDeviceKind.mouse}),child:TabBarView(physics:const SchoolTabPhysics(),children:[StreamBuilder<List<({String id,Map<String,dynamic> data})>>(
         stream: _stream,
         builder: (context, snapshot) {
           if (snapshot.hasError) return _ExamMessage(
@@ -88,22 +95,23 @@ class _TeacherExaminationsPageState extends State<TeacherExaminationsPage>{
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => Navigator.of(context).push(MaterialPageRoute(
                     builder: (_) => TeacherExamMarksPage(
-                      examId: doc.id, exam: data,teacherRequests:true)),
+                      examId: doc.id, exam: data,teacherRequests:widget.member==null,member:widget.member)),
                   ),
                 ),
               );
             },
           );
         },
-      ),if(!testsOnly)ExamPaperPanel(role:'teacher',staffId:staffId)])),
+      ),if(!single)ExamPaperPanel(role:'teacher',staffId:staffId)])),
     ));
   }
 }
 
 class TeacherExamMarksPage extends StatefulWidget {
   const TeacherExamMarksPage({
-    super.key, required this.examId, required this.exam, this.readOnly = false,this.teacherRequests=false,this.tenant,
+    super.key, required this.examId, required this.exam, this.readOnly = false,this.teacherRequests=false,this.tenant,this.member,
   });
+  final TenantExamMember? member;
   final SchoolTenantScope? tenant;
   final String examId;
   final Map<String, dynamic> exam;
@@ -123,14 +131,16 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
   bool get _offlineTeacher=>widget.teacherRequests&&OfflineAttendance.supported;
   late Future<List<_ExamStudent>> _rosterFuture;
   Stream<List<QueryDocumentSnapshot<Map<String,dynamic>>>>? _readOnlyMarks;
-  bool get _managed => widget.tenant!=null||widget.exam['cycleId'] is String;
+  bool get _managed => widget.member!=null||widget.tenant!=null||widget.exam['cycleId'] is String;
+  Map<String,dynamic>? _verifiedExam;
+  Map<String,dynamic> get _exam=>_verifiedExam??widget.exam;
   CollectionReference<Map<String,dynamic>> _collection(String name)=>widget.tenant?.collection(name)??_db.collection(name);
   bool _saving = false;
   String? _error;
   late bool _locked = widget.readOnly || (widget.exam['resultStatus'] ?? 'draft') != 'draft';
 
-  String get _classId => (widget.exam['classId'] as String?) ?? '';
-  double get _maxMarks => (widget.exam['maxMarks'] as num?)?.toDouble() ?? 0;
+  String get _classId => (_exam['classId'] as String?) ?? '';
+  double get _maxMarks => (_exam['maxMarks'] as num?)?.toDouble() ?? 0;
 
   @override
   void initState() {
@@ -144,6 +154,16 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
 
   Future<List<_ExamStudent>> _loadRoster() async {
     final students=<_ExamStudent>[];
+    if(widget.member!=null){
+      final data=await widget.member!.request('examTeacherRegister',{'examId':widget.examId});
+      final paper=Map<String,dynamic>.from(data['paper'] as Map);
+      paper['endAt']=Timestamp.fromMillisecondsSinceEpoch(paper['endAtMillis'] as int);
+      _verifiedExam=paper;_closedTerm=data['closed']==true;_locked=_closedTerm||paper['resultStatus']!='draft';
+      final roster=paper['rosterSnapshot'] as Map,scores=data['scores'] as Map;
+      if(!mounted)return students;
+      for(final id in examStrings(paper['expectedStudentIds'])){final r=roster[id] as Map;students.add(_ExamStudent(id,(r['fullName']??'Student').toString(),(r['rollNo']??'').toString(),(r['guardianName']??'').toString()));final value=(scores[id] as Map?)?['score'];if(value is num)_loadedScores[id]=value.toDouble();_controllers[id]=TextEditingController(text:value?.toString()??'');}
+      return students;
+    }
     if(_managed) {
       final snapshot=widget.exam['rosterSnapshot'] as Map;
       for(final id in examStrings(widget.exam['expectedStudentIds'])) {
@@ -250,7 +270,7 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
       setState(() => _error = 'Sign in again to save examination marks.');
       return;
     }
-    if(submit && _managed && (widget.exam['endAt'] as Timestamp).toDate().isAfter(DateTime.now())) {
+    if(submit && _managed && (_exam['endAt'] as Timestamp).toDate().isAfter(DateTime.now())) {
       setState(()=>_error='The paper has not ended yet. Save draft marks only.'); return;
     }
     final scores = <String,double>{};
@@ -271,6 +291,13 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
     }
     setState(() { _saving = true; _error = null; });
     try {
+      if(widget.member!=null){
+        final entries=scores.entries.where((e)=>_loadedScores[e.key]!=e.value).toList();
+        if(entries.any((e)=>_loadedScores.containsKey(e.key)))throw StateError('Saved marks require school-approved correction.');
+        for(var i=0;i<entries.length;i+=200){final chunk=entries.skip(i).take(200).toList();await widget.member!.request('examSaveMarks',{'examId':widget.examId,'scores':Map<String,double>.fromEntries(chunk),'expected':{for(final e in chunk)e.key:_loadedScores[e.key]}});for(final e in chunk)_loadedScores[e.key]=e.value;}
+        if(submit)await widget.member!.request('examSubmit',{'examId':widget.examId});
+        if(mounted){setState(()=>_locked=submit);ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(submit?'Results submitted for review.':'Examination marks saved.')));}return;
+      }
       if(widget.tenant!=null){
         final repo=ExaminationRepository(tenant:widget.tenant);
         final entries=scores.entries.where((e)=>_loadedScores[e.key]!=e.value).toList();
@@ -392,7 +419,7 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
               return Card(
                 margin:const EdgeInsets.only(bottom:7),
                 child:ListTile(
-                  leading:StudentAvatar(studentId:student.id,name:student.name,tenant:widget.tenant),
+                  leading:widget.member!=null?const CircleAvatar(child:Icon(Icons.person_outline)):StudentAvatar(studentId:student.id,name:student.name,tenant:widget.tenant),
                   title:Text(studentListName(student.name,student.guardianName),
                     maxLines:2,overflow:TextOverflow.ellipsis,
                     style:const TextStyle(fontSize:12,fontWeight:FontWeight.w700)),
@@ -453,7 +480,7 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
               return Card(
                 margin: const EdgeInsets.only(bottom: 7),
                 child: ListTile(
-                  leading: StudentAvatar(studentId:student.id,name:student.name,tenant:widget.tenant),
+                  leading: widget.member!=null?const CircleAvatar(child:Icon(Icons.person_outline)):StudentAvatar(studentId:student.id,name:student.name,tenant:widget.tenant),
                   title: Text(studentListName(student.name,student.guardianName),maxLines:2,overflow:TextOverflow.ellipsis,
                     style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
                   onLongPress:widget.teacherRequests&&!_closedTerm&&(_loadedScores.containsKey(student.id)||_queuedScores.containsKey(student.id))&&!_saving?()=>_requestScore(student.id):null,
@@ -468,7 +495,7 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
                     width: 88,
                     child: TextField(
                       controller: _controllers[roster[index].id],
-                      enabled: !_saving && !_locked && !_queuedScores.containsKey(student.id),
+                      enabled: !_saving && !_locked && !_queuedScores.containsKey(student.id)&&(widget.member==null||!_loadedScores.containsKey(student.id)),
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
                       textAlign: TextAlign.center,
                       decoration: const InputDecoration(labelText: 'Marks', isDense: true),

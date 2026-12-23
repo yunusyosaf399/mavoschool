@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../data/school_tenant_scope.dart';
+import '../data/tenant_exam_member.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../data/class_subject_repository.dart';
@@ -12,7 +13,8 @@ import '../data/syllabus_repository.dart';
 
 class ExamCreationWizard extends StatefulWidget {
   const ExamCreationWizard({super.key, required this.role, required this.assignments,
-    this.teacherNames = const {}, this.classSubjects = const {}, this.classNames = const {}, this.initialKind = 'term', this.initialDateRange, this.activeCycle, this.initialDraft, this.initialTerm, this.initialYear,this.tenant});
+    this.teacherNames = const {}, this.classSubjects = const {}, this.classNames = const {}, this.initialKind = 'term', this.initialDateRange, this.activeCycle, this.initialDraft, this.initialTerm, this.initialYear,this.tenant,this.member});
+  final TenantExamMember? member;
   final SchoolTenantScope? tenant;
   final String role;
   final List<TeacherAssignment> assignments;
@@ -331,7 +333,7 @@ class _ExamCreationWizardState extends State<ExamCreationWizard> {
       final repo=SyllabusRepository(tenant:widget.tenant);
       for(final paper in papers.where((p)=>p.syllabusCoverage.isEmpty&&p.assignment.active)){
         try{
-          final result=await repo.assessmentTopics(paper.assignment,paper.date);
+          final result=widget.member==null?await repo.assessmentTopics(paper.assignment,paper.date):await widget.member!.topics(paper.assignment.id,examDateKey(paper.date));
           final coverage=syllabusCoverageText(result.$1,result.$2,syllabusDueTopicIds(result.$2,examDateKey(paper.date)));
           if(coverage.isEmpty||coverage.length>20000){messages.add(paper.assignment.subject+': choose coverage manually.');}
           else{suggested[paper]=coverage;}
@@ -353,7 +355,7 @@ class _ExamCreationWizardState extends State<ExamCreationWizard> {
 
   Future<void> _chooseCoverage(int index) async {
     final paper=_papers[index];
-    final value=await pickSyllabusCoverage(context,paper.assignment,paper.date,tenant:widget.tenant);
+    final value=await pickSyllabusCoverage(context,paper.assignment,paper.date,tenant:widget.tenant,loader:widget.member==null?null:()=>widget.member!.topics(paper.assignment.id,examDateKey(paper.date)));
     if(value!=null&&mounted&&!_saving&&_papers.contains(paper)){
       setState(()=>_papers[_papers.indexOf(paper)]=paper.copyWith(syllabusCoverage:value));
     }
@@ -365,6 +367,11 @@ class _ExamCreationWizardState extends State<ExamCreationWizard> {
     if(validation!=null) { setState(()=>_error=validation); return; }
     setState(() { _saving = true; _error = null; });
     try {
+      if(widget.member!=null){
+        if(_kind!='test')throw StateError('Teachers may create class tests only.');
+        await widget.member!.request('examPublish',{'kind':'test','category':_testType,'title':_title.text,'startDate':examDateKey(_start),'endDate':examDateKey(_end),'excludedDates':_excluded,'skipSunday':_skipSunday,'papers':[for(final p in _papers){'assignmentId':p.assignment.id,'date':examDateKey(p.date),'type':p.type,'maxMarks':p.maxMarks,'durationMinutes':p.durationMinutes,'startMinute':p.startMinute,'instructions':p.instructions,'syllabusCoverage':p.syllabusCoverage}]});
+        if(mounted)Navigator.pop(context,true);return;
+      }
       if(widget.tenant!=null&&!_assignment&&!SchoolTenantScope.examsEnabled)throw StateError('Formal examinations and class tests are not connected yet.');
       final repo = ExaminationRepository(tenant:widget.tenant);
       if (_assignment) {
@@ -517,7 +524,7 @@ class _ExamCreationWizardState extends State<ExamCreationWizard> {
   ]);
 
   Future<void> _importClosures()async{
-    if(_saving||widget.activeCycle!=null)return;
+    if(_saving||widget.activeCycle!=null||widget.member!=null)return;
     setState((){_saving=true;_error=null;});
     try{
       final repo=SyllabusRepository(tenant:widget.tenant);

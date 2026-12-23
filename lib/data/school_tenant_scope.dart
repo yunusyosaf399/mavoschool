@@ -15,6 +15,7 @@ class SchoolTenantScope {
   static const classworkEnabled=bool.fromEnvironment('TENANT_CLASSWORK_UI');
   static const classworkMemberEnabled=bool.fromEnvironment('TENANT_CLASSWORK_MEMBER_UI');
   static const examsEnabled=bool.fromEnvironment('TENANT_EXAMS_UI');
+  static const examMemberEnabled=bool.fromEnvironment('TENANT_EXAM_MEMBER_UI');
   final String schoolId;
   final String uid;
   final FirebaseFirestore _db;
