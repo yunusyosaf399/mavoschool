@@ -40,7 +40,7 @@ async function authorizeTeacherLeave({auth,db,token,schoolId}){
  return Object.freeze({uid,schoolId,runTransaction:operation=>db.runTransaction(async tx=>operation(tx,school,await check(tx)))});
 }
 // Classwork uses a separate permission-scoped member authorization.
-async function authorizeClassworkMember({auth,db,token,schoolId,role}){
+async function authorizeClassworkMember({auth,db,token,schoolId,role,examination=false}){
  if(typeof schoolId!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(schoolId)||!['teacher','parent'].includes(role))throw new TenantAccessError('Invalid school ID or role',400);
  let identity;try{identity=await auth.verifyIdToken(token,true);}catch(_){throw new TenantAccessError('Invalid session',401);}
  if(!identity.email_verified||!identity.email)throw new TenantAccessError('Verified email required');
@@ -48,7 +48,7 @@ async function authorizeClassworkMember({auth,db,token,schoolId,role}){
  const link=db.collection('school_links').doc(uid),member=school.collection('members').doc(uid),user=school.collection('users').doc(uid);
  async function check(tx){
   const [s,l,m,u]=await Promise.all([tx.get(school),tx.get(link),tx.get(member),tx.get(user)]),p=u.data();
-  if(s.data()?.status!=='active'||l.data()?.schoolId!==schoolId||m.data()?.active!==true||m.data()?.role!==role||p?.role!==role||p.active!==true||p.removed===true||p.email?.toLowerCase()!==email||p.permissions?.[role==='teacher'?'teacher_classwork':'parent_exams']!==true)throw new TenantAccessError('Classwork access unavailable');
+  if(s.data()?.status!=='active'||l.data()?.schoolId!==schoolId||m.data()?.active!==true||m.data()?.role!==role||p?.role!==role||p.active!==true||p.removed===true||p.email?.toLowerCase()!==email||p.permissions?.[role==='teacher'?(examination?'teacher_academics':'teacher_classwork'):'parent_exams']!==true)throw new TenantAccessError('Classwork access unavailable');
   if(role==='parent'){
    if(!Array.isArray(p.linkedStudentIds)||p.linkedStudentIds.length>50)throw new TenantAccessError('Child links unavailable');
    return {uid,role,email,linkedStudentIds:p.linkedStudentIds};

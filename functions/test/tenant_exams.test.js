@@ -10,9 +10,9 @@ const {directoryAction}=require('../tenant_directory');
 function fixture(){
  const root='schools/a/',m=new Map(),writes=[];
  const ref=path=>({path,id:path.split('/').at(-1),collection:n=>query(path+'/'+n),doc:n=>ref(path+'/'+n)});
- const query=(path,cap=Infinity,filters=[])=>({...ref(path),q:true,cap,filters,limit:n=>query(path,n,filters),where:(k,op,v)=>query(path,cap,[...filters,[k,v]])});
+ const query=(path,cap=Infinity,filters=[])=>({...ref(path),q:true,cap,filters,limit:n=>query(path,n,filters),where:(k,op,v)=>query(path,cap,[...filters,[k,v,op]])});
  const snap=r=>({id:r.id,data:()=>m.get(r.path)});
- const tx={get:async r=>r.q?{docs:[...m.keys()].filter(p=>p.startsWith(r.path+'/')&&!p.slice(r.path.length+1).includes('/')).filter(p=>r.filters.every(([k,v])=>m.get(p)[k]===v)).sort().slice(0,r.cap).map(p=>snap(ref(p)))}:snap(r),create:(r,d)=>{assert(!m.has(r.path));writes.push(r.path);m.set(r.path,d);},set:(r,d)=>{writes.push(r.path);m.set(r.path,d);},update:(r,d)=>{writes.push(r.path);m.set(r.path,{...m.get(r.path),...d});},delete:r=>{writes.push(r.path);m.delete(r.path);}};
+ const tx={get:async r=>r.q?{docs:[...m.keys()].filter(p=>p.startsWith(r.path+'/')&&!p.slice(r.path.length+1).includes('/')).filter(p=>r.filters.every(([k,v,op])=>op==='array-contains'?m.get(p)[k]?.includes(v):m.get(p)[k]===v)).sort().slice(0,r.cap).map(p=>snap(ref(p)))}:snap(r),create:(r,d)=>{assert(!m.has(r.path));writes.push(r.path);m.set(r.path,d);},set:(r,d)=>{writes.push(r.path);m.set(r.path,d);},update:(r,d)=>{writes.push(r.path);m.set(r.path,{...m.get(r.path),...d});},delete:r=>{writes.push(r.path);m.delete(r.path);}};
  const scope={uid:'owner-a',schoolId:'a',runTransaction:async fn=>fn(tx,ref('schools/a'))};
  const seed=(p,d)=>m.set(root+p,d),get=p=>m.get(root+p);
  seed('classes/c',{name:'Grade 1',active:true});seed('classes/c/subjects/math',{name:'Math',active:true});
@@ -104,4 +104,41 @@ test('archive and restore a class test without losing recorded marks; term archi
  assert.equal(f.get(p+'/marks/'+f.student).score,4);
  const {paperIds:[term]}=await req('examPublish',publish);
  await assert.rejects(req('examSetActive',{examId:term,active:false,expectedUpdatedAt:version(f.get('examinations/'+term).updatedAt)}),{status:409});
+});
+
+test('verified teacher marks are locked, only assigned papers can be accessed, and release remains owner-only',async()=>{
+ const f=await setupExam(),{req,publish}=f;
+ const {paperIds:[examId]}=await req('examPublish',publish);
+ const actor={uid:'teacher',role:'teacher',staffId:'EMP-2026-0001'};
+ const teacher={...f.scope,uid:actor.uid,runTransaction:fn=>f.scope.runTransaction((tx,s)=>fn(tx,s,actor))};
+ const self=(action,v={})=>examAction(teacher,{action,examId,...v},'teacher');
+ assert.equal((await self('examTeacherList')).items.length,1);
+ assert.equal((await self('examTeacherRegister')).paper.expectedStudentIds.length,2);
+ await self('examSaveMarks',{scores:{[f.student]:0},expected:{[f.student]:null}});
+ await assert.rejects(self('examSaveMarks',{scores:{[f.student]:1},expected:{[f.student]:0}}),{status:409});
+ await self('examSaveMarks',{scores:{[f.other]:5},expected:{[f.other]:null}});
+ await self('examSubmit');
+ await assert.rejects(self('examSetResult',{release:true}),{status:403});
+ await assert.rejects(self('examPublish',publish),{status:403});
+ f.seed('teacher_assignments/a',{...f.get('teacher_assignments/a'),active:false});
+ await assert.rejects(self('examTeacherRegister'),{status:403});
+ assert.equal((await self('examTeacherList')).items.length,0);
+});
+test('parent receives only linked child marks after term declaration and never the roster',async()=>{
+ const f=await setupExam(),{req,publish}=f;
+ const {paperIds:[examId]}=await req('examPublish',publish);
+ f.seed('students/'+f.student,{...f.get('students/'+f.student),details:{guardian:{email:'parent@example.test'}}});
+ const actor={uid:'parent',role:'parent',email:'parent@example.test',linkedStudentIds:[f.student]};
+ const parent={...f.scope,uid:actor.uid,runTransaction:fn=>f.scope.runTransaction((tx,s)=>fn(tx,s,actor))};
+ const self=(action,v={})=>examAction(parent,{action,studentId:f.student,...v},'parent');
+ assert.equal((await self('examParentChildren')).children.length,1);
+ await assert.rejects(self('examParentResults',{studentId:f.other}),{status:403});
+ await req('examSaveMarks',{examId,scores:{[f.student]:8,[f.other]:9},expected:{[f.student]:null,[f.other]:null}});
+ await req('examSubmit',{examId});await req('examSetResult',{examId,release:true});
+ assert.equal((await self('examParentResults')).items.length,0);
+ await req('examClose',{cycleId:'2025_final'});
+ const items=(await self('examParentResults')).items;
+ assert.equal(items.length,1);assert.equal(items[0].score,8);assert.equal(items[0].rosterSnapshot,undefined);
+ f.seed('students/'+f.student,{...f.get('students/'+f.student),details:{guardian:{email:'changed@example.test'}}});
+ await assert.rejects(self('examParentResults'),{status:403});
 });

@@ -42,10 +42,62 @@ async function complete(tx,ref,p){
  const marks=await rows(tx,ref.collection('marks'),1000);
  if(!same(marks.map(r=>r.id),expected)||marks.some(r=>{const m=r.data();return m.examId!==ref.id||m.studentId!==r.id||m.classId!==p.classId||!mark(m.score,p.maxMarks);}))fail('Incomplete or inconsistent marks',409);
 }
-async function examAction(scope,b){
- if(!actions.includes(b.action))fail('Invalid action');
- return scope.runTransaction(async(tx,school)=>{
+const teacherActions=['examTeacherList','examTeacherRegister','examTeacherAssignments','examTeacherTopics','examPublish','examSaveMarks','examSubmit'];
+const parentActions=['examParentChildren','examParentResults'];
+const publicPaper=p=>Object.fromEntries(['title','sessionTitle','kind','category','classId','className','subject','subjectId','paperType','examDate','startMinute','endMinute','maxMarks','resultStatus','cycleId','academicYear','syllabusCoverage','rescheduleReason'].filter(k=>p[k]!==undefined).map(k=>[k,p[k]]));
+async function assignedPaper(tx,school,p,actor){
+ if(p.staffId!==actor.staffId||!id(p.assignmentId))fail('Paper access unavailable',403);
+ const a=(await tx.get(school.collection('teacher_assignments').doc(p.assignmentId))).data();
+ if(a?.active!==true||a.staffId!==actor.staffId||a.classId!==p.classId||a.subjectId!==p.subjectId)fail('Paper assignment unavailable',403);
+}
+async function examAction(scope,b,role='owner'){
+ if(!(role==='owner'?actions:role==='teacher'?teacherActions:role==='parent'?parentActions:[]).includes(b.action)||role==='teacher'&&b.action==='examPublish'&&b.kind!=='test')fail('Examination action not authorized',403);
+ return scope.runTransaction(async(tx,school,verified)=>{
+  const actor=role==='owner'?{uid:scope.uid,role}:verified;
+  if(!actor||actor.uid!==scope.uid||actor.role!==role)fail('Verified account required',403);
   const exams=school.collection('examinations'),terms=school.collection('exam_term_cycles'),drafts=school.collection('exam_term_drafts'),control=school.collection('exam_term_control').doc('current'),now=Timestamp.now();
+  if(role==='parent'){
+   const children=school.collection('students');
+   async function linked(i){
+    if(typeof i!=='string'||!/^ST-\d{4}-\d{4}$/.test(i)||!actor.linkedStudentIds.includes(i))return null;
+    const s=(await tx.get(children.doc(i))).data();
+    return s?.status==='admitted'&&s.active===true&&s.details?.guardian?.email?.trim().toLowerCase()===actor.email?s:null;
+   }
+   if(b.action==='examParentChildren'){
+    const items=[];for(const i of new Set(actor.linkedStudentIds)){const s=await linked(i);if(s)items.push({id:i,name:s.fullName??i});}return {children:items};
+   }
+   if(!await linked(b.studentId))fail('Child access unavailable',403);
+   // Query only frozen rosters containing this child. Never return another child's marks or roster.
+   const found=await rows(tx,exams.where('expectedStudentIds','array-contains',b.studentId),1000),items=[],cycles=new Map();
+   for(const r of found){
+    const p=r.data();if(p.resultStatus!=='released'||p.active!==true)continue;
+    if(p.cycleId){if(!cycles.has(p.cycleId))cycles.set(p.cycleId,(await tx.get(terms.doc(p.cycleId))).data());if(cycles.get(p.cycleId)?.status!=='closed')continue;}
+    const m=(await tx.get(exams.doc(r.id).collection('marks').doc(b.studentId))).data();
+    if(m?.examId!==r.id||m.studentId!==b.studentId||m.classId!==p.classId||!mark(m.score,p.maxMarks))continue;
+    items.push({id:r.id,...publicPaper(p),score:m.score,cycleStatus:p.cycleId?'closed':''});
+   }
+   return {items};
+  }
+  if(role==='teacher'&&b.action==='examTeacherList'){
+   const found=await rows(tx,exams.where('staffId','==',actor.staffId),1000);
+   const assignments=await rows(tx,school.collection('teacher_assignments').where('staffId','==',actor.staffId),1000);
+   const allowed=new Map(assignments.filter(r=>r.data().active===true).map(r=>[r.id,r.data()]));
+   return {items:found.filter(r=>{const p=r.data(),a=allowed.get(p.assignmentId);return p.active===true&&a?.classId===p.classId&&a?.subjectId===p.subjectId;}).map(r=>({id:r.id,...publicPaper(r.data())}))};
+  }
+  if(role==='teacher'&&['examTeacherAssignments','examTeacherTopics'].includes(b.action)){
+   const found=b.action==='examTeacherAssignments'?await rows(tx,school.collection('teacher_assignments').where('staffId','==',actor.staffId),1000):[];
+   if(b.action==='examTeacherAssignments'){
+    const items=[];for(const r of found){const a=r.data();if(a.active!==true||!id(a.classId)||!id(a.subjectId))continue;const c=school.collection('classes').doc(a.classId);const [cls,sub]=(await Promise.all([tx.get(c),tx.get(c.collection('subjects').doc(a.subjectId))])).map(s=>s.data());if(cls?.active===true&&sub?.active===true)items.push({id:r.id,staffId:actor.staffId,classId:a.classId,className:a.className??cls.name,subjectId:a.subjectId,subject:sub.name,active:true});}return {items};
+   }
+   if(!id(b.assignmentId)||!date(b.date))fail('Invalid syllabus request');
+   const a=(await tx.get(school.collection('teacher_assignments').doc(b.assignmentId))).data();
+   if(a?.active!==true||a.staffId!==actor.staffId||!id(a.classId)||!id(a.subjectId))fail('Assignment unavailable',403);
+   const years=(await rows(tx,school.collection('academic_years'),100)).filter(r=>r.data().start<=b.date&&r.data().end>=b.date);
+   if(years.length!==1)fail('No unique academic year for this date',409);
+   const y=years[0],p=(await tx.get(school.collection('syllabus_classes').doc(a.classId).collection('years').doc(y.id).collection('plans').doc(a.subjectId))).data();
+   if(p?.published!==true||!Array.isArray(p.topics)||p.topics.length>100)fail('No published syllabus for this subject',409);
+   return {year:y.data().title,topics:p.topics};
+  }
   if(['examPublish','examSaveDraft','examDiscardDraft'].includes(b.action)){
    const test=b.action==='examPublish'&&b.kind==='test';
    if(b.action==='examPublish'&&!test&&b.kind!=='term')fail('Invalid assessment kind');
@@ -65,13 +117,17 @@ async function examAction(scope,b){
     tx.set(dref,{...cal,title:text(v.title,100,true),classSchedules:v.classSchedules,classId:'',papers:[],pendingDates:[],academicYear:b.year,category:b.category,updatedBy:scope.uid,updatedAt:now});
     return {seconds:now.seconds,nanoseconds:now.nanoseconds};
    }
-   const cal=calendar(c??b),academicYearId=await session(tx,school,cal,b.year),title=text(b.title,100,true);
+   const cal=calendar(c??b),title=text(b.title,100,true);
+   let year=b.year;
+   if(test&&role==='teacher'){const matches=(await rows(tx,school.collection('academic_years'),100)).filter(r=>r.data().status==='active'&&r.data().start<=cal.startDate&&r.data().end>=cal.endDate);if(matches.length!==1)fail('Select a date in the active academic year',409);year=Number(String(matches[0].data().title).trim().slice(0,4));}
+   const academicYearId=await session(tx,school,cal,year);
    if(!Array.isArray(b.papers)||!b.papers.length||b.papers.length>15||test&&(!testNames.includes(b.category)||b.papers.length!==1))fail('Invalid paper list');
    if(!test){
     if(c&&(ctrl?.cycleId!==cid||b.activeCycleId!==cid)||!c&&b.activeCycleId!=null)fail('Active examination changed',409);
     if(!c&&ctrl?.cycleId){const prev=(await tx.get(terms.doc(ctrl.cycleId))).data();if(prev?.status!=='closed')fail('Close active examination first',409);}
    }
    const fields=[];for(const p of b.papers)fields.push(await paper(tx,school,p,cal));
+   if(role==='teacher'&&fields.some(p=>p.staffId!==actor.staffId))fail('Teacher assignment unavailable',403);
    const classId=fields[0].classId,keys=fields.map(p=>p.subjectId+'|'+p.paperType);
    if(fields.some(p=>p.classId!==classId)||new Set(keys).size!==keys.length||!test&&new Set(fields.map(p=>p.examDate)).size!==fields.length)fail('Duplicate subject/type or class/day conflict',409);
    const catalog=await rows(tx,school.collection('classes').doc(classId).collection('subjects'),100);
@@ -87,7 +143,7 @@ async function examAction(scope,b){
    if(!test)for(const [i,p] of fields.entries()){const key=classId+'__'+p.examDate;if(Object.hasOwn(slots,key))fail('Class date conflict',409);slots[key]=ids[i];}
    if(!test&&(c?.paperIds?.length??0)+ids.length>1200)fail('Term paper limit reached',409);
    const sessionId=randomUUID();
-   fields.forEach((p,i)=>tx.create(exams.doc(ids[i]),{...p,sessionId,kind:test?'test':'term',category:b.category,sessionTitle:c?.title??title,title:(c?.title??title)+' – '+p.subject,startDate:cal.startDate,endDate:cal.endDate,academicYearId,academicYear:b.year,...(!test?{cycleId:cid}:{}),expectedStudentIds:expected,rosterSnapshot:students,markedStudentIds:[],active:true,resultStatus:'draft',createdBy:scope.uid,createdAt:now,updatedAt:now}));
+   fields.forEach((p,i)=>tx.create(exams.doc(ids[i]),{...p,sessionId,kind:test?'test':'term',category:b.category,sessionTitle:c?.title??title,title:(c?.title??title)+' – '+p.subject,startDate:cal.startDate,endDate:cal.endDate,academicYearId,academicYear:year,...(!test?{cycleId:cid}:{}),expectedStudentIds:expected,rosterSnapshot:students,markedStudentIds:[],active:true,resultStatus:'draft',createdBy:scope.uid,createdAt:now,updatedAt:now}));
    if(!test){
     const cycle={...cal,academicYear:b.year,academicYearId,category:b.category,title:c?.title??title,status:'active',plannedClassIds:planned,classIds:[...c?.classIds??[],classId],paperIds:[...c?.paperIds??[],...ids],releasedPaperIds:c?.releasedPaperIds??[],slots,lastClassId:classId,updatedAt:now};
     if(c)tx.update(cref,cycle);else{tx.create(cref,{...cycle,createdBy:scope.uid,createdAt:now});tx.set(control,{cycleId:cid,updatedAt:now});}
@@ -137,7 +193,12 @@ async function examAction(scope,b){
    tx.update(ref,{active:b.active,updatedAt:now,activeChangedBy:scope.uid});return {};
   }
   if(p.active!==true)fail('Paper archived',409);
+  if(role==='teacher')await assignedPaper(tx,school,p,actor);
   const cref=p.cycleId?terms.doc(p.cycleId):null,c=cref?(await tx.get(cref)).data():null;
+  if(role==='teacher'&&b.action==='examTeacherRegister'){
+   const marks=await rows(tx,ref.collection('marks'),1000);
+   return {paper:{...publicPaper(p),expectedStudentIds:p.expectedStudentIds,rosterSnapshot:p.rosterSnapshot,endAtMillis:p.endAt.toMillis()},scores:Object.fromEntries(marks.map(r=>[r.id,{score:r.data().score}])),closed:!!cref&&c?.status!=='active'};
+  }
   if(cref&&c?.status!=='active')fail('Examination closed',409);
   if(b.action==='examReschedule'){
    if(!c||p.resultStatus!=='draft'||p.markedStudentIds?.length||version(p.updatedAt)!==b.expectedUpdatedAt||!date(b.date)||!Number.isInteger(b.startMinute)||!Number.isInteger(b.endMinute)||b.startMinute<0||b.endMinute>=1440||b.endMinute<=b.startMinute||b.endMinute-b.startMinute>600)fail('Only unchanged unmarked draft papers can be rescheduled',409);
@@ -164,7 +225,7 @@ async function examAction(scope,b){
    const entries=Object.entries(b.scores);
    if(!entries.length||entries.length>200||!same(Object.keys(b.expected),Object.keys(b.scores))||entries.some(([i,n])=>!p.expectedStudentIds.includes(i)||!mark(n,p.maxMarks)||b.expected[i]!==null&&!mark(b.expected[i],p.maxMarks)))fail('Invalid marks');
    const pending=[];
-   for(const [i,n] of entries){const target=ref.collection('marks').doc(i),old=(await tx.get(target)).data();if(old&&(old.examId!==b.examId||old.studentId!==i||old.classId!==p.classId))fail('Inconsistent saved mark',409);if(old?.score===n)continue;if((old?.score??null)!==b.expected[i])fail('Marks changed. Refresh.',409);pending.push({i,n,target});}
+   for(const [i,n] of entries){const target=ref.collection('marks').doc(i),old=(await tx.get(target)).data();if(old&&(old.examId!==b.examId||old.studentId!==i||old.classId!==p.classId))fail('Inconsistent saved mark',409);if(old?.score===n)continue;if(role==='teacher'&&old)fail('Saved marks require an approved correction',409);if((old?.score??null)!==b.expected[i])fail('Marks changed. Refresh.',409);pending.push({i,n,target});}
    if(pending.length){for(const {i,n,target} of pending)tx.set(target,{examId:b.examId,studentId:i,classId:p.classId,score:n,teacherUid:scope.uid,updatedAt:now});tx.update(ref,{markedStudentIds:[...new Set([...p.markedStudentIds,...pending.map(x=>x.i)])],updatedAt:now});}
    return {saved:pending.length};
   }
@@ -180,4 +241,4 @@ async function examAction(scope,b){
   fail('Invalid result action',409);
  });
 }
-module.exports={examActions:actions,examAction};
+module.exports={examActions:actions,examAction,examTeacherActions:teacherActions,examParentActions:parentActions};

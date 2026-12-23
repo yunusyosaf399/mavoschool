@@ -105,6 +105,7 @@ const {tenantStaffAttendance}=require('./tenant_staff_attendance');
 const {directoryAction}=require('./tenant_directory');
 const {accountAction}=require('./tenant_accounts');
 const {classworkAction,classworkTeacherActions,classworkParentActions}=require('./tenant_classwork');
+const {examAction,examTeacherActions,examParentActions}=require('./tenant_exams');
 exports.tenantDirectory=onRequest({region:'asia-south1',timeoutSeconds:60,maxInstances:5},async(req,res)=>{
  res.set('Cache-Control','private, no-store');
  if(req.method!=='POST')return res.status(405).json({error:'POST required'});
@@ -113,6 +114,13 @@ exports.tenantDirectory=onRequest({region:'asia-south1',timeoutSeconds:60,maxIns
  const body=req.body;
  if(!body||typeof body!=='object'||Array.isArray(body))return res.status(400).json({error:'Invalid request'});
  try{
+  if(body.action==='examMember'){
+   if(process.env.TENANT_EXAMS_ENABLED!=='true'||process.env.TENANT_EXAM_MEMBER_ENABLED!=='true')throw new TenantAccessError('Member examination access is not enabled yet',403);
+   const action=body.memberAction,role=body.memberRole;
+   if(!(role==='teacher'?examTeacherActions:role==='parent'?examParentActions:[]).includes(action))throw new TenantAccessError('Invalid examination action',403);
+   const member=await authorizeClassworkMember({auth:getAuth(),db:getFirestore(),token:match[1],schoolId:body.schoolId,role,examination:true});
+   return res.json(await examAction(member,{...body,action},role));
+  }
   if(body.action==='classworkMember'){
    if(process.env.TENANT_CLASSWORK_ENABLED!=='true'||process.env.TENANT_CLASSWORK_MEMBER_ENABLED!=='true')throw new TenantAccessError('Member classwork is not enabled yet',403);
    const action=body.memberAction,role=body.memberRole;
