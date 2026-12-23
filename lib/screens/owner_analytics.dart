@@ -1,4 +1,7 @@
 import '../data/analytics_period.dart';
+import '../data/school_tenant_scope.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import '../data/tenant_performance.dart';
 import 'analytics_period_selector.dart';
 import 'dart:async';
 import 'dart:math' as math;
@@ -87,7 +90,8 @@ class _Report {
 }
 
 class OwnerAnalytics extends StatefulWidget {
-  const OwnerAnalytics({super.key, required this.slideshow,this.refreshRevision=0,this.leadingGroups=const [],this.period,this.reportBatch,this.sectionRevisions=const {}});
+  const OwnerAnalytics({super.key, required this.slideshow,this.refreshRevision=0,this.leadingGroups=const [],this.period,this.reportBatch,this.sectionRevisions=const {},this.tenant});
+  final SchoolTenantScope? tenant;
   final SchoolReportBatch? reportBatch;
   final Map<String,int> sectionRevisions;
   final AnalyticsPeriod? period;
@@ -101,6 +105,9 @@ class OwnerAnalytics extends StatefulWidget {
 
 class _OwnerAnalyticsState extends State<OwnerAnalytics> {
   final _db = FirebaseFirestore.instance;
+  bool get scoped=>widget.tenant!=null;
+  void _verifyTenant(){final t=widget.tenant;if(t!=null&&(!SchoolTenantScope.performanceEnabled||FirebaseAuth.instance.currentUser?.uid!=t.uid))throw StateError('School analytics access unavailable.');}
+  CollectionReference<Map<String,dynamic>> _collection(String name)=>widget.tenant?.collection(name)??_db.collection(name);
   late final _batch=widget.reportBatch??SchoolReportBatch();
   @override void dispose(){if(widget.reportBatch==null)_batch.dispose();super.dispose();}
   late AnalyticsPeriod _period=widget.period??AnalyticsPeriod.current();
@@ -144,6 +151,7 @@ class _OwnerAnalyticsState extends State<OwnerAnalytics> {
   }
 
   Future<List<_Report>> _loadFinance() async {
+    if(scoped)return [];
     final period=_period;
     final data=await _batch.finance(period);
     final label=period.label+' · '+data.sourceLabel;
@@ -174,6 +182,7 @@ class _OwnerAnalyticsState extends State<OwnerAnalytics> {
   Map<String,dynamic> _encodeReports(List<_Report> reports)=>{'reports':[for(final r in reports){'title':r.title,'subtitle':r.subtitle,'note':r.note,'metrics':[for(final m in r.metrics){'label':m.label,'value':m.value,'money':m.money,'percent':m.percent}]}]};
   List<_Report> _decodeReports(Map<String,dynamic> raw)=>[for(final r in raw['reports'] as List)_Report(r['title'] as String,(r['subtitle'] as String)+' · Saved local snapshot',[for(final m in r['metrics'] as List)_Metric(m['label'] as String,(m['value'] as num).toDouble(),money:m['money']==true,percent:m['percent']==true)],note:r['note'] as String)];
   Future<List<_Report>> _loadInventory(String department){
+    if(scoped)return Future.value([]);
     final period=_period;
     return _batch.liveCache?.aggregate('inventory','inventory-'+department,dashboardPeriodKey(period),()=>_loadInventoryLive(department,period),_encodeReports,_decodeReports)??_loadInventoryLive(department,period);
   }
@@ -198,16 +207,50 @@ class _OwnerAnalyticsState extends State<OwnerAnalytics> {
 
   Future<List<_Report>> _loadAttendance() async {
     final period=_period;
-    final data=await _batch.attendance(period);
+    if(scoped&&!SchoolTenantScope.attendanceEnabled)return [_Report('Attendance',period.label,[],note:'Attendance integration unavailable.')];
+    final data=scoped?await _tenantAttendance(period):await _batch.attendance(period);
     return [_Report('Attendance',period.label+' • recorded class registers',[
       for(final status in attendanceReportStatuses)
         _Metric(status[0].toUpperCase()+status.substring(1),(data.counts[status]??0).toDouble()),
     ],note:'${data.sourceLabel}. ${data.registerCount} class registers recorded. Missing registers are not counted as absences.')];
   }
 
+  Future<AttendanceReportSummary> _tenantAttendance(AnalyticsPeriod period)async{
+    _verifyTenant();
+    final days=await analyticsDocuments(period.constrain(_collection('attendance_days'),'date',days:true),limit:4000,checkAccount:_verifyTenant);
+    final accumulator=AttendanceReportAccumulator(period);var reads=0;
+    for(var i=0;i<days.length;i+=6){
+      final group=days.skip(i).take(6).toList();
+      final marks=await Future.wait(group.map((d)=>analyticsDocuments(d.reference.collection('marks'),limit:1000,checkAccount:_verifyTenant)));
+      for(var j=0;j<group.length;j++){
+        reads+=marks[j].length;if(reads>30000)throw StateError('Attendance read limit exceeded. Select a smaller period.');
+        final day=group[j].data();
+        if(marks[j].any((m)=>m.data()['classId']!=day['classId']||m.data()['studentId']!=m.id||m.data()['date']!=day['date']||!attendanceReportStatuses.contains(m.data()['status'])))throw StateError('Inconsistent attendance register.');
+        accumulator.addRegister(day['date'].toString(),marks[j].map((m)=>m.data()['status']));
+      }
+    }
+    _verifyTenant();return accumulator.finish();
+  }
   Future<List<_Report>> _loadExams(){
     final period=_period;
+    if(scoped)return _loadTenantExams(period);
     return _batch.liveCache?.aggregate('exams','exams',dashboardPeriodKey(period),()=>_loadExamsLive(period),_encodeReports,_decodeReports)??_loadExamsLive(period);
+  }
+  Future<List<_Report>> _loadTenantExams(AnalyticsPeriod period)async{
+    _verifyTenant();
+    if(!SchoolTenantScope.examsEnabled)return [for(final title in _titles.skip(9))_Report(title,period.label,[],note:'Examination integration unavailable.')];
+    final report=await TenantPerformanceRepository(widget.tenant!).load(period);
+    return [
+      _Report('Examination status',period.label+' • recorded papers and tests',[
+        for(final e in report.status.entries)_Metric(e.key,e.value.toDouble()),
+      ],note:'School-specific published examination records.'),
+      _Report('Marks completion',period.label+' • frozen examination rosters',[
+        _Metric('Marks recorded',report.marked.toDouble()),_Metric('Marks pending',(report.expected-report.marked).toDouble()),
+      ],note:'Includes term papers and class tests.'),
+      _Report('Marks performance','Mean percentage • latest 10 released papers',[
+        for(final p in report.papers)_Metric(p.label,p.percentage,percent:true),
+      ],note:'Only verified complete released marks. Not a school-wide average.'),
+    ];
   }
   Future<List<_Report>> _loadExamsLive(AnalyticsPeriod period) async {
     final query=period.constrain(_db.collection('examinations'),'examDate',days:true);
@@ -286,9 +329,10 @@ class _OwnerAnalyticsState extends State<OwnerAnalytics> {
   Widget build(BuildContext context)=>LayoutBuilder(builder:(context,c){
     final columns=c.maxWidth>=900?3:c.maxWidth>=580?2:1;
     final height=columns==1?330.0:280.0;
+    if(scoped&&FirebaseAuth.instance.currentUser?.uid!=widget.tenant!.uid)return const Text('School session changed.');
     final groups=[
       ...widget.leadingGroups,
-      for(var i=0;i<_titles.length;i+=2) [_report(i),_report(i+1)],
+      for(var i=scoped?8:0;i<_titles.length;i+=2) [_report(i),_report(i+1)],
     ];
     final rows=(groups.fold<int>(1,(n,g)=>math.max(n,g.length))/columns).ceil();
     return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
@@ -306,10 +350,10 @@ class _ReportCard extends StatelessWidget {
   final _Report report;
   @override
   Widget build(BuildContext context) {
-    final max = report.metrics.fold<double>(1, (v,m) => math.max(v, m.value.abs()));
+    final max = report.metrics.every((m)=>m.percent)?100.0:report.metrics.fold<double>(1, (v,m) => math.max(v, m.value.abs()));
     return Card(
       margin: EdgeInsets.zero,
-      child: Padding(
+      child: SingleChildScrollView(child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Text(report.title,maxLines:2,overflow:TextOverflow.ellipsis, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
@@ -345,7 +389,7 @@ class _ReportCard extends StatelessWidget {
           ],
           if (report.note.isNotEmpty) Text(report.note, style: TextStyle(fontSize: 11, color: Theme.of(context).colorScheme.onSurfaceVariant)),
         ]),
-      ),
+      )),
     );
   }
 }

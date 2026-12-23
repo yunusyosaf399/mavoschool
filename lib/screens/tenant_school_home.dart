@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import '../data/school_tenant_scope.dart';
+import 'owner_analytics.dart';
 import 'classes_page.dart';
 import 'staff_page.dart';
 import 'users_page.dart';
@@ -113,6 +114,7 @@ class _OwnerDirectoryPilotState extends State<_OwnerDirectoryPilot> {
         if(SchoolTenantScope.staffAttendanceEnabled)ListTile(leading:const Icon(Icons.badge_outlined),title:const Text('Staff attendance'),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>StaffAttendancePage(tenant:tenant)))),
         if(SchoolTenantScope.academicEnabled)ListTile(leading:const Icon(Icons.menu_book_outlined),title:const Text('Syllabus & academic planning'),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>SyllabusPage(role:'owner',tenant:tenant)))),
         if(SchoolTenantScope.classworkEnabled)ListTile(leading:const Icon(Icons.assignment_outlined),title:const Text('Classwork & homework'),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>ExaminationsPage(role:'owner',initialFilter:'assignment',tenant:tenant)))),
+        if(SchoolTenantScope.performanceEnabled&&(SchoolTenantScope.examsEnabled||SchoolTenantScope.attendanceEnabled))ListTile(leading:const Icon(Icons.analytics_outlined),title:const Text('Academic performance analytics'),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>Scaffold(appBar:AppBar(title:const Text('Academic performance analytics')),body:SingleChildScrollView(padding:const EdgeInsets.all(12),child:OwnerAnalytics(slideshow:false,tenant:tenant)))))),
         if(SchoolTenantScope.examsEnabled)ListTile(leading:const Icon(Icons.event_note_outlined),title:const Text('Examinations'),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>ExaminationsPage(role:'owner',tenant:tenant)))),
         for(final name in [if(!SchoolTenantScope.classworkEnabled)'Classwork & homework',if(!SchoolTenantScope.academicEnabled)'Academic planning',if(!SchoolTenantScope.attendanceEnabled)'Attendance',if(!SchoolTenantScope.staffAttendanceEnabled)'Staff attendance','Fees',if(!SchoolTenantScope.examsEnabled)'Examinations'])ListTile(leading:const Icon(Icons.lock_outline),title:Text(name),subtitle:const Text('Tenant integration pending')),
       ]))));
