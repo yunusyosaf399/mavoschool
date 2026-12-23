@@ -64,6 +64,7 @@ class _TeacherExaminationsPageState extends State<TeacherExaminationsPage>{
       body: ScrollConfiguration(behavior:ScrollConfiguration.of(context).copyWith(dragDevices:{...ScrollConfiguration.of(context).dragDevices,PointerDeviceKind.mouse}),child:TabBarView(physics:const SchoolTabPhysics(),children:[StreamBuilder<List<({String id,Map<String,dynamic> data})>>(
         stream: _stream,
         builder: (context, snapshot) {
+          if(widget.member!=null&&FirebaseAuth.instance.currentUser?.uid!=widget.member!.accountUid)return const _ExamMessage(message:'School session changed.',icon:Icons.lock_outline);
           if (snapshot.hasError) return _ExamMessage(
             message: schoolErrorMessage(snapshot.error!),
             icon: Icons.cloud_off_outlined);
@@ -93,10 +94,10 @@ class _TeacherExaminationsPageState extends State<TeacherExaminationsPage>{
                     style: const TextStyle(fontSize: 11)),
                   isThreeLine: true,
                   trailing: const Icon(Icons.chevron_right),
-                  onTap: () => Navigator.of(context).push(MaterialPageRoute(
-                    builder: (_) => TeacherExamMarksPage(
-                      examId: doc.id, exam: data,teacherRequests:widget.member==null,member:widget.member)),
-                  ),
+                  onTap: () async {if(widget.member!=null&&FirebaseAuth.instance.currentUser?.uid!=widget.member!.accountUid)return;
+                    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => TeacherExamMarksPage(examId:doc.id,exam:data,teacherRequests:widget.member==null,member:widget.member)));
+                    _refresh();
+                  },
                 ),
               );
             },
@@ -128,13 +129,13 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
   final _queuedScores=<String,double>{};
   int _blockedScores=0;
   bool _closedTerm=false;
-  bool get _offlineTeacher=>widget.teacherRequests&&OfflineAttendance.supported;
+  bool get _offlineTeacher=>widget.member==null&&widget.teacherRequests&&OfflineAttendance.supported;
   late Future<List<_ExamStudent>> _rosterFuture;
   Stream<List<QueryDocumentSnapshot<Map<String,dynamic>>>>? _readOnlyMarks;
   bool get _managed => widget.member!=null||widget.tenant!=null||widget.exam['cycleId'] is String;
   Map<String,dynamic>? _verifiedExam;
   Map<String,dynamic> get _exam=>_verifiedExam??widget.exam;
-  CollectionReference<Map<String,dynamic>> _collection(String name)=>widget.tenant?.collection(name)??_db.collection(name);
+  CollectionReference<Map<String,dynamic>> _collection(String name){if(widget.member!=null)throw StateError('Member reads require the verified examination service.');return widget.tenant?.collection(name)??_db.collection(name);}
   bool _saving = false;
   String? _error;
   late bool _locked = widget.readOnly || (widget.exam['resultStatus'] ?? 'draft') != 'draft';
@@ -145,7 +146,7 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
   @override
   void initState() {
     super.initState();
-    if(widget.readOnly){
+    if(widget.readOnly&&widget.member==null){
       final ref=_collection('examinations').doc(widget.examId).collection('marks');
       _readOnlyMarks=widget.tenant==null?SchoolSyncSession.instance.watchExamMarks(ref):ref.snapshots(includeMetadataChanges:true).where((s)=>!s.metadata.isFromCache&&!s.metadata.hasPendingWrites).map((s)=>s.docs);
     }
@@ -158,7 +159,7 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
       final data=await widget.member!.request('examTeacherRegister',{'examId':widget.examId});
       final paper=Map<String,dynamic>.from(data['paper'] as Map);
       paper['endAt']=Timestamp.fromMillisecondsSinceEpoch(paper['endAtMillis'] as int);
-      _verifiedExam=paper;_closedTerm=data['closed']==true;_locked=_closedTerm||paper['resultStatus']!='draft';
+      _verifiedExam=paper;_closedTerm=data['closed']==true;_locked=widget.readOnly||_closedTerm||paper['resultStatus']!='draft'||(paper['schoolClosure']??'').toString().isNotEmpty;
       final roster=paper['rosterSnapshot'] as Map,scores=data['scores'] as Map;
       if(!mounted)return students;
       for(final id in examStrings(paper['expectedStudentIds'])){final r=roster[id] as Map;students.add(_ExamStudent(id,(r['fullName']??'Student').toString(),(r['rollNo']??'').toString(),(r['guardianName']??'').toString()));final value=(scores[id] as Map?)?['score'];if(value is num)_loadedScores[id]=value.toDouble();_controllers[id]=TextEditingController(text:value?.toString()??'');}
@@ -456,7 +457,8 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
         if (roster.isEmpty) return const _ExamMessage(
           message: 'No active students are available in this class roster. Ask the owner to open Examinations and sync the student list.',
           icon: Icons.groups_outlined);
-        if(widget.readOnly)return _buildReadOnlyResults(roster);
+        if(widget.member!=null&&FirebaseAuth.instance.currentUser?.uid!=widget.member!.accountUid)return const _ExamMessage(message:'School session changed.',icon:Icons.lock_outline);
+        if(widget.readOnly&&widget.member==null)return _buildReadOnlyResults(roster);
         return Column(children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 5),
@@ -471,6 +473,7 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
               TextButton.icon(onPressed:_saving?null:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>const SchoolUploadQueuePage())),icon:const Icon(Icons.cloud_sync_outlined),label:const Text('Review offline uploads')),
             ])),
           if(_closedTerm)const Padding(padding:EdgeInsets.symmetric(horizontal:16,vertical:4),child:Text('Declared results · closed term. Marks are final.',style:TextStyle(fontSize:12)))
+          else if(widget.member!=null)Padding(padding:const EdgeInsets.symmetric(horizontal:16,vertical:4),child:Text((_exam['schoolClosure']??'').toString().isNotEmpty?'School closure: '+_exam['schoolClosure'].toString()+'. Await a new paper date.':'Saved marks are locked. Contact the school owner for corrections.',style:const TextStyle(fontSize:11)))
           else if(widget.teacherRequests)const Padding(padding:EdgeInsets.symmetric(horizontal:16,vertical:4),child:Text('Use Request correction beside a saved mark, even for submitted results. New marks can be saved normally. Corrections require an online connection and school approval.',style:TextStyle(fontSize:11))),
           Expanded(child: ListView.builder(
             padding: const EdgeInsets.all(14),

@@ -167,3 +167,18 @@ test('academic permission is independent of classwork permission; teacher-create
  f.seed('users/'+uid,{...profile,permissions:{teacher_academics:false}});
  await assert.rejects(self('examTeacherList'),{status:403});
 });
+
+test('inactive class or subject revokes teacher register and listing even with stale assignment',async()=>{
+ const f=await setupExam();
+ const {paperIds:[examId]}=await f.req('examPublish',f.publish);
+ const actor={uid:'teacher',role:'teacher',staffId:'EMP-2026-0001'};
+ const teacher={...f.scope,uid:actor.uid,runTransaction:fn=>f.scope.runTransaction((tx,s)=>fn(tx,s,actor))};
+ const self=(action,v={})=>examAction(teacher,{action,examId,...v},'teacher');
+ assert.equal((await self('examTeacherList')).items.length,1);
+ f.seed('classes/c/subjects/math',{name:'Math',active:false});
+ assert.equal((await self('examTeacherList')).items.length,0);
+ await assert.rejects(self('examTeacherRegister'),{status:403});
+ await assert.rejects(self('examTeacherTopics',{assignmentId:'a',date:'2025-11-03'}),{status:403});
+ await assert.rejects(self('examSaveMarks',{scores:{[f.student]:8},expected:{[f.student]:null}}),{status:403});
+ assert.equal(f.get('examinations/'+examId+'/marks/'+f.student),undefined);
+});
