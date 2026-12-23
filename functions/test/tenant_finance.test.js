@@ -48,11 +48,14 @@ test('partial fee payments are atomic, idempotent and reject stale balances and 
  f.seed('students/'+sid,{fullName:'Student',active:true,status:'admitted',classId:'c'});
  const args={studentIds:[sid],month,category:'Examination Fee',amountMinor:10000,groupId:'g',description:''};
  await act('financeOneTimeFees',args);assert.equal((await act('financeOneTimeFees',args)).existing,1);
- const billId='ONE-g-'+sid,pay={billId,paymentId:'r1',amountMinor:4000,expectedPaidMinor:0,method:'Cash'};
+ await assert.rejects(act('financeOneTimeFees',{...args,description:'Changed'}),{status:409});
+ await assert.rejects(act('financeOneTimeFees',{...args,studentIds:[sid,'another']}),{status:409});
+ const billId='ONE-g-'+sid,pay={billId,paymentId:'r1',amountMinor:4000,expectedPaidMinor:0,expectedAmountMinor:10000,method:'Cash'};
  await act('financeCollectFee',pay);assert.equal((await act('financeCollectFee',pay)).existing,true);
  assert.equal(f.get('finance_fee_bills/'+billId).paidMinor,4000);
  assert.equal(f.get('finance_ledger/r1').amountMinor,4000);
  await assert.rejects(act('financeCollectFee',{...pay,paymentId:'r2'}),{status:409});
+ await assert.rejects(act('financeCollectFee',{...pay,paymentId:'r2',expectedPaidMinor:4000,expectedAmountMinor:11000}),{status:409});
  await assert.rejects(act('financeCollectFee',{...pay,paymentId:'r2',expectedPaidMinor:4000,amountMinor:6001}),{status:409});
  await act('financeCollectFee',{...pay,paymentId:'r2',expectedPaidMinor:4000,amountMinor:6000});
  assert.equal(f.get('finance_fee_bills/'+billId).status,'paid');

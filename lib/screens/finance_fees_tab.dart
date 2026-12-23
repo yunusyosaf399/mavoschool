@@ -281,6 +281,7 @@ class _FinanceOneTimeTabState extends State<FinanceOneTimeTab> {
   List<StudentRecord> _selected = [];
   String? _operation;
   String? _operationInput;
+  String? _operationMonth;
   bool _busy = false;
 
   @override
@@ -299,15 +300,15 @@ class _FinanceOneTimeTabState extends State<FinanceOneTimeTab> {
     setState(() => _busy = true);
     try {
       final input=(_category,_description.text,financeMinorUnits(_amount.text),(_selected.map((s)=>s.id).toList()..sort()).join(','));
-      if(widget.repository.tenant!=null){if(_operationInput!=null&&_operationInput!=input.toString())throw StateError('Previous request may have been recorded. Restore its original details and retry, or verify Collections before reopening this screen.');_operation??=widget.repository.newFeeOperation();_operationInput=input.toString();}
-      final count = widget.repository.tenant!=null?await widget.repository.createTenantOneTimeFees(groupId:_operation!,category:_category,description:_description.text,amountMinor:financeMinorUnits(_amount.text),students:_selected):await widget.repository.createOneTimeFees(
+      if(widget.repository.tenant!=null){if(_operationInput!=null&&_operationInput!=input.toString())throw StateError('Previous request may have been recorded. Restore its original details and retry, or verify Collections before reopening this screen.');if(_selected.length>100)throw StateError('Select up to 100 students per one-time fee batch.');_operation??=widget.repository.newFeeOperation();_operationMonth??=financeMonth(DateTime.now().toUtc().add(const Duration(hours:5)));_operationInput=input.toString();}
+      final count = widget.repository.tenant!=null?await widget.repository.createTenantOneTimeFees(groupId:_operation!,month:_operationMonth!,category:_category,description:_description.text,amountMinor:financeMinorUnits(_amount.text),students:_selected):await widget.repository.createOneTimeFees(
         category: _category, description: _description.text,
         amountMinor: financeMinorUnits(_amount.text),
         students: _selected, classes: widget.scope.classesById);
       if (!mounted) return;
       financeSnack(context, '$count one-time fee bills added. '
           'No credit has been recorded; collect payment in Collections.');
-      setState((){_selected=[];_operation=null;_operationInput=null;});
+      setState((){_selected=[];_operation=null;_operationInput=null;_operationMonth=null;});
       _amount.clear();
       _description.clear();
     } catch (error) {
@@ -323,8 +324,7 @@ class _FinanceOneTimeTabState extends State<FinanceOneTimeTab> {
     children: [
       Text('One-time student fees', style: Theme.of(context).textTheme.titleMedium),
       const SizedBox(height: 8),
-      const Text('Assign a fee to one student, a class, selected students '
-          'or all students. It becomes an outstanding fee until collected.',
+      Text(widget.repository.tenant==null?'Assign a fee to one student, a class, selected students or all students. It becomes an outstanding fee until collected.':'Assign a fee to up to 100 selected students in one verified batch. It becomes an outstanding fee until collected.',
         style: TextStyle(fontSize: 12)),
       const SizedBox(height: 15),
       Form(key: _form, child: Column(children: [

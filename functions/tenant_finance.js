@@ -58,11 +58,14 @@ async function financeAction(scope,b){
   if(['financeGenerateFees','financeOneTimeFees'].includes(b.action)){
    const one=b.action==='financeOneTimeFees';
    if(!list(b.studentIds,100))fail('Select up to 100 students per batch');
-   const month=one?b.month:b.month;
-   if(![schoolMonth(),schoolMonth(-1)].includes(month)||one&&month!==schoolMonth())fail('Choose the current or previous school month');
+   const month=b.month;
    if(one&&(!id(b.groupId)||!categories.includes(b.category)||!money(b.amountMinor)||!b.amountMinor))fail('Invalid one-time fee');
    const description=one?text(b.description??'',1000):'';
    if(one&&b.category==='Other'&&!description)fail('Enter a description for Other fees');
+   const group=one?school.collection('finance_fee_batches').doc(b.groupId):null;
+   const request=one?{month,category:b.category,amountMinor:b.amountMinor,description,studentIds:[...b.studentIds].sort()}:null;
+   if(group){const prior=await get(tx,group);if(prior){if(prior.createdBy!==scope.uid||!isDeepStrictEqual(prior.request,request))fail('One-time fee batch reference already used',409);return {created:0,existing:request.studentIds.length,missingSetup:0};}}
+   if(![schoolMonth(),schoolMonth(-1)].includes(month)||one&&month!==schoolMonth())fail('Choose the current or previous school month');
    if(!one&&(typeof b.tuition!=='boolean'||typeof b.transport!=='boolean'||!b.tuition&&!b.transport))fail('Select tuition or transport');
    const pending=[];let existing=0,missingSetup=0;
    for(const sid of b.studentIds){
@@ -81,14 +84,16 @@ async function financeAction(scope,b){
      pending.push([ref,data]);
     }
    }
+   if(group&&(existing!==0||missingSetup!==0||pending.length!==request.studentIds.length))fail('One-time fee batch cannot be verified',409);
    for(const [ref,data] of pending)tx.create(ref,data);
+   if(group)tx.create(group,{request,createdBy:scope.uid,createdAt:now});
    return {created:pending.length,existing,missingSetup};
   }
-  if(!id(b.billId)||!id(b.paymentId)||!money(b.amountMinor)||!b.amountMinor||!money(b.expectedPaidMinor)||!methods.includes(b.method))fail('Invalid fee payment');
+  if(!id(b.billId)||!id(b.paymentId)||!money(b.amountMinor)||!b.amountMinor||!money(b.expectedPaidMinor)||!money(b.expectedAmountMinor)||!methods.includes(b.method))fail('Invalid fee payment');
   const ref=bills.doc(b.billId),receipt=ledger.doc(b.paymentId),[bill,old]=await Promise.all([get(tx,ref),get(tx,receipt)]);
-  const request={billId:b.billId,amountMinor:b.amountMinor,expectedPaidMinor:b.expectedPaidMinor,method:b.method,reference:text(b.reference??'',200),description:text(b.notes??'',1000),payerName:text(b.payerName??'',200)};
+  const request={billId:b.billId,amountMinor:b.amountMinor,expectedPaidMinor:b.expectedPaidMinor,expectedAmountMinor:b.expectedAmountMinor,method:b.method,reference:text(b.reference??'',200),description:text(b.notes??'',1000),payerName:text(b.payerName??'',200)};
   if(old){if(old.createdBy!==scope.uid||old.sourceType!=='fee'||!isDeepStrictEqual(old.paymentRequest,request))fail('Payment reference already used',409);return {receiptId:receipt.id,existing:true};}
-  if(!bill||bill.billId!==b.billId||!id(bill.studentId)||!['tuition','transport','one_time'].includes(bill.category)||bill.currency!=='PKR'||!money(bill.amountMinor)||!money(bill.paidMinor)||bill.paidMinor>bill.amountMinor||bill.paidMinor!==b.expectedPaidMinor||b.amountMinor>bill.amountMinor-bill.paidMinor||!['unpaid','partial'].includes(bill.status))fail('Bill balance changed or payment exceeds remaining balance. Reload and verify.',409);
+  if(!bill||bill.billId!==b.billId||!id(bill.studentId)||!['tuition','transport','one_time'].includes(bill.category)||bill.currency!=='PKR'||!money(bill.amountMinor)||!money(bill.paidMinor)||bill.paidMinor>bill.amountMinor||bill.paidMinor!==b.expectedPaidMinor||bill.amountMinor!==b.expectedAmountMinor||b.amountMinor>bill.amountMinor-bill.paidMinor||!['unpaid','partial'].includes(bill.status))fail('Bill balance changed or payment exceeds remaining balance. Reload and verify.',409);
   const student=await get(tx,school.collection('students').doc(bill.studentId));
   if(!student||student.status==='draft')fail('Student record unavailable',409);
   const paid=bill.paidMinor+b.amountMinor;

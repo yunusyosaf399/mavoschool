@@ -70,11 +70,11 @@ class FinanceRepository {
   String newFeeOperation()=>feeBills.doc().id;
   Future<void> setTenantTuition({required String classId,required int amountMinor,required dynamic expected})async{await _request('financeSetTuition',{'classId':classId,'amountMinor':amountMinor,'expectedUpdatedAt':rateVersion(expected)});}
   Future<String> collectTenantFee({required FinanceBill bill,required String operationId,required int amountMinor,required String method,String reference='',String notes='',String payerName=''})async{
-    final r=await _request('financeCollectFee',{'billId':bill.id,'paymentId':operationId,'amountMinor':amountMinor,'expectedPaidMinor':bill.paidMinor,'method':method,'reference':reference,'notes':notes,'payerName':payerName});return r['receiptId'] as String;
+    final r=await _request('financeCollectFee',{'billId':bill.id,'paymentId':operationId,'amountMinor':amountMinor,'expectedPaidMinor':bill.paidMinor,'expectedAmountMinor':bill.amountMinor,'method':method,'reference':reference,'notes':notes,'payerName':payerName});return r['receiptId'] as String;
   }
-  Future<int> createTenantOneTimeFees({required String groupId,required String category,required String description,required int amountMinor,required List<StudentRecord> students})async{
+  Future<int> createTenantOneTimeFees({required String groupId,required String month,required String category,required String description,required int amountMinor,required List<StudentRecord> students})async{
     if(students.isEmpty||students.length>100)throw StateError('Select 1–100 students per one-time fee batch.');
-    final r=await _request('financeOneTimeFees',{'groupId':groupId,'month':financeMonth(DateTime.now().toUtc().add(const Duration(hours:5))),'category':category,'description':description,'amountMinor':amountMinor,'studentIds':students.map((s)=>s.id).toList()});return (r['created'] as int)+(r['existing'] as int);
+    final r=await _request('financeOneTimeFees',{'groupId':groupId,'month':month,'category':category,'description':description,'amountMinor':amountMinor,'studentIds':students.map((s)=>s.id).toList()});return (r['created'] as int)+(r['existing'] as int);
   }
   late final FirebaseAuth _auth = _givenAuth ?? FirebaseAuth.instance;
 
