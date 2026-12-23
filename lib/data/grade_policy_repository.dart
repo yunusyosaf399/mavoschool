@@ -132,7 +132,7 @@ class GradePolicyRepository{
     final assignment=await assigned(classId);
     // Already issued cards are always reprintable with their frozen policy,
     // even if the currently assigned policy has changed.
-    final existing=await list(collection('dmc_cards').where('cycleId',isEqualTo:cycleId));
+    final existing=await list(tenant==null?collection('dmc_cards').where('cycleId',isEqualTo:cycleId):collection('dmc_cards').where('cycleId',isEqualTo:cycleId).where('classId',isEqualTo:classId));
     final cards={for(final d in existing.where((d)=>d.data()['classId']==classId))gradeText(d.data()['studentId']):d.data()};
     if(assignment==null)throw StateError('Assign a Grade Policy to this class first.');
     final policy=GradePolicy.fromData(gradeMap(assignment['policy'])),policyId=gradeText(assignment['policyId']);
@@ -245,7 +245,7 @@ class GradePolicyRepository{
         if(s==null||s.count!=entry.value){row['missing_'+pair.$1]=const GradeScore(0,0);}else{row[pair.$1]=GradeScore(s.obtained,s.maximum);}
       }}
     }
-    final manualDocs=await list(collection('dmc_component_scores').where('cycleId',isEqualTo:cycleId));
+    final manualDocs=await list(tenant==null?collection('dmc_component_scores').where('cycleId',isEqualTo:cycleId):collection('dmc_component_scores').where('cycleId',isEqualTo:cycleId).where('classId',isEqualTo:classId));
     final manual={for(final d in manualDocs.where((d)=>d.data()['classId']==classId&&d.data()['policyId']==policyId&&d.data()['periodStart']==start&&d.data()['periodEnd']==end))gradeText(d.data()['studentId']):gradeMap(d.data()['scores'])};
     return DmcContext(cycleId:cycleId,classId:classId,className:className,title:gradeText(cycle['title']),year:cycle['academicYear'] is int?gradeText(cycle['academicYear'])+'–'+((cycle['academicYear'] as int)+1).toString():gradeText(cycle['academicYear']),
       policyId:policyId,policy:policy,start:start,end:end,roster:roster,subjects:subjects,scores:scores,manual:manual,cards:cards);

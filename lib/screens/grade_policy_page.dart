@@ -1,6 +1,8 @@
 import 'dart:typed_data';
 import '../data/admission_storage.dart';
 import '../data/school_tenant_scope.dart';
+import '../data/tenant_exam_member.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'school_responsive_layout.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -20,7 +22,8 @@ void _gradeMessage(BuildContext context,Object error){
   ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(error is String ? error : schoolErrorMessage(error))));
 }
 class GradePolicyPanel extends StatefulWidget{
-  const GradePolicyPanel({super.key,required this.role,this.staffId='',this.repository});
+  const GradePolicyPanel({super.key,required this.role,this.staffId='',this.repository,this.member});
+  final TenantExamMember? member;
   final String role,staffId;
   final GradePolicyRepository? repository;
   @override State<GradePolicyPanel> createState()=>_GradePolicyPanelState();
@@ -32,6 +35,10 @@ class _GradePolicyPanelState extends State<GradePolicyPanel>{
   late Future<(List<SchoolClass>,List<QueryDocumentSnapshot<Map<String,dynamic>>>,Map<String,Map<String,dynamic>>)> _data=_load();
   bool _busy=false;
   Future<(List<SchoolClass>,List<QueryDocumentSnapshot<Map<String,dynamic>>>,Map<String,Map<String,dynamic>>)> _load()async{
+    if(_teacher&&widget.member!=null){
+      final items=await widget.member!.list('examTeacherPolicies');
+      return ([for(final a in items)SchoolClass(id:a['classId'] as String,name:(a['className']??a['classId']).toString(),section:'',active:true)],<QueryDocumentSnapshot<Map<String,dynamic>>>[],{for(final a in items)if(a['policy'] is Map)(a['classId'] as String):a});
+    }
     if(_teacher){
       final assignments=await StaffRepository().watchAssignmentsForStaff(widget.staffId).first.timeout(const Duration(seconds:20));
       final classes=<SchoolClass>[];
@@ -97,6 +104,7 @@ class _GradePolicyPanelState extends State<GradePolicyPanel>{
     Wrap(spacing:8,runSpacing:4,children:[for(var i=0;i<gradeLabels.length;i++)Chip(label:Text(gradeLabels[i]+' ≥ '+policy.thresholds[i].toString()+'%',style:const TextStyle(fontSize:11)),visualDensity:VisualDensity.compact)]),
   ]);
   @override Widget build(BuildContext context)=>FutureBuilder(future:_data,builder:(context,s){
+    if(widget.member!=null&&FirebaseAuth.instance.currentUser?.uid!=widget.member!.accountUid)return const Center(child:Text('School session changed.'));
     if(s.connectionState==ConnectionState.waiting)return const Center(child:Column(mainAxisSize:MainAxisSize.min,children:[CircularProgressIndicator(),SizedBox(height:12),Text('Loading grade policies…')]));
     if(s.hasError||!s.hasData)return Center(child:Padding(padding:const EdgeInsets.all(20),child:Column(mainAxisSize:MainAxisSize.min,children:[
       const Text('Could not load Grade Policy'),
@@ -131,9 +139,10 @@ class _GradePolicyPanelState extends State<GradePolicyPanel>{
   });
 }
 class TeacherGradePolicyPage extends StatelessWidget{
-  const TeacherGradePolicyPage({super.key,required this.staffId});
+  const TeacherGradePolicyPage({super.key,required this.staffId,this.member});
+  final TenantExamMember? member;
   final String staffId;
-  @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Grade Policy')),body:GradePolicyPanel(role:'teacher',staffId:staffId));
+  @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Grade Policy')),body:GradePolicyPanel(role:'teacher',staffId:staffId,member:member));
 }
 class _GradePolicyEditor extends StatefulWidget{
   const _GradePolicyEditor();

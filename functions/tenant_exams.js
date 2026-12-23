@@ -43,8 +43,8 @@ async function complete(tx,ref,p,expectedScores){
  if(!same(marks.map(r=>r.id),expected)||marks.some(r=>{const m=r.data();return m.examId!==ref.id||m.studentId!==r.id||m.classId!==p.classId||!mark(m.score,p.maxMarks);}))fail('Incomplete or inconsistent marks',409);
  if(expectedScores!==undefined&&(!map(expectedScores)||!same(Object.keys(expectedScores),expected)||marks.some(r=>expectedScores[r.id]!==r.data().score)))fail('Marks changed since you opened the register. Refresh before submission.',409);
 }
-const teacherActions=['examTeacherList','examTeacherRegister','examTeacherAssignments','examTeacherTopics','examPublish','examSaveMarks','examSubmit'];
-const parentActions=['examParentChildren','examParentResults'];
+const teacherActions=['examTeacherList','examTeacherRegister','examTeacherAssignments','examTeacherTopics','examTeacherPolicies','examPublish','examSaveMarks','examSubmit'];
+const parentActions=['examParentChildren','examParentResults','examParentDmc'];
 const publicPaper=p=>Object.fromEntries(['title','sessionTitle','kind','category','classId','className','subject','subjectId','paperType','examDate','startMinute','endMinute','maxMarks','resultStatus','cycleId','academicYear','syllabusCoverage','rescheduleReason'].filter(k=>p[k]!==undefined).map(k=>[k,p[k]]));
 async function activeSubject(tx,school,a){
  if(!id(a.classId)||!id(a.subjectId))return false;
@@ -74,6 +74,17 @@ async function examAction(scope,b,role='owner'){
     const items=[];for(const i of new Set(actor.linkedStudentIds)){const s=await linked(i);if(s)items.push({id:i,name:s.fullName??i});}return {children:items};
    }
    if(!await linked(b.studentId))fail('Child access unavailable',403);
+   if(b.action==='examParentDmc'){
+    const found=await rows(tx,school.collection('dmc_cards').where('studentId','==',b.studentId),300),items=[],cycles=new Map();
+    for(const r of found){
+     const c=r.data();
+     if(c.studentId!==b.studentId||!id(c.cycleId)||!id(c.classId)||r.id!==c.cycleId+'__'+c.classId+'__'+b.studentId||!Array.isArray(c.subjects)||c.subjects.length<1||c.subjects.length>24||c.validation!=='server-v1')continue;
+     if(!cycles.has(c.cycleId))cycles.set(c.cycleId,(await tx.get(terms.doc(c.cycleId))).data());
+     const term=cycles.get(c.cycleId);if(term?.status!=='closed'||!term.classIds?.includes(c.classId))continue;
+     items.push(Object.fromEntries(['serial','cycleId','classId','className','studentName','title','academicYear','policy','subjects','actualTotal','actualMaximum','calculatedTotal','calculatedMaximum','percentage','grade','issueDate','classPosition','classSize','schoolPosition','schoolSize','rankPercentage','branding'].filter(k=>c[k]!==undefined).map(k=>[k,c[k]])));
+    }
+    return {items};
+   }
    // Query only frozen rosters containing this child. Never return another child's marks or roster.
    const found=await rows(tx,exams.where('expectedStudentIds','array-contains',b.studentId),1000),items=[],cycles=new Map();
    for(const r of found){
@@ -82,6 +93,16 @@ async function examAction(scope,b,role='owner'){
     const m=(await tx.get(exams.doc(r.id).collection('marks').doc(b.studentId))).data();
     if(m?.examId!==r.id||m.studentId!==b.studentId||m.classId!==p.classId||!mark(m.score,p.maxMarks))continue;
     items.push({id:r.id,...publicPaper(p),score:m.score,cycleStatus:p.cycleId?'closed':''});
+   }
+   return {items};
+  }
+  if(role==='teacher'&&b.action==='examTeacherPolicies'){
+   const assigned=await rows(tx,school.collection('teacher_assignments').where('staffId','==',actor.staffId),1000),classes=new Map(),items=[];
+   for(const r of assigned){const a=r.data();if(a.active===true&&a.staffId===actor.staffId&&!classes.has(a.classId)&&await activeSubject(tx,school,a))classes.set(a.classId,a.className??a.classId);}
+   for(const [classId,className] of classes){
+    const mapping=(await tx.get(school.collection('grade_class_policies').doc(classId))).data();
+    const policy=mapping?.policy,policyId=mapping?.policyId;
+    items.push({classId,className,...(policy&&id(policyId)?{policy,policyId}:{})});
    }
    return {items};
   }

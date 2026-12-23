@@ -117,6 +117,7 @@ exports.tenantDirectory=onRequest({region:'asia-south1',timeoutSeconds:60,maxIns
   if(body.action==='examMember'){
    if(process.env.TENANT_EXAMS_ENABLED!=='true'||process.env.TENANT_EXAM_MEMBER_ENABLED!=='true')throw new TenantAccessError('Member examination access is not enabled yet',403);
    const action=body.memberAction,role=body.memberRole;
+   if(['examTeacherPolicies','examParentDmc'].includes(action)&&process.env.TENANT_DMC_ENABLED!=='true')throw new TenantAccessError('Grade policies and DMCs are not enabled yet',403);
    if(!(role==='teacher'?examTeacherActions:role==='parent'?examParentActions:[]).includes(action))throw new TenantAccessError('Invalid examination action',403);
    const member=await authorizeClassworkMember({auth:getAuth(),db:getFirestore(),token:match[1],schoolId:body.schoolId,role,examination:true});
    return res.json(await examAction(member,{...body,action},role));

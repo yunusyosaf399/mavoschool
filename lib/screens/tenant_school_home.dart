@@ -19,6 +19,7 @@ import 'teacher_dashboard.dart';
 import 'teacher_examinations_page.dart';
 import 'tenant_parent_results_page.dart';
 import '../data/tenant_exam_member.dart';
+import 'grade_policy_page.dart';
 import '../data/tenant_teacher_classwork.dart';
 
 class TenantSchoolHome extends StatefulWidget {
@@ -68,6 +69,7 @@ class _TenantSchoolHomeState extends State<TenantSchoolHome> {
           if(active&&widget.role=='teacher'&&widget.schoolId!=null&&SchoolTenantScope.staffAttendanceEnabled&&SchoolTenantScope.teacherLeaveEnabled)ListTile(leading:const Icon(Icons.calendar_today),title:const Text('Leave requests'),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>TeacherLeavePage(tenantSchoolId:school.id,accountUid:widget.user.uid)))),
           if(active&&widget.role=='teacher'&&widget.schoolId!=null&&SchoolTenantScope.classworkEnabled&&SchoolTenantScope.classworkMemberEnabled)for(final item in const [('assignment','Assignments'),('homework','Homework'),('activity','Other activities')])ListTile(leading:const Icon(Icons.assignment_outlined),title:Text(item.$2),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>TeacherClassworkPage(staffId:'',kind:item.$1,member:TenantTeacherClasswork(schoolId:school.id,accountUid:widget.user.uid))))),
           if(active&&widget.role=='teacher'&&widget.schoolId!=null&&SchoolTenantScope.examsEnabled&&SchoolTenantScope.examMemberEnabled)for(final test in [false,true])ListTile(leading:const Icon(Icons.fact_check_outlined),title:Text(test?'Class tests':'Examinations & marks'),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>TeacherExaminationsPage(staffId:'',testsOnly:test,member:TenantExamMember(schoolId:school.id,accountUid:widget.user.uid,role:'teacher'))))),
+          if(active&&widget.role=='teacher'&&widget.schoolId!=null&&SchoolTenantScope.examsEnabled&&SchoolTenantScope.examMemberEnabled&&SchoolTenantScope.dmcEnabled)ListTile(leading:const Icon(Icons.rule_outlined),title:const Text('Grade Policy'),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>TeacherGradePolicyPage(staffId:'',member:TenantExamMember(schoolId:school.id,accountUid:widget.user.uid,role:'teacher'))))),
           if(active&&widget.role=='parent'&&widget.schoolId!=null&&SchoolTenantScope.examsEnabled&&SchoolTenantScope.examMemberEnabled)ListTile(leading:const Icon(Icons.fact_check_outlined),title:const Text('Examination results'),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>TenantParentResultsPage(member:TenantExamMember(schoolId:school.id,accountUid:widget.user.uid,role:'parent'))))),
           if(active&&widget.role=='parent'&&widget.schoolId!=null&&SchoolTenantScope.classworkEnabled&&SchoolTenantScope.classworkMemberEnabled)ListTile(leading:const Icon(Icons.assignment_outlined),title:const Text('Homework & assignments'),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>TenantParentHomeworkPage(schoolId:school.id,accountUid:widget.user.uid)))),
           for (final name in ['Classes','Students','Staff','Attendance','Fees','Examinations','Documents'])

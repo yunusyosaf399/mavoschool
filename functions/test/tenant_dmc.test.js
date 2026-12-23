@@ -77,3 +77,27 @@ test('weighted manual activity evidence cannot replace missing graded scores or 
  assert.equal((await grade('issueDmc',{...args,preview})).card.percentage,84);
  await assert.rejects(grade('gradeSaveManual',{...args,scores:{math:{homework}},expected:{math:{homework}}}),{status:409});
 });
+
+test('member policy and DMC reads expose only assigned classes and linked child issued snapshots',async()=>{
+ const f=await setupExam();f.m.set('schools/a',{name:'School A'});
+ const {paperIds:[examId]}=await f.req('examPublish',f.publish);
+ await f.req('examSaveMarks',{examId,scores:{[f.student]:80,[f.other]:70},expected:{[f.student]:null,[f.other]:null}});
+ await f.req('examSubmit',{examId});await f.req('examSetResult',{examId,release:true});await f.req('examClose',{cycleId:'2025_final'});
+ const grade=(action,b={})=>gradeAction(f.scope,{action,...b});
+ const policy={name:'Exam only',weights:{term:100,first:0,mid:0,final:0,tests:0,homework:0,assignment:0,attendance:0,activities:0},thresholds:[90,80,70,60,50,0]};
+ await grade('gradeCreate',{policyId:'p1',policy,classes:['c']});
+ f.seed('grade_class_policies/unassigned',{policyId:'secret',policy});
+ const teacher={uid:'teacher',role:'teacher',staffId:'EMP-2026-0001'},parent={uid:'parent',role:'parent',email:'p@example.test',linkedStudentIds:[f.student]};
+ const member=(actor,action,b={})=>examAction({...f.scope,uid:actor.uid,runTransaction:fn=>f.scope.runTransaction((tx,s)=>fn(tx,s,actor))},{action,...b},actor.role);
+ const policies=(await member(teacher,'examTeacherPolicies')).items;
+ assert.equal(policies.length,1);assert.equal(policies[0].policyId,'p1');
+ f.seed('students/'+f.student,{...f.get('students/'+f.student),details:{guardian:{email:parent.email}}});
+ assert.equal((await member(parent,'examParentDmc',{studentId:f.student})).items.length,0);
+ const actual={obtained:80,maximum:100},preview={policyId:'p1',policy,percentage:80,grade:'A',subjects:[{subjectId:'math',actual,calculated:80,grade:'A',components:{term:actual}}]};
+ await grade('issueDmc',{cycleId:'2025_final',classId:'c',studentId:f.student,policyId:'p1',start:'2025-11-01',end:'2025-11-20',preview});
+ const card=(await member(parent,'examParentDmc',{studentId:f.student})).items[0];
+ assert.equal(card.percentage,80);assert.equal(card.photoPath,undefined);assert.equal(card.issuedBy,undefined);
+ await assert.rejects(member(parent,'examParentDmc',{studentId:f.other}),{status:403});
+ f.seed('teacher_assignments/a',{...f.get('teacher_assignments/a'),active:false});
+ assert.deepEqual((await member(teacher,'examTeacherPolicies')).items,[]);
+});
