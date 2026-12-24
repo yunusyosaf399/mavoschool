@@ -17,7 +17,12 @@ const {examActions,examAction}=require('./tenant_exams');
 const {gradeActions,gradeAction}=require('./tenant_dmc');
 const {authorActions,authorAction}=require('./tenant_exam_authoring');
 const {financeActions,financeAction}=require('./tenant_finance');
+const {adjustmentActions,tenantAdjustmentAction}=require('./tenant_fee_adjustments');
 async function directoryAction(scope,body,stamp){
+ if(adjustmentActions.includes(body.action)){
+  if(process.env.TENANT_FINANCE_ENABLED!=='true'||process.env.TENANT_FEE_ADJUSTMENTS_ENABLED!=='true')throw new TenantAccessError('Fee adjustments are not enabled yet',403);
+  return tenantAdjustmentAction(scope,body);
+ }
  if(financeActions.includes(body.action)){
   if(process.env.TENANT_FINANCE_ENABLED!=='true')throw new TenantAccessError('Tenant finance is not enabled yet',403);
   return financeAction(scope,body);

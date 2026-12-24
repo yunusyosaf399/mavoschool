@@ -3,6 +3,7 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {academicAction}=require('../tenant_academic');
 const {financeAction}=require('../tenant_finance');
+const {tenantAdjustmentAction}=require('../tenant_fee_adjustments');
 const {authorizeClassworkMember}=require('../tenant_authorization');
 const {Timestamp}=require('firebase-admin/firestore');
 const {version}=require('../tenant_admission');
@@ -70,5 +71,39 @@ test('recurring scholarship reduces generated obligation without cash entry',asy
  await act('financeGenerateFees',{studentIds:[sid],month,tuition:true,transport:false});
  const b=f.get('finance_fee_bills/FEE-'+month.replace('-','')+'-tuition-'+sid);
  assert.equal(b.originalAmountMinor,10001);assert.equal(b.adjustmentMinor,5001);assert.equal(b.amountMinor,5000);
+ assert(!f.writes.some(p=>p.includes('/finance_ledger/')));
+});
+
+test('approved concession updates only unpaid obligation, publishes notice and reverses without cash movement',async()=>{
+ const f=fixture(),sid='ST-2026-0001',month=new Date(Date.now()+5*3600000).toISOString().slice(0,7);
+ f.seed('students/'+sid,{fullName:'Student',active:true,status:'admitted',classId:'c'});
+ const act=(action,b={})=>financeAction(f.scope,{action,...b}),adj=(action,b={})=>tenantAdjustmentAction(f.scope,{action,...b});
+ await act('financeOneTimeFees',{studentIds:[sid],month,category:'Examination Fee',amountMinor:10000,groupId:'g'});
+ const billId='ONE-g-'+sid;
+ await adj('feeAdjustmentRequest',{id:'a1',studentId:sid,billId,type:'concession',mode:'fixed',value:3000,expectedAmountMinor:10000,expectedPaidMinor:0,expectedAdjustmentMinor:0,reason:'Confidential reason',parentNote:'Approved reduction'});
+ await adj('feeAdjustmentDecide',{id:'a1',revision:0,confirmed:true,decision:'approve',note:'Owner approved'});
+ assert.equal(f.get('finance_fee_bills/'+billId).amountMinor,7000);
+ assert.equal(f.get('finance_fee_bills/'+billId).adjustmentMinor,3000);
+ const notice=(await adj('feeConcessionList',{studentId:sid})).rows[0];
+ assert.equal(notice.payableAfterMinor,7000);assert.equal(notice.reason,undefined);
+ await adj('feeAdjustmentReverse',{id:'a1',revision:1,confirmed:true,note:'Owner reversed',parentNote:'Reduction reversed'});
+ assert.equal(f.get('finance_fee_bills/'+billId).amountMinor,10000);
+ assert.equal((await adj('feeConcessionList',{studentId:sid})).rows.length,2);
+ assert(!f.writes.some(p=>p.includes('/finance_ledger/')));
+ assert(f.writes.every(p=>p.startsWith(f.root)));
+});
+test('recurring scholarship approval feeds original monthly generator and stop preserves current month',async()=>{
+ const f=fixture(),sid='ST-2026-0001',month=new Date(Date.now()+5*3600000).toISOString().slice(0,7);
+ f.seed('students/'+sid,{fullName:'Student',active:true,status:'admitted',classId:'c'});
+ const act=(action,b={})=>financeAction(f.scope,{action,...b}),adj=(action,b={})=>tenantAdjustmentAction(f.scope,{action,...b});
+ await act('financeSetTuition',{classId:'c',amountMinor:10000,expectedUpdatedAt:null});
+ await adj('feeAdjustmentRequest',{id:'sch',studentId:sid,recurring:true,category:'tuition',value:2500,startMonth:month,reason:'Confidential reason',parentNote:'Monthly scholarship'});
+ await adj('feeAdjustmentDecide',{id:'sch',revision:0,confirmed:true,decision:'approve',note:'Owner approved'});
+ await act('financeGenerateFees',{studentIds:[sid],month,tuition:true,transport:false});
+ const billId='FEE-'+month.replace('-','')+'-tuition-'+sid;
+ assert.equal(f.get('finance_fee_bills/'+billId).amountMinor,7500);
+ await adj('feeAdjustmentReverse',{id:'sch',revision:1,confirmed:true,note:'Stop future months'});
+ assert.equal(f.get('finance_recurring_scholarships/'+sid+'_tuition').current.to,Number(month.replace('-','')));
+ assert.equal(f.get('finance_fee_bills/'+billId).amountMinor,7500);
  assert(!f.writes.some(p=>p.includes('/finance_ledger/')));
 });
