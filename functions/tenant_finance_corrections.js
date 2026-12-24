@@ -23,7 +23,7 @@ async function plan(db,tx,id){
  if(!rows.some(r=>idOf(r)===id)||!rows.some(r=>idOf(r)===group))fail(409,'Incomplete salary payment group.');
  if(d.sourceType==='salary'){
   const header=rows.find(r=>idOf(r)===group)?.data;let request;try{request=JSON.parse(header?.salaryRequest);}catch(_){fail(409,'Salary receipt header unavailable.');}
-  if(request.paymentId!==group||request.staffId!==d.staffId||request.method!==d.method||!Array.isArray(request.expected)||request.expected.length!==rows.length||request.amountMinor!==rows.reduce((n,r)=>n+r.data.amountMinor,0)||request.expected.some((a,i)=>!rows.some(r=>idOf(r)===(i===0?group:group+'_'+i)&&r.data.sourceId===a.billId&&r.data.amountMinor===a.amountMinor)))fail(409,'Incomplete salary receipt allocations.');
+  if(!request||request.paymentId!==group||request.staffId!==d.staffId||request.method!==d.method||!Array.isArray(request.expected)||request.expected.length!==rows.length||request.amountMinor!==rows.reduce((n,r)=>n+r.data.amountMinor,0)||request.expected.some((a,i)=>!rows.some(r=>idOf(r)===(i===0?group:group+'_'+i)&&r.data.sourceId===a.billId&&r.data.amountMinor===a.amountMinor)))fail(409,'Incomplete salary receipt allocations.');
  }
  const paths=rows.flatMap(r=>[markerPath(idOf(r)),...(collections[r.data.sourceType]&&safeId(r.data.sourceId)?[collections[r.data.sourceType]+'/'+r.data.sourceId]:[])]);
  if(d.sourceType==='fee'&&safeId(d.studentId))paths.push('students/'+d.studentId);
@@ -79,7 +79,7 @@ async function financeCorrectionAction(db,uid,b){
   const note=reasonOf(b.note),path=requestPath(b.id),req=await db.get(path,tx);
   if(!req)fail(404,'Correction request not found.');
   const q=req.data,target=b.decision==='approve'?'approved':'rejected';
-  if(q.status===target){if(q.reviewedBy!==uid||q.reviewNote!==note)fail(409,'Correction was already reviewed with a different note.');return {writes:[],result:{id:b.id,status:target,correctionIds:q.correctionIds??[]}};}
+  if(q.status===target){if(q.reviewedBy!==uid||q.reviewNote!==note||target==='approved'&&b.confirmed!==true)fail(409,'Correction was already reviewed with a different note.');return {writes:[],result:{id:b.id,status:target,correctionIds:q.correctionIds??[]}};}
   if(q.status!=='pending')fail(409,'This correction has already been reviewed.');
   const review={status:target,reviewedBy:uid,reviewNote:note};
   if(target==='rejected')return {writes:[db.write(path,review,req.version,Object.keys(review),['reviewedAt'])],result:{id:b.id,status:target}};

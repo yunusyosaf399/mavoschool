@@ -267,3 +267,38 @@ test('cash closing uses completed school day, immutable opening and fingerprint,
  assert.equal(f.get('finance_reconciliation_accounts/cash/closings/'+date).differenceMinor,-100);
  assert(!f.writes.some(p=>p.includes('/finance_ledger/')));
 });
+
+test('bank reconciliation requires unique matching statement references and refuses mismatched totals',async()=>{
+ const f=fixture(),call=(action,b)=>tenantReconciliation(f.scope,{action:'financeReconciliation'+action,channel:'bank',...b});
+ await call('Open',{from:'2025-01-02',openingMinor:5000,reference:'Bank opening'});
+ const seed=(id,date,amount)=>f.seed('finance_ledger/'+id,{entryId:id,direction:'credit',currency:'PKR',method:'Bank Transfer',amountMinor:amount,createdAt:Timestamp.fromMillis(Date.parse(date+'T12:00:00Z'))});
+ seed('r1','2025-01-02',1000);
+ const p=await call('Preview',{through:'2025-01-02'});
+ const payload={through:'2025-01-02',operationId:'bank1',actualMinor:6000,evidence:'Statement 1',headVersion:p.headVersion,fingerprint:p.fingerprint,matches:[{id:p.payments[0].id,reference:'REF-A',date:'2025-01-02',direction:'credit',amountMinor:1000}]};
+ await assert.rejects(call('Close',{...payload,actualMinor:5999}),{status:409});
+ await assert.rejects(call('Close',{...payload,matches:[]}),{status:409});
+ await call('Close',payload);
+ seed('r2','2025-01-03',2000);
+ const p2=await call('Preview',{through:'2025-01-03'});
+ const next={through:'2025-01-03',operationId:'bank2',actualMinor:8000,evidence:'Statement 2',headVersion:p2.headVersion,fingerprint:p2.fingerprint,matches:[{id:p2.payments[0].id,reference:'ref-a',date:'2025-01-03',direction:'credit',amountMinor:2000}]};
+ await assert.rejects(call('Close',next),{status:409});
+ await call('Close',{...next,matches:[{...next.matches[0],reference:'REF-B'}]});
+ assert.equal(f.get('finance_reconciliation_accounts/bank').balanceMinor,8000);
+ assert(f.writes.every(x=>x.startsWith(f.root)));
+});
+test('salary reversal reopens all allocated months and retains original grouped debits',async()=>{
+ const f=fixture(),sid='EMP-2026-0001',paymentId='AAAAAAAAAAAAAAAAAAAA';
+ f.seed('staff/'+sid,{fullName:'Teacher',active:false,roleType:'teacher'});
+ for(const [billId,month] of [['old','2025-01'],['new','2025-02']])f.seed('finance_salary_bills/'+billId,{billId,staffId:sid,staffName:'Teacher',category:'salary',currency:'PKR',month,amountMinor:10000,paidMinor:0,status:'unpaid'});
+ await salaryAction(f.scope,{action:'payEmployeeSalary',staffId:sid,paymentId,amountMinor:15000,method:'Cash',expected:[{billId:'old',amountMinor:10000,paidMinor:0,totalMinor:10000},{billId:'new',amountMinor:5000,paidMinor:0,totalMinor:10000}]});
+ const call=(action,b)=>tenantCorrection(f.scope,{action,...b});
+ await call('financeCorrectionSubmit',{entryId:paymentId+'_1',kind:'recording_error',reason:'Incorrect payroll'});
+ await call('financeCorrectionReview',{id:paymentId,decision:'approve',note:'Checked allocations',confirmed:true});
+ assert.equal(f.get('finance_salary_bills/old').paidMinor,0);
+ assert.equal(f.get('finance_salary_bills/new').paidMinor,0);
+ assert.equal(f.get('finance_ledger/REV-'+paymentId).amountMinor,10000);
+ assert.equal(f.get('finance_ledger/REV-'+paymentId+'_1').amountMinor,5000);
+ assert.equal(f.get('finance_ledger/REV-'+paymentId).direction,'credit');
+ assert.equal(f.get('finance_ledger/'+paymentId).direction,'debit');
+ assert(f.writes.every(x=>x.startsWith(f.root)));
+});

@@ -97,7 +97,7 @@ async function reconciliationAction(db,uid,b,now=Date.now()){
   if(note.length>1000)fail(400,'Closing note is too long.');
   const old=await db.get(closePath(channel,b.through),tx);
   if(old){
-   if(old.data.operationId===b.operationId&&old.data.closedBy===uid&&old.data.actualMinor===b.actualMinor&&old.data.evidence===evidence&&old.data.note===note&&old.data.fingerprint===b.fingerprint&&sameMatches(old.data.matches||[],b.matches||[]))return {writes:[],result:{closing:old.data}};
+   if(old.data.channel===channel&&old.data.through===b.through&&old.data.operationId===b.operationId&&old.data.closedBy===uid&&old.data.actualMinor===b.actualMinor&&old.data.evidence===evidence&&old.data.note===note&&old.data.fingerprint===b.fingerprint&&sameMatches(old.data.matches||[],b.matches||[]))return {writes:[],result:{closing:old.data}};
    fail(409,'This period is already closed. Reload the register.');
   }
   const p=await preview(db,tx,channel,head,b.through,now);
