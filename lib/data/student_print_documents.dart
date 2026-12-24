@@ -178,8 +178,8 @@ class StudentPrintDocuments {
       ]);
 
   static pw.Widget _invoiceContacts(RegisteredPrintIdentity? branding)=>pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
-    pw.FittedBox(fit:pw.BoxFit.scaleDown,child:_small(branding?.phones??SchoolPrintIdentity.phones,size:7,color:_muted)),
-    pw.FittedBox(fit:pw.BoxFit.scaleDown,child:_small(branding?.email??SchoolPrintIdentity.email,size:7,color:_muted)),
+    if((branding?.phones??SchoolPrintIdentity.phones).trim().isNotEmpty)pw.FittedBox(fit:pw.BoxFit.scaleDown,child:_small(branding?.phones??SchoolPrintIdentity.phones,size:7,color:_muted))else pw.SizedBox(height:7),
+    if((branding?.email??SchoolPrintIdentity.email).trim().isNotEmpty)pw.FittedBox(fit:pw.BoxFit.scaleDown,child:_small(branding?.email??SchoolPrintIdentity.email,size:7,color:_muted))else pw.SizedBox(height:7),
   ]);
 
   static pw.Widget _compactIdentity(StudentDocumentFolder s) => pw.Column(
