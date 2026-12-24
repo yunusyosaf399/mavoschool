@@ -24,7 +24,9 @@ const {expenseActions,expenseAction}=require('./tenant_expenses');
 const {cashbookRecorders}=require('./tenant_cashbook');
 const {correctionActions,tenantCorrection}=require('./tenant_finance_corrections');
 const {reconciliationActions,tenantReconciliation}=require('./tenant_finance_reconciliation');
+const {saveSchedules}=require('./tenant_finance_scheduler');
 async function directoryAction(scope,body,stamp){
+ if(body.action==='financeSaveSchedules')return saveSchedules(scope,body);
  if(correctionActions.includes(body.action)||reconciliationActions.includes(body.action)){
   if(process.env.TENANT_FINANCE_ENABLED!=='true'||process.env.TENANT_FINANCE_AUDIT_ENABLED!=='true')throw new TenantAccessError('Finance audit is not enabled yet',403);
   return correctionActions.includes(body.action)?tenantCorrection(scope,body):tenantReconciliation(scope,body);

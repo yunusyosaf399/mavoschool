@@ -5,6 +5,7 @@ const {logger} = require('firebase-functions');
 const {initializeApp} = require('firebase-admin/app');
 const {getFirestore, FieldValue} = require('firebase-admin/firestore');
 const {runMonthlyScheduler} = require('./scheduler');
+const {runTenantFinanceScheduler}=require('./tenant_finance_scheduler');
 
 initializeApp();
 
@@ -24,6 +25,12 @@ exports.generateMonthlyFinance = onSchedule({
     logger,
   });
   logger.info('Monthly finance scheduler completed', result);
+});
+
+// Separate gated multi-school worker; no legacy root finance writes.
+exports.generateTenantMonthlyFinance=onSchedule({schedule:'every 10 minutes',region:'asia-south1',timeoutSeconds:540,memory:'512MiB',maxInstances:1,concurrency:1,retryCount:0},async()=>{
+ const result=await runTenantFinanceScheduler(getFirestore(),new Date(),{logger});
+ logger.info('Tenant monthly finance check',result);
 });
 
 const {onRequest}=require('firebase-functions/v2/https');
