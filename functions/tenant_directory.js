@@ -20,7 +20,12 @@ const {financeActions,financeAction}=require('./tenant_finance');
 const {adjustmentActions,tenantAdjustmentAction}=require('./tenant_fee_adjustments');
 const {tenantQuickPay}=require('./tenant_quick_pay');
 const {salaryActions,salaryAction}=require('./tenant_salary');
+const {expenseActions,expenseAction}=require('./tenant_expenses');
 async function directoryAction(scope,body,stamp){
+ if(expenseActions.includes(body.action)){
+  if(process.env.TENANT_FINANCE_ENABLED!=='true'||process.env.TENANT_EXPENSES_ENABLED!=='true')throw new TenantAccessError('Expense management is not enabled yet',403);
+  return expenseAction(scope,body);
+ }
  if(salaryActions.includes(body.action)){
   if(process.env.TENANT_FINANCE_ENABLED!=='true'||process.env.TENANT_SALARY_ENABLED!=='true')throw new TenantAccessError('Salary management is not enabled yet',403);
   return salaryAction(scope,body);

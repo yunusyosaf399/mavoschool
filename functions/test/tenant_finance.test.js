@@ -4,6 +4,7 @@ const assert=require('node:assert/strict');
 const {academicAction}=require('../tenant_academic');
 const {financeAction}=require('../tenant_finance');
 const {salaryAction}=require('../tenant_salary');
+const {expenseAction}=require('../tenant_expenses');
 const {tenantQuickPay}=require('../tenant_quick_pay');
 const {tenantAdjustmentAction}=require('../tenant_fee_adjustments');
 const {authorizeClassworkMember}=require('../tenant_authorization');
@@ -164,4 +165,40 @@ test('oldest salary allocation is atomic and idempotent and rejects stale totals
  await assert.rejects(act({...pay,paymentId:'BBBBBBBBBBBBBBBBBBBB'}),{status:409});
  await assert.rejects(act({...pay,amountMinor:15001}),{status:409});
  await assert.rejects(directoryAction(f.scope,{action:'payEmployeeSalary'},()=>null),{status:403});
+});
+
+test('monthly expense generation snapshots plans, disables future bills and never creates a debit',async()=>{
+ const f=fixture(),act=(action,b={})=>expenseAction(f.scope,{action,...b}),month=new Date(Date.now()+5*3600000).toISOString().slice(0,7);
+ const plan={operationId:'rent',name:'Rent',category:'Building',subcategory:'Building Rent',amountMinor:100000,description:'',scheduleDay:1,automaticEnabled:false};
+ await act('expenseCreatePlan',plan);await act('expenseCreatePlan',plan);
+ await assert.rejects(act('expenseCreatePlan',{...plan,amountMinor:100001}),{status:409});
+ await assert.rejects(act('expenseCreatePlan',{...plan,operationId:'auto',automaticEnabled:true}),{status:400});
+ assert.equal((await act('expenseGenerate',{month,planIds:['rent']})).created,1);
+ assert.equal((await act('expenseGenerate',{month,planIds:['rent']})).existing,1);
+ await act('expenseDisablePlan',{planId:'rent',expectedUpdatedAt:version(f.get('finance_recurring_plans/rent').updatedAt)});
+ assert.equal(f.get('finance_recurring_plans/rent').active,false);
+ assert.equal(f.get('finance_recurring_bills/EXP-'+month.replace('-','')+'-rent').amountMinor,100000);
+ assert(!f.writes.some(p=>p.includes('/finance_ledger/')));
+ f.m.set('schools/b/finance_recurring_plans/foreign',{...plan,active:true,planId:'foreign',currency:'PKR'});
+ await assert.rejects(act('expenseGenerate',{month,planIds:['foreign']}),{status:409});
+ assert(f.writes.every(p=>p.startsWith(f.root)));
+});
+test('one-time, partial and direct expenses record exact debits with idempotent retries',async()=>{
+ const f=fixture(),act=(action,b={})=>expenseAction(f.scope,{action,...b});
+ const details={name:'Power bill',category:'Utilities',subcategory:'Electricity',description:'December',amountMinor:10000};
+ await act('expenseCreateBill',{...details,operationId:'bill'});await act('expenseCreateBill',{...details,operationId:'bill'});
+ assert(!f.writes.some(p=>p.includes('/finance_ledger/')));
+ const pay={billId:'bill',operationId:'p1',amountMinor:4000,expectedPaidMinor:0,expectedAmountMinor:10000,method:'Cash'};
+ await act('expensePayBill',pay);await act('expensePayBill',pay);
+ assert.equal(f.get('finance_recurring_bills/bill').paidMinor,4000);
+ assert.equal(f.get('finance_ledger/p1').direction,'debit');
+ await assert.rejects(act('expensePayBill',{...pay,operationId:'p2'}),{status:409});
+ await assert.rejects(act('expensePayBill',{...pay,operationId:'p2',expectedPaidMinor:4000,amountMinor:6001}),{status:409});
+ await act('expensePayBill',{...pay,operationId:'p2',expectedPaidMinor:4000,amountMinor:6000});
+ assert.equal(f.get('finance_recurring_bills/bill').status,'paid');
+ await act('expenseDirectPayment',{...details,operationId:'direct',method:'Cash'});
+ await act('expenseDirectPayment',{...details,operationId:'direct',method:'Cash'});
+ assert.equal(f.get('finance_ledger/direct').sourceType,'direct_expense');
+ assert.equal(f.writes.filter(p=>p.includes('/finance_ledger/')).length,3);
+ await assert.rejects(directoryAction(f.scope,{action:'expenseDirectPayment'},()=>null),{status:403});
 });
