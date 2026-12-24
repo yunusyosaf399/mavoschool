@@ -22,7 +22,13 @@ const {tenantQuickPay}=require('./tenant_quick_pay');
 const {salaryActions,salaryAction}=require('./tenant_salary');
 const {expenseActions,expenseAction}=require('./tenant_expenses');
 const {cashbookRecorders}=require('./tenant_cashbook');
+const {correctionActions,tenantCorrection}=require('./tenant_finance_corrections');
+const {reconciliationActions,tenantReconciliation}=require('./tenant_finance_reconciliation');
 async function directoryAction(scope,body,stamp){
+ if(correctionActions.includes(body.action)||reconciliationActions.includes(body.action)){
+  if(process.env.TENANT_FINANCE_ENABLED!=='true'||process.env.TENANT_FINANCE_AUDIT_ENABLED!=='true')throw new TenantAccessError('Finance audit is not enabled yet',403);
+  return correctionActions.includes(body.action)?tenantCorrection(scope,body):tenantReconciliation(scope,body);
+ }
  if(body.action==='cashbookRecorders'){
   if(process.env.TENANT_FINANCE_ENABLED!=='true')throw new TenantAccessError('Finance is not enabled yet',403);
   return cashbookRecorders(scope,body);
