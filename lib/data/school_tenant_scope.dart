@@ -27,6 +27,7 @@ class SchoolTenantScope {
   static const expensesEnabled=bool.fromEnvironment('TENANT_EXPENSES_UI');
   static const cashbookEnabled=bool.fromEnvironment('TENANT_CASHBOOK_UI');
   static const financeAuditEnabled=bool.fromEnvironment('TENANT_FINANCE_AUDIT_UI');
+  static const financeSchedulerEnabled=bool.fromEnvironment('TENANT_FINANCE_SCHEDULER_UI');
   final String schoolId;
   final String uid;
   final FirebaseFirestore _db;

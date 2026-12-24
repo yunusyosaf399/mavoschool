@@ -781,7 +781,7 @@ class FinanceRepository {
       return FinanceAutomationPlan(id:doc.id,name:d['name'] as String? ??'',amountMinor:(d['amountMinor'] as num?)?.toInt()??0,
         scheduleDay:financeScheduleDay(d['scheduleDay']),active:d['active']==true,automaticEnabled:d['automaticEnabled']==true,
         scheduleTimeZone:financeScheduleZone(d['scheduleTimeZone']),scheduleMinute:financeScheduleMinute(d['scheduleMinute']),
-        cloudflareConfigured:d['schedulerBackend']=='cloudflare_v1');
+        cloudflareConfigured:['cloudflare_v1','tenant_firebase_v1'].contains(d['schedulerBackend']));
     }).toList();
   }
 
@@ -1135,7 +1135,31 @@ class FinanceRepository {
   /// Finance automatic generation configuration and trusted worker status.
   /// On projects without the backend runtime rules, only the heartbeat
   /// read may be denied; keep configuration editable and show 'not deployed'.
+  bool get schedulerAvailable=>tenant==null||SchoolTenantScope.financeEnabled&&SchoolTenantScope.financeSchedulerEnabled;
+  Future<FinanceAutomationSnapshot> _loadTenantAutomation()async{
+    checkTenant();if(!schedulerAvailable)throw StateError('School scheduler is not enabled.');
+    const server=GetOptions(source:Source.server);
+    final controlRef=_collection('finance_scheduler_runtime').doc('settings');
+    final control=await controlRef.get(server);
+    final settings=await _collection('finance_generation_settings').limit(4).get(server);
+    final plans=await _collection('finance_recurring_plans').where('active',isEqualTo:true).limit(501).get(server);
+    final runtime=await _collection('finance_scheduler_runtime').doc('status').get(server);
+    final runs=await _collection('finance_scheduler_runs').orderBy('updatedAt',descending:true).limit(30).get(server);
+    final check=await controlRef.get(server);checkTenant();
+    if([control.metadata,settings.metadata,plans.metadata,runtime.metadata,runs.metadata,check.metadata].any((m)=>m.isFromCache||m.hasPendingWrites)||control.data()?['revision']!=check.data()?['revision']||settings.docs.length>3||plans.docs.length>500)throw StateError('Schedule settings changed or could not be verified. Reload.');
+    final byCategory={for(final d in settings.docs)d.id:d.data()};
+    final status=runtime.data();
+    return FinanceAutomationSnapshot(preferences:{for(final name in financeSchedulerCategories.keys)if(name!='salary'||SchoolTenantScope.salaryEnabled)name:FinanceAutomationPreference(category:name,scheduleDay:financeScheduleDay(byCategory[name]?['scheduleDay']),automaticEnabled:byCategory[name]?['automaticEnabled']==true,scheduleTimeZone:financeScheduleZone(byCategory[name]?['scheduleTimeZone']),scheduleMinute:financeScheduleMinute(byCategory[name]?['scheduleMinute']))},plans:[if(SchoolTenantScope.expensesEnabled)for(final doc in plans.docs)FinanceAutomationPlan(id:doc.id,name:doc.data()['name'] as String? ?? 'Monthly expense',amountMinor:(doc.data()['amountMinor'] as num?)?.toInt()??0,scheduleDay:financeScheduleDay(doc.data()['scheduleDay']),scheduleTimeZone:financeScheduleZone(doc.data()['scheduleTimeZone']),scheduleMinute:financeScheduleMinute(doc.data()['scheduleMinute']),cloudflareConfigured:doc.data()['schedulerBackend']=='tenant_firebase_v1',revision:rateVersion(doc.data()['updatedAt']),active:true,automaticEnabled:doc.data()['automaticEnabled']==true)],lastHeartbeat:(status?['lastHeartbeatAt'] as Timestamp?)?.toDate(),lastCompleted:(status?['lastCompletedAt'] as Timestamp?)?.toDate(),backend:status?['backend'] as String? ??'',revision:control.data()?['revision'] as int? ??0,lastRunSucceeded:status?['lastRunSucceeded'] as bool?,runs:[for(final doc in runs.docs)FinanceSchedulerRun(category:doc.data()['category'] as String,month:doc.data()['month'] as String,status:doc.data()['status'] as String,created:doc.data()['created'] as int,existing:doc.data()['existing'] as int,missingSetup:doc.data()['missingSetup'] as int,checked:doc.data()['checked'] as int)]);
+  }
+  Future<void> saveTenantAutomation(FinanceAutomationSnapshot original,Map<String,FinanceAutomationPreference> preferences,Map<String,FinanceAutomationPlan> plans)async{
+    if(tenant==null||!schedulerAvailable)throw StateError('School scheduler is not enabled.');
+    final prior={for(final plan in original.plans)plan.id:plan};
+    final changes=<Map<String,dynamic>>[];
+    for(final plan in plans.values){final old=prior[plan.id];if(old==null||!plan.active||old.revision==null)throw StateError('Expense plan changed. Reload.');if(old.automaticEnabled==plan.automaticEnabled&&old.scheduleDay==plan.scheduleDay&&old.scheduleMinute==plan.scheduleMinute&&old.scheduleTimeZone==plan.scheduleTimeZone)continue;changes.add({'planId':plan.id,'expectedUpdatedAt':old.revision,'automaticEnabled':plan.automaticEnabled,'scheduleDay':plan.scheduleDay,'scheduleMinute':plan.scheduleMinute,'scheduleTimeZone':plan.scheduleTimeZone});}
+    await _request('financeSaveSchedules',{'expectedRevision':original.revision,'categories':[for(final value in preferences.values){'category':value.category,'automaticEnabled':value.automaticEnabled,'scheduleDay':value.scheduleDay,'scheduleMinute':value.scheduleMinute,'scheduleTimeZone':value.scheduleTimeZone}],'plans':changes});
+  }
   Future<FinanceAutomationSnapshot> loadFinanceAutomation() async {
+    if(tenant!=null)return _loadTenantAutomation();
     final settingsFuture = _db.collection('finance_generation_settings')
         .get(const GetOptions(source: Source.server));
     final plansFuture = recurringPlans.limit(500)

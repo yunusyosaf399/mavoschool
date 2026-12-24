@@ -162,7 +162,7 @@ class _FinanceGenerateTabState extends State<FinanceGenerateTab> {
   String? _result;
 
   Future<void> _editGenerationDay() async {
-    if(widget.repository.tenant!=null)return;
+    if(!widget.repository.schedulerAvailable)return;
     await Navigator.of(context).push<void>(MaterialPageRoute(
       builder: (_) => FinanceMonthlySchedulerPage(
         repository: widget.repository),
@@ -251,7 +251,7 @@ class _FinanceGenerateTabState extends State<FinanceGenerateTab> {
         padding: const EdgeInsets.all(16),
         child: SelectableText(_result!))),
       const SizedBox(height: 16),
-      if(widget.repository.tenant==null)Card(child: ListTile(
+      if(widget.repository.schedulerAvailable)Card(child: ListTile(
         leading: const Icon(Icons.edit_calendar_outlined),
         title: const Text('Monthly finance scheduler'),
         subtitle: const Text('Schedule tuition, transport, salary and '
@@ -260,7 +260,7 @@ class _FinanceGenerateTabState extends State<FinanceGenerateTab> {
         onTap: _editGenerationDay,
       )),
       const SizedBox(height: 8),
-      if(widget.repository.tenant==null)const Text('Automatic execution requires a deployed Firebase Functions '
+      if(widget.repository.schedulerAvailable)const Text('Automatic execution requires a deployed Firebase Functions '
           'scheduler on the Blaze plan. View its real deployment status and '
           'configure each type in Monthly finance scheduler.',
         style: TextStyle(fontSize: 11)),

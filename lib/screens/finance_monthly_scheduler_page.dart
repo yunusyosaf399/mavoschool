@@ -64,6 +64,10 @@ class _FinanceMonthlySchedulerPageState
     if (_saving || _loading) return;
     setState(() => _saving = true);
     try {
+      if(widget.repository.tenant!=null){
+        final saved=_saved;if(saved==null)throw StateError('Reload schedule settings.');
+        await widget.repository.saveTenantAutomation(saved,_preferences,_plans);
+      }else{
       await widget.repository.saveGenerationSchedules(_preferences);
       final original = {
         for (final plan in _saved?.plans ?? <FinanceAutomationPlan>[])
@@ -82,9 +86,10 @@ class _FinanceMonthlySchedulerPageState
           scheduleTimeZone:plan.scheduleTimeZone,scheduleMinute:plan.scheduleMinute,
         );
       }
+      }
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('Monthly schedules saved. Cloudflare checks enabled schedules automatically.'),
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(widget.repository.tenant==null?'Monthly schedules saved. Cloudflare checks enabled schedules automatically.':'School schedules saved. Automatic execution requires the deployed worker.'),
       ));
       await _reload();
     } catch (error) {
@@ -101,6 +106,7 @@ class _FinanceMonthlySchedulerPageState
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final registered=widget.repository.tenant!=null;
     final workerOnline = _saved?.workerConnected(DateTime.now()) ?? false;
     final expensePlans = _plans.values.where((p) => p.active).toList()
       ..sort((a, b) => a.name.compareTo(b.name));
@@ -162,14 +168,12 @@ class _FinanceMonthlySchedulerPageState
                               ? 'The trusted worker has recently checked '
                                 'your monthly schedule.'
                               : 'Preferences can be saved, but automatic '
-                                'execution has no recent Cloudflare heartbeat. '
+                                'execution has no recent worker heartbeat. '
                                 'Refresh to check the worker; manual generation remains available.',
                             style: theme.textTheme.bodySmall),
                           const SizedBox(height: 7),
-                          const Text('Cloudflare checks every 10 minutes. Each enabled job '
-                              'uses its saved local date and time. Days 29–31 fall back to '
-                              'the last day in shorter months. Missed runs catch up in the same month.',
-                            style: TextStyle(fontSize: 12)),
+                          Text(registered?'The shared worker checks every 10 minutes and processes schools in bounded batches. Each job uses its saved local time; days 29–31 fall back to the last day. A future Pakistan accounting month waits until that month begins. Missed runs can catch up within the same month.':'Cloudflare checks every 10 minutes. Each enabled job uses its saved local date and time. Days 29–31 fall back to the last day in shorter months. Missed runs catch up in the same month.',style:const TextStyle(fontSize:12)),
+                          if(registered&&_saved?.lastRunSucceeded==false)const Text('Some jobs failed in the last check. Review setup and retry through the next scheduled check or manual generation.'),
                         ],
                       ),
                     )),
@@ -235,6 +239,11 @@ class _FinanceMonthlySchedulerPageState
                               plan.copyWith(automaticEnabled: enabled);
                         }),
                       ),
+                    if(registered)...[
+                      const SizedBox(height:18),Text('Recent execution history',style:theme.textTheme.titleMedium),
+                      if(_saved?.runs.isEmpty??true)const Text('No verified execution records yet.'),
+                      for(final run in _saved?.runs??const <FinanceSchedulerRun>[])ListTile(dense:true,title:Text((financeSchedulerCategories[run.category]??_plans[run.category.replaceFirst('expense_','')]?.name??run.category)+' · '+run.month),subtitle:Text('New: ${run.created} · Existing: ${run.existing} · Missing setup: ${run.missingSetup} · Checked: ${run.checked}'),trailing:Text(run.status=='success'?'Completed':run.status=='running'?'In progress':run.status)),
+                    ],
                     const SizedBox(height: 18),
                     FilledButton.icon(
                       key: const Key('finance_save_scheduler'),

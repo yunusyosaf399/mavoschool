@@ -117,7 +117,7 @@ class _FinanceExpensesTabState extends State<FinanceExpensesTab>{
         selected:{_setup!},showSelectedIcon:false,onSelectionChanged:_formBusy?null:(s)=>_openSetup(s.single))),
       Expanded(child:ListView(padding:const EdgeInsets.all(14),children:[
         if(_setup=='monthly')...[
-          if(widget.repository.tenant==null)OutlinedButton.icon(onPressed:_formBusy?null:()=>setState(()=>_setup='scheduler'),icon:const Icon(Icons.event_repeat),label:const Text('Monthly finance scheduler')),
+          if(widget.repository.schedulerAvailable)OutlinedButton.icon(onPressed:_formBusy?null:()=>setState(()=>_setup='scheduler'),icon:const Icon(Icons.event_repeat),label:const Text('Monthly finance scheduler')),
           FutureBuilder<List<FinanceAutomationPlan>>(future:_plans,builder:(context,s){
             if(s.hasError)return Text(schoolErrorMessage(s.error!));
             if(!s.hasData)return const LinearProgressIndicator();
@@ -354,7 +354,7 @@ class _ExpenseEntryFormState extends State<_ExpenseEntryForm> {
               final zone=await showDialog<String>(context:context,builder:(_)=>FinanceScheduleZonePicker(selected:_zone));
               if(zone!=null&&mounted)setState(()=>_zone=zone);
             }))]),
-            Text(widget.repository.tenant==null?'Creates a monthly plan, not a payment. If enabled and already due this month, Cloudflare can generate its unpaid bill on the next check.':'Creates a monthly plan, not a payment. Generate the bill manually from Generate Finance.',style:const TextStyle(fontSize:11)),
+            Text(widget.repository.tenant==null?'Creates a monthly plan, not a payment. If enabled and already due this month, Cloudflare can generate its unpaid bill on the next check.':'Creates a monthly plan, not a payment. Generate manually or enable it from Monthly finance scheduler when available.',style:const TextStyle(fontSize:11)),
           ] else if(widget.direct) ...[
             const SizedBox(height: 12),
             FinanceMethodSelector(value: _method,

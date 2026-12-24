@@ -72,6 +72,9 @@ void main() {
       backend:'cloudflare_v1',lastHeartbeat: now.subtract(const Duration(minutes: 6)),
     );
     expect(recent.workerConnected(now), isTrue);
+    final registered=FinanceAutomationSnapshot(preferences:const {},plans:const [],backend:'tenant_firebase_v1',lastHeartbeat:now.subtract(const Duration(minutes:6)));
+    expect(registered.workerConnected(now),isTrue);
+    expect(registered.workerConnected(now.add(const Duration(hours:1))),isFalse);
     final stale = FinanceAutomationSnapshot(
       preferences: const {}, plans: const [],
       backend:'cloudflare_v1',lastHeartbeat: now.subtract(const Duration(days: 3)),
