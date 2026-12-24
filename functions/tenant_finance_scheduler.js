@@ -92,16 +92,29 @@ async function processJob(db,school,job,now,env=process.env,pageSize=50){
   tx.set(ref,data);return data;
  });
 }
+async function recordJobFailure(db,school,job,now,env){
+ if(!enabled(env)||!allowed(job.kind,env))return;
+ return db.runTransaction(async tx=>{
+  if(!activeSchool(await get(tx,school)))return;
+  const setting=await get(tx,jobRef(school,job));
+  if(job.kind==='expense'&&(setting?.active!==true||setting.planId!==job.id)||job.kind!=='expense'&&setting?.category!==job.kind)return;
+  const month=dueMonth(setting,now);if(!month)return;
+  const key=jobKey(job),ref=school.collection('finance_scheduler_runs').doc(runId(month,key)),old=await get(tx,ref);
+  if(old?.status==='success')return;
+  if(old&&(old.month!==month||old.category!==key||typeof old.cursor!=='string'||!['running','failed'].includes(old.status)||['created','existing','missingSetup','checked'].some(k=>!Number.isSafeInteger(old[k])||old[k]<0)))return;
+  const stamp=Timestamp.now();tx.set(ref,{month,category:key,status:'failed',cursor:old?.cursor??'',created:old?.created??0,existing:old?.existing??0,missingSetup:old?.missingSetup??0,checked:old?.checked??0,startedAt:old?.startedAt??stamp,updatedAt:stamp,failureCode:'generation_failed'});
+ });
+}
 async function runSchool(db,school,now,env,logger){
  const runtime=school.collection('finance_scheduler_runtime').doc('status');
  const prior=(await runtime.get()).data();
  const settings=await Promise.all(categories.map(k=>school.collection('finance_generation_settings').doc(k).get()));
- const plans=(await school.collection('finance_recurring_plans').where('automaticEnabled','==',true).limit(501).get()).docs.filter(r=>r.data().active===true);
- if(plans.length>500)fail('Too many automatic expense plans.',409);
- plans.sort((a,b)=>a.id.localeCompare(b.id));
+ const planRows=(await school.collection('finance_recurring_plans').where('automaticEnabled','==',true).limit(501).get()).docs;
+ if(planRows.length>500)fail('Too many automatic expense plans.',409);
+ const plans=planRows.filter(r=>r.data().active===true).sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0);
  const next=plans.filter(r=>r.id>(prior?.expenseCursor??''));const chosen=(next.length?next:plans).slice(0,5);
  const jobs=[...categories.filter((k,i)=>settings[i].data()?.automaticEnabled===true).map(kind=>({kind})),...chosen.map(r=>({kind:'expense',id:r.id}))];
- const results=await Promise.allSettled(jobs.map(job=>processJob(db,school,job,now,env)));
+ const results=await Promise.allSettled(jobs.map(async job=>{try{return await processJob(db,school,job,now,env);}catch(error){try{await recordJobFailure(db,school,job,now,env);}catch(_){logger.error('Tenant finance scheduler could not record failed job',{schoolId:school.id,category:job.kind});}throw error;}}));
  const failures=results.filter(r=>r.status==='rejected').length;
  if(failures)logger.error('Tenant finance scheduler jobs failed',{schoolId:school.id,failures});
  await db.runTransaction(async tx=>{if(!activeSchool(await get(tx,school)))return;tx.set(runtime,{backend,activeWorker:true,lastHeartbeatAt:Timestamp.now(),lastCompletedAt:Timestamp.now(),lastRunSucceeded:failures===0,lastRunSummary:{jobs:jobs.length,failures},expenseCursor:chosen.at(-1)?.id??'',currentMonth:localParts(now,'Asia/Karachi').month});});

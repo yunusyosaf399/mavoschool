@@ -5,7 +5,7 @@ const {academicAction}=require('../tenant_academic');
 const {financeAction}=require('../tenant_finance');
 const {salaryAction}=require('../tenant_salary');
 const {expenseAction}=require('../tenant_expenses');
-const {saveSchedules,processJob,dueMonth}=require('../tenant_finance_scheduler');
+const {saveSchedules,processJob,dueMonth,runTenantFinanceScheduler}=require('../tenant_finance_scheduler');
 const {cashbookRecorders}=require('../tenant_cashbook');
 const {tenantCorrection}=require('../tenant_finance_corrections');
 const {tenantReconciliation}=require('../tenant_finance_reconciliation');
@@ -17,9 +17,9 @@ const {version}=require('../tenant_admission');
 const {directoryAction}=require('../tenant_directory');
 function fixture(){
  const root='schools/a/',m=new Map(),writes=[];
- const ref=path=>({path,id:path.split('/').at(-1),collection:n=>query(path+'/'+n),doc:n=>ref(path+'/'+n)});
- const query=(path,cap=Infinity,filters=[],after='')=>({...ref(path),q:true,cap,filters,after,limit:n=>query(path,n,filters,after),where:(k,op,v)=>query(path,cap,[...filters,[k,v,op]],after),orderBy:()=>query(path,cap,filters,after),startAfter:id=>query(path,cap,filters,id)});
- const snap=r=>({id:r.id,data:()=>m.get(r.path)});
+ const ref=path=>({path,id:path.split('/').at(-1),collection:n=>query(path+'/'+n),doc:n=>ref(path+'/'+n),get:()=>tx.get(ref(path)),set:async d=>tx.set(ref(path),d)});
+ const query=(path,cap=Infinity,filters=[],after='')=>({...ref(path),q:true,cap,filters,after,get:()=>tx.get(query(path,cap,filters,after)),limit:n=>query(path,n,filters,after),where:(k,op,v)=>query(path,cap,[...filters,[k,v,op]],after),orderBy:()=>query(path,cap,filters,after),startAfter:id=>query(path,cap,filters,id)});
+ const snap=r=>({id:r.id,ref:r,data:()=>m.get(r.path)});
  const tx={get:async r=>r.q?{docs:[...m.keys()].filter(p=>p.startsWith(r.path+'/')&&!p.slice(r.path.length+1).includes('/')).filter(p=>r.filters.every(([k,v,op])=>op==='array-contains'?m.get(p)[k]?.includes(v):op==='>='?m.get(p)[k]>=v:op==='<'?m.get(p)[k]<v:m.get(p)[k]===v)).sort().filter(p=>!r.after||p.split('/').at(-1)>r.after).slice(0,r.cap).map(p=>snap(ref(p)))}:snap(r),create:(r,d)=>{assert(!m.has(r.path));writes.push(r.path);m.set(r.path,d);},set:(r,d)=>{writes.push(r.path);m.set(r.path,d);},update:(r,d)=>{writes.push(r.path);m.set(r.path,{...m.get(r.path),...d});},delete:r=>{writes.push(r.path);m.delete(r.path);}};
  const scope={uid:'owner-a',schoolId:'a',runTransaction:async fn=>fn(tx,ref('schools/a'))};
  const seed=(p,d)=>m.set(root+p,d),get=p=>m.get(root+p);
@@ -347,4 +347,26 @@ test('scheduled salary and expense generation use existing validated obligations
  assert.equal((await processJob(f.db,school,{kind:'expense',id:'rent'},now,scheduleEnv)).created,1);
  assert(!f.writes.some(p=>p.includes('/finance_ledger/')));
  assert.equal((await processJob(f.db,school,{kind:'expense',id:'rent'},now,{...scheduleEnv,TENANT_EXPENSES_ENABLED:'false'})).skipped,true);
+});
+
+test('shared scheduler rotates across schools, records failed jobs and resumes repaired setup',async()=>{
+ const f=fixture(),now=new Date(),month=new Date(now.getTime()+5*3600000).toISOString().slice(0,7),run='finance_scheduler_runs/'+month.replace('-','')+'_tuition';
+ for(const id of ['a','b','c','d','e','f'])f.m.set('schools/'+id,{status:id==='b'?'suspended':'active',financeSchedulerEnabled:true});
+ f.seed('finance_generation_settings/tuition',{category:'tuition',...scheduled});
+ f.seed('students/s1',{active:true,status:'admitted',classId:'c',fullName:'Student'});
+ f.seed('finance_tuition_rates/c',{classId:'wrong',amountMinor:10000});
+ const logger={error:()=>{}};
+ const first=await runTenantFinanceScheduler(f.db,now,{env:scheduleEnv,logger});
+ assert.equal(first.schools,4);assert.equal(first.failures,1);
+ assert.equal(f.get(run).status,'failed');assert.equal(f.get(run).created,0);
+ assert.equal(f.m.get('tenant_scheduler_control/finance').cursor,'e');
+ assert.equal(f.m.has('schools/b/finance_scheduler_runtime/status'),false);
+ assert.equal(f.m.has('schools/f/finance_scheduler_runtime/status'),false);
+ await runTenantFinanceScheduler(f.db,now,{env:scheduleEnv,logger});
+ assert.equal(f.m.get('tenant_scheduler_control/finance').cursor,'');
+ assert.equal(f.m.has('schools/f/finance_scheduler_runtime/status'),true);
+ f.seed('finance_tuition_rates/c',{classId:'c',amountMinor:10000,currency:'PKR'});
+ await runTenantFinanceScheduler(f.db,now,{env:scheduleEnv,logger});
+ assert.equal(f.get(run).status,'success');assert.equal(f.get(run).created,1);
+ assert(!f.writes.some(p=>p.includes('/finance_ledger/')));
 });
