@@ -18,7 +18,12 @@ const {gradeActions,gradeAction}=require('./tenant_dmc');
 const {authorActions,authorAction}=require('./tenant_exam_authoring');
 const {financeActions,financeAction}=require('./tenant_finance');
 const {adjustmentActions,tenantAdjustmentAction}=require('./tenant_fee_adjustments');
+const {tenantQuickPay}=require('./tenant_quick_pay');
 async function directoryAction(scope,body,stamp){
+ if(body.action==='quickPay'){
+  if(process.env.TENANT_FINANCE_ENABLED!=='true'||process.env.TENANT_QUICK_PAY_ENABLED!=='true')throw new TenantAccessError('Quick Pay is not enabled yet',403);
+  return tenantQuickPay(scope,body);
+ }
  if(adjustmentActions.includes(body.action)){
   if(process.env.TENANT_FINANCE_ENABLED!=='true'||process.env.TENANT_FEE_ADJUSTMENTS_ENABLED!=='true')throw new TenantAccessError('Fee adjustments are not enabled yet',403);
   return tenantAdjustmentAction(scope,body);

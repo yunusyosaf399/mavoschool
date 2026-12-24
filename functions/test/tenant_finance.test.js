@@ -3,6 +3,7 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {academicAction}=require('../tenant_academic');
 const {financeAction}=require('../tenant_finance');
+const {tenantQuickPay}=require('../tenant_quick_pay');
 const {tenantAdjustmentAction}=require('../tenant_fee_adjustments');
 const {authorizeClassworkMember}=require('../tenant_authorization');
 const {Timestamp}=require('firebase-admin/firestore');
@@ -106,4 +107,25 @@ test('recurring scholarship approval feeds original monthly generator and stop p
  assert.equal(f.get('finance_recurring_scholarships/'+sid+'_tuition').current.to,Number(month.replace('-','')));
  assert.equal(f.get('finance_fee_bills/'+billId).amountMinor,7500);
  assert(!f.writes.some(p=>p.includes('/finance_ledger/')));
+});
+
+test('Quick Pay deposits and reuses advance exactly once while retaining allocation receipts',async()=>{
+ const f=fixture(),sid='ST-2026-0001',month=new Date(Date.now()+5*3600000).toISOString().slice(0,7);
+ f.seed('students/'+sid,{fullName:'Student',active:true,status:'admitted',classId:'c'});
+ await financeAction(f.scope,{action:'financeOneTimeFees',studentIds:[sid],month,category:'Examination Fee',amountMinor:10000,groupId:'g'});
+ const billId='ONE-g-'+sid;
+ const pay=(b)=>tenantQuickPay(f.scope,{action:'quickPay',studentId:sid,method:'Cash',payerName:'Guardian',reference:'',notes:'',...b});
+ const deposit={paymentId:'AAAAAAAAAAAAAAAAAAAA',cashMinor:12000,expectedAdvanceMinor:0,useAdvance:false,saveAdvance:true,allocations:[]};
+ await pay(deposit);await pay(deposit);
+ assert.equal(f.get('finance_student_advances/'+sid).balanceMinor,12000);
+ const apply={paymentId:'BBBBBBBBBBBBBBBBBBBB',cashMinor:0,expectedAdvanceMinor:12000,useAdvance:true,saveAdvance:false,allocations:[{billId,amountMinor:10000,expectedPaidMinor:0,expectedTotalMinor:10000}]};
+ const result=await pay(apply);assert.equal(result.advanceUsedMinor,10000);
+ assert.deepEqual(await pay(apply),result);
+ assert.equal(f.get('finance_fee_bills/'+billId).paidMinor,10000);
+ assert.equal(f.get('finance_student_advances/'+sid).balanceMinor,2000);
+ assert.equal(f.get('finance_ledger/AAAAAAAAAAAAAAAAAAAA_advance').amountMinor,12000);
+ assert.equal(f.writes.filter(p=>p.includes('/finance_ledger/')).length,1);
+ await assert.rejects(pay({...apply,paymentId:'CCCCCCCCCCCCCCCCCCCC'}),{status:409});
+ await assert.rejects(pay({...deposit,cashMinor:12001}),{status:409});
+ assert(f.writes.every(p=>p.startsWith(f.root)));
 });
