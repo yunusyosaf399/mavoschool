@@ -129,7 +129,7 @@ class FinanceDocumentRepository{
   void checkTenant(){if(tenant==null||!SchoolTenantScope.financeEnabled||FirebaseAuth.instance.currentUser?.uid!=tenant!.uid)throw StateError('School finance access unavailable.');}
   Future<List<CashbookEntry>> feeReceipts(String billId)async{
     checkTenant();final rows=await analyticsDocuments(tenant!.collection('finance_ledger').where('sourceId',isEqualTo:billId),limit:1000,checkAccount:checkTenant);
-    return rows.where((d)=>d.data()['sourceType']=='fee'&&d.data()['direction']=='credit').map(CashbookEntry.fromSnapshot).toList()..sort((a,b)=>(b.entry.createdAt?.millisecondsSinceEpoch??0).compareTo(a.entry.createdAt?.millisecondsSinceEpoch??0));
+    return rows.where((d)=>d.data()['sourceType']=='fee'&&d.data()['direction']=='credit'&&(d.data()['quickPaymentId']??'')=='').map(CashbookEntry.fromSnapshot).toList()..sort((a,b)=>(b.entry.createdAt?.millisecondsSinceEpoch??0).compareTo(a.entry.createdAt?.millisecondsSinceEpoch??0));
   }
   Future<FinancePrintData> feeReceipt(String receiptId,String billId)async{
     checkTenant();final doc=await tenant!.collection('finance_ledger').doc(receiptId).get(_server);checkTenant();

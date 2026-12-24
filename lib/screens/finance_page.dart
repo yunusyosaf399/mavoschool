@@ -52,7 +52,7 @@ class _FinancePageState extends State<FinancePage>
   void initState() {
     super.initState();
     // Initialize before build, including for roles that have no finance access.
-    final length=widget.tenant==null?13:SchoolTenantScope.feeAdjustmentsEnabled?5:4;
+    final length=widget.tenant==null?13:4+(SchoolTenantScope.feeAdjustmentsEnabled?1:0)+(SchoolTenantScope.quickPayEnabled?1:0);
     _selectedTab=widget.initialTab.clamp(0,length-1).toInt();
     _tabs = TabController(length: length, vsync: this,initialIndex:_selectedTab, animationDuration: schoolTabDuration);
     _tabs.addListener(_syncTab);
@@ -149,6 +149,7 @@ class _FinancePageState extends State<FinancePage>
             Tab(text: 'One-time Fees'),
             Tab(text: 'Collections'),
             if(widget.tenant!=null&&SchoolTenantScope.feeAdjustmentsEnabled)const Tab(text:'Fee Adjustments'),
+            if(widget.tenant!=null&&SchoolTenantScope.quickPayEnabled)const Tab(text:'Quick Pay'),
             if(widget.tenant==null)...const [Tab(text: 'Salary Setup'),
             Tab(text: 'Pay Salary'),
             Tab(text: 'Expenses'),
@@ -176,6 +177,7 @@ class _FinancePageState extends State<FinancePage>
     );
   }
   Widget _buildSelectedTab() {
+    if(widget.tenant!=null&&SchoolTenantScope.quickPayEnabled&&_selectedTab==(SchoolTenantScope.feeAdjustmentsEnabled?5:4))return FinanceQuickPayTab(repository:_repo);
     switch (_selectedTab) {
       case 0:
         return _FinanceScopeTab(

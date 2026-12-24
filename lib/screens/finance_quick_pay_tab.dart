@@ -1,4 +1,8 @@
 import 'student_avatar.dart';
+import '../data/school_tenant_scope.dart';
+import '../data/school_print_identity.dart';
+import '../data/admission_storage.dart';
+import '../data/finance_document_reports.dart';
 import 'package:flutter/material.dart';
 import '../data/finance_models.dart';
 import '../data/finance_repository.dart';
@@ -19,7 +23,7 @@ class FinanceQuickPayTab extends StatefulWidget {
   @override State<FinanceQuickPayTab> createState()=>_FinanceQuickPayTabState();
 }
 class _FinanceQuickPayTabState extends State<FinanceQuickPayTab>{
-  late final _repo=widget.quickRepository??QuickPayRepository();
+  late final _repo=widget.quickRepository??QuickPayRepository(tenant:widget.repository.tenant);
   late Future<List<StudentRecord>> _directory=widget.repository.loadStudents();
   late Future<List<SchoolClass>> _classes=_loadClasses();
   Future<List<SchoolClass>> _loadClasses()async{try{return await widget.repository.loadClasses();}catch(_){return [];}}
@@ -49,7 +53,7 @@ class _FinanceQuickPayTabState extends State<FinanceQuickPayTab>{
       Text('Advance balance at original payment: '+financeMoney(amount('advanceBalanceMinor'))),
       if(r['reversed']==true)const Text('Reversed receipt — use the approved correction record instead of printing this original as valid.'),
     ])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Close')),if(r['reversed']!=true)...[
-      TextButton(onPressed:()=>Navigator.pop(ctx,'correct'),child:const Text('Request correction')),
+      if(widget.repository.tenant==null)TextButton(onPressed:()=>Navigator.pop(ctx,'correct'),child:const Text('Request correction')),
       FilledButton.icon(onPressed:()=>Navigator.pop(ctx,'print'),icon:const Icon(Icons.print_outlined),label:const Text('Print / PDF'))]]));
     if(action==null||!mounted||_printing)return;
     if(action=='correct'){
@@ -59,14 +63,21 @@ class _FinanceQuickPayTabState extends State<FinanceQuickPayTab>{
     }
     setState(()=>_printing=true);
     try{
+      final tenant=widget.repository.tenant;
+      if(tenant!=null)r=await _repo.receipt(r['receiptId'].toString(),r['studentId'].toString());
       if(await _repo.isReversed(r['receiptId'].toString()))throw StateError('Receipt reversed. Print the financial correction receipt instead.');
       final rows=(r['allocations'] as List? ?? []).whereType<Map>().map((a)=>[
         a['title'].toString(),financeMonthLabel(a['month'].toString()),financeMoney((a['cashMinor'] as num).toInt()),financeMoney((a['advanceMinor'] as num).toInt()),financeMoney((a['amountMinor'] as num).toInt()),financeMoney((a['remainingMinor'] as num).toInt()),
       ]).toList();
       if(rows.isEmpty)rows.add(['Advance deposit','—',financeMoney(amount('cashMinor')),'—','—','—']);
-      final bytes=await AcademicPrintDocuments.searchReport(SearchReport('Quick Pay receipt',r['studentName'].toString()+' · '+r['receiptId'].toString(),['Fee','Month','New cash','Advance used','Applied','Remaining due'],rows,metrics:{
+      final registered=tenant==null?null:await SchoolTenantScope.verifyOwner(schoolId:tenant.schoolId);
+      if(registered!=null&&registered.uid!=tenant!.uid)throw StateError('School session changed.');
+      final branding=registered==null?null:RegisteredPrintIdentity.fromData(await registered.registeredIdentity());
+      final logo=registered==null?null:await (()async{final storage=AdmissionStorage(tenant:registered);try{return await storage.downloadSchoolLogoIfPresent();}finally{storage.close();}})();
+      final bytes=tenant!=null?await FinanceReportPdf.build(FinancePrintData(title:'Quick Pay receipt',subtitle:r['studentName'].toString()+' · '+r['receiptId'].toString(),headers:const ['Fee','Month','New cash','Advance used','Applied','Remaining due'],rows:rows,metrics:[('Cash received',financeMoney(amount('cashMinor'))),('Advance used',financeMoney(amount('advanceUsedMinor'))),('Applied to fees',financeMoney(amount('allocatedMinor'))),('Advance added',financeMoney(amount('advanceAddedMinor'))),('Advance balance',financeMoney(amount('advanceBalanceMinor')))],note:'Payment method: '+r['method'].toString()+' · Period: '+r['postedMonth'].toString()+'. Advance use is not new cash income.'),branding:branding,registeredLogo:logo):await AcademicPrintDocuments.searchReport(SearchReport('Quick Pay receipt',r['studentName'].toString()+' · '+r['receiptId'].toString(),['Fee','Month','New cash','Advance used','Applied','Remaining due'],rows,metrics:{
         'Cash received':financeMoney(amount('cashMinor')),'Advance used':financeMoney(amount('advanceUsedMinor')),'Applied to fees':financeMoney(amount('allocatedMinor')),'Advance added':financeMoney(amount('advanceAddedMinor')),'Advance balance':financeMoney(amount('advanceBalanceMinor')),
       },note:'Payment method: '+r['method'].toString()+' · Period: '+r['postedMonth'].toString()+'. Advance use is not new cash income.'));
+      _repo.checkSession();
       if(mounted)await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>SchoolPrintWizard(bytes:bytes,name:'Quick Pay '+r['receiptId'].toString())));
     }catch(e){if(mounted)financeSnack(context,schoolErrorMessage(e));}
     finally{if(mounted)setState(()=>_printing=false);}
@@ -82,9 +93,9 @@ class _FinanceQuickPayTabState extends State<FinanceQuickPayTab>{
       if(s.connectionState==ConnectionState.waiting)return const Center(child:CircularProgressIndicator());
       if(s.hasError)return FinanceEmpty(schoolErrorMessage(s.error!));
       final matches=(s.data??[]).where((s)=>_query.isEmpty||[s.fullName,s.admissionNo,s.rollNo,s.guardianName,s.id].join(' ').toLowerCase().contains(_query)).toList();
-      return ListView.builder(itemCount:matches.length,itemBuilder:(context,i){final s=matches[i];return ListTile(dense:true,leading:StudentAvatar(studentId:s.id,name:s.fullName,photoPath:s.photoPath),title:Text(s.listName,maxLines:2,overflow:TextOverflow.ellipsis),subtitle:Text(s.admissionNo+' · '+(classNames[s.classId]??studentClassLabel(s.classId))),trailing:const Icon(Icons.chevron_right),onTap:()=>_select(s));});
+      return ListView.builder(itemCount:matches.length,itemBuilder:(context,i){final s=matches[i];return ListTile(dense:true,leading:StudentAvatar(studentId:s.id,name:s.fullName,photoPath:s.photoPath,tenant:widget.repository.tenant),title:Text(s.listName,maxLines:2,overflow:TextOverflow.ellipsis),subtitle:Text(s.admissionNo+' · '+(classNames[s.classId]??studentClassLabel(s.classId))),trailing:const Icon(Icons.chevron_right),onTap:()=>_select(s));});
     }))else...[
-      ListTile(dense:true,leading:StudentAvatar(studentId:_student!.id,name:_student!.fullName,photoPath:_student!.photoPath),title:Text(_student!.listName,style:const TextStyle(fontWeight:FontWeight.w700)),subtitle:Text(_student!.admissionNo+' · '+(classNames[_student!.classId]??studentClassLabel(_student!.classId))),trailing:TextButton(onPressed:()=>setState((){_student=null;_details=null;}),child:const Text('Change student'))),
+      ListTile(dense:true,leading:StudentAvatar(studentId:_student!.id,name:_student!.fullName,photoPath:_student!.photoPath,tenant:widget.repository.tenant),title:Text(_student!.listName,style:const TextStyle(fontWeight:FontWeight.w700)),subtitle:Text(_student!.admissionNo+' · '+(classNames[_student!.classId]??studentClassLabel(_student!.classId))),trailing:TextButton(onPressed:()=>setState((){_student=null;_details=null;}),child:const Text('Change student'))),
       Expanded(child:FutureBuilder<QuickPaySnapshot>(future:_details,builder:(context,s){
         if(s.connectionState==ConnectionState.waiting)return const Center(child:CircularProgressIndicator());
         if(s.hasError)return Center(child:Column(mainAxisSize:MainAxisSize.min,children:[Text(schoolErrorMessage(s.error!)),TextButton(onPressed:_refresh,child:const Text('Retry'))]));
