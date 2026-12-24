@@ -234,7 +234,7 @@ class _OwnerAnalyticsState extends State<OwnerAnalytics> {
   }
   Future<List<_Report>> _loadExams(){
     final period=_period;
-    if(scoped&&!SchoolTenantScope.performanceEnabled)return [for(final title in _titles.skip(9))_Report(title,period.label,[],note:'Academic analytics unavailable.')];
+    if(scoped&&!SchoolTenantScope.performanceEnabled)return Future.value([for(final title in _titles.skip(9))_Report(title,period.label,[],note:'Academic analytics unavailable.')]);
     if(scoped)return _loadTenantExams(period);
     return _batch.liveCache?.aggregate('exams','exams',dashboardPeriodKey(period),()=>_loadExamsLive(period),_encodeReports,_decodeReports)??_loadExamsLive(period);
   }
