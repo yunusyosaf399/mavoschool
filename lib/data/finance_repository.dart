@@ -83,14 +83,14 @@ class FinanceRepository {
   CollectionReference<Map<String, dynamic>> get transportRates =>
       _collection('finance_transport_rates');
   CollectionReference<Map<String, dynamic>> get salaryRates =>
-      _db.collection('finance_salary_rates');
+      _collection('finance_salary_rates');
   CollectionReference<Map<String, dynamic>> get recurringPlans =>
       _db.collection('finance_recurring_plans');
 
   CollectionReference<Map<String, dynamic>> get feeBills =>
       _collection('finance_fee_bills');
   CollectionReference<Map<String, dynamic>> get salaryBills =>
-      _db.collection('finance_salary_bills');
+      _collection('finance_salary_bills');
   CollectionReference<Map<String, dynamic>> get recurringBills =>
       _db.collection('finance_recurring_bills');
   CollectionReference<Map<String, dynamic>> get ledger =>
@@ -125,7 +125,7 @@ class FinanceRepository {
   }
 
   Future<List<StaffMember>> loadTeachers() async {
-    if(tenant!=null)return [];
+    if(tenant!=null){if(!SchoolTenantScope.salaryEnabled)return [];final docs=await analyticsDocuments(_collection('staff').where('roleType',isEqualTo:'teacher'),limit:1000,checkAccount:checkTenant);return docs.map(StaffMember.fromSnapshot).where((s)=>s.active).toList();}
     final snap = await _db.collection('staff')
         .where('roleType', isEqualTo: 'teacher')
         .limit(500)
@@ -365,6 +365,10 @@ class FinanceRepository {
     return students.length;
   }
 
+  Future<void> setTenantSalary({required StaffMember teacher,required int basicMinor,required int allowanceMinor,required int bonusMinor,required String notes,required dynamic expected})async{
+    if(!SchoolTenantScope.salaryEnabled)throw StateError('Salary management unavailable.');
+    await _request('financeSetSalary',{'staffId':teacher.id,'basicMinor':basicMinor,'allowanceMinor':allowanceMinor,'bonusMinor':bonusMinor,'notes':notes,'expectedUpdatedAt':rateVersion(expected)});
+  }
   Future<void> setSalary({
     required StaffMember teacher,
     required int basicMinor,
@@ -372,6 +376,7 @@ class FinanceRepository {
     required int bonusMinor,
     required String notes,
   }) async {
+    if(tenant!=null)throw StateError('Use the verified salary rate editor.');
     if (!teacher.isTeacher || !teacher.active ||
         basicMinor <= 0 || allowanceMinor < 0 || bonusMinor < 0) {
       throw ArgumentError('Enter a valid active teacher and salary amounts.');
@@ -391,6 +396,7 @@ class FinanceRepository {
   }
 
   Future<FinanceGenerationResult> generateSalaries(String month) async {
+    if(tenant!=null){if(!SchoolTenantScope.salaryEnabled)throw StateError('Salary management unavailable.');final teachers=await loadTeachers();var created=0,existing=0,missing=0;for(var i=0;i<teachers.length;i+=50){final r=await _request('financeGenerateSalaries',{'month':month,'staffIds':teachers.skip(i).take(50).map((s)=>s.id).toList()});created+=r['created'] as int;existing+=r['existing'] as int;missing+=r['missingSetup'] as int;}return FinanceGenerationResult(created:created,existing:existing,missingSetup:missing);}
     _requireGenerationMonth(month);
     final teachersRequest = loadTeachers();
     final ratesRequest = loadSalaryRates();
@@ -886,10 +892,11 @@ class FinanceRepository {
     required String method,required List<FinanceBill> reviewedBills,String reference='',String notes=''})async{
     final account=_uid;
     final expected=allocateEmployeeSalary(reviewedBills,amountMinor);
+    if(tenant!=null&&!SchoolTenantScope.salaryEnabled)throw StateError('Salary management unavailable.');
     final response=await SchoolAdminClient().request('payEmployeeSalary',{
       'staffId':staffId,'paymentId':paymentId,'amountMinor':amountMinor,'method':method,
       'reference':reference,'notes':notes,'expected':expected,
-    });
+    },tenant?.schoolId);
     if(_auth.currentUser?.uid!=account)throw StateError('School account changed. Reload the saved payment before retrying.');
     if(response['receiptId']!=paymentId)throw StateError('Unconfirmed receipt. Reload saved payments before retrying.');
     return paymentId;

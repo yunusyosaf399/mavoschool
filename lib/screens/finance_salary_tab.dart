@@ -137,7 +137,7 @@ class _FinanceSalarySetupDialogState extends State<_FinanceSalarySetupDialog> {
     if (!_formKey.currentState!.validate() || _saving) return;
     setState(() => _saving = true);
     try {
-      await widget.repository.setSalary(
+      if(widget.repository.tenant!=null){await widget.repository.setTenantSalary(teacher:widget.teacher,basicMinor:financeMinorUnits(_basic.text),allowanceMinor:financeOptionalAmount(_allowance.text),bonusMinor:financeOptionalAmount(_bonus.text),notes:_notes.text,expected:widget.rate['updatedAt']);}else await widget.repository.setSalary(
         teacher: widget.teacher,
         basicMinor: financeMinorUnits(_basic.text),
         allowanceMinor: financeOptionalAmount(_allowance.text),

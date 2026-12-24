@@ -157,28 +157,31 @@ class FinanceDocumentRepository{
     rows.sort((a,b){final c=(b.entry.createdAt?.millisecondsSinceEpoch??0).compareTo(a.entry.createdAt?.millisecondsSinceEpoch??0);return c==0?b.entry.id.compareTo(a.entry.id):c;});
     return rows;
   }
+  CollectionReference<Map<String,dynamic>> _salaryCollection(String name){if(tenant!=null){checkTenant();if(!SchoolTenantScope.salaryEnabled)throw StateError('Salary management unavailable.');return tenant!.collection(name);}return _db.collection(name);}
   Future<List<CashbookEntry>> employeeTransactions(String staffId)async{
     final account=_uid;
-    final docs=await analyticsDocuments(_db.collection('finance_ledger').where('staffId',isEqualTo:staffId),limit:10000,
+    final docs=await analyticsDocuments(_salaryCollection('finance_ledger').where('staffId',isEqualTo:staffId),limit:10000,
       checkAccount:(){if(_uid!=account)throw StateError('School account changed.');});
     return docs.map(CashbookEntry.fromSnapshot).where((r)=>(r.entry.sourceType=='salary'&&r.entry.direction=='debit')||(r.entry.sourceType=='salary_reversal'&&r.entry.direction=='credit')).toList()
       ..sort((a,b){final c=(b.entry.createdAt?.millisecondsSinceEpoch??0).compareTo(a.entry.createdAt?.millisecondsSinceEpoch??0);return c==0?b.entry.id.compareTo(a.entry.id):c;});
   }
   Future<SalaryReceipt> employeeReceipt(String receiptId)async{
     final account=_uid;
-    void check(){if(_uid!=account)throw StateError('School account changed.');}
-    final doc=await _db.collection('finance_ledger').doc(receiptId).get(_server).timeout(const Duration(seconds:20));
+    void check(){if(tenant!=null)checkTenant();if(_uid!=account)throw StateError('School account changed.');}
+    final doc=await _salaryCollection('finance_ledger').doc(receiptId).get(_server).timeout(const Duration(seconds:20));
     check();
+    if(!doc.exists||tenant!=null&&(doc.metadata.isFromCache||doc.metadata.hasPendingWrites))throw StateError('Salary receipt unavailable.');
     final first=CashbookEntry.fromSnapshot(doc);
     if(first.entry.sourceType!='salary'||first.staffId.isEmpty)throw StateError('Choose a recorded salary payment.');
     final group=first.salaryPaymentId;
-    final payments=group.isEmpty?[first]:(await analyticsDocuments(_db.collection('finance_ledger').where('salaryPaymentId',isEqualTo:group),limit:100,checkAccount:check)).map(CashbookEntry.fromSnapshot).toList();
-    final reversal=await _db.collection('finance_reversal_links').doc(first.entry.id).get(_server).timeout(const Duration(seconds:20));
+    final payments=group.isEmpty?[first]:(await analyticsDocuments(_salaryCollection('finance_ledger').where('salaryPaymentId',isEqualTo:group),limit:100,checkAccount:check)).map(CashbookEntry.fromSnapshot).toList();
+    final reversal=await _salaryCollection('finance_reversal_links').doc(first.entry.id).get(_server).timeout(const Duration(seconds:20));
     check();
+    if(tenant!=null&&(reversal.metadata.isFromCache||reversal.metadata.hasPendingWrites))throw StateError('Receipt status could not be verified.');
     if(reversal.exists)throw StateError('This salary receipt was reversed. Print its financial correction receipt instead.');
     if(!payments.any((p)=>p.entry.id==first.entry.id))throw StateError('Salary receipt is incomplete.');
     payments.sort((a,b)=>a.billMonth.compareTo(b.billMonth));
-    final bills=(await analyticsDocuments(_db.collection('finance_salary_bills').where('staffId',isEqualTo:first.staffId),limit:2000,checkAccount:check)).map(FinanceBill.fromSnapshot).toList();
+    final bills=(await analyticsDocuments(_salaryCollection('finance_salary_bills').where('staffId',isEqualTo:first.staffId),limit:2000,checkAccount:check)).map(FinanceBill.fromSnapshot).toList();
     check();
     return SalaryReceipt(payments:payments,bills:bills);
   }
@@ -368,13 +371,13 @@ abstract final class FinanceReportPdf{
 
   /// One pair (office left, staff right) per employee. Two pairs can share
   /// a portrait A4 sheet; longer month histories continue on extra pairs.
-  static Future<Uint8List> salaryBatch(List<SalaryReceipt> receipts,{bool twoPerPage=true,AppliedAuthorization authorization=const AppliedAuthorization()})async{
+  static Future<Uint8List> salaryBatch(List<SalaryReceipt> receipts,{bool twoPerPage=true,AppliedAuthorization authorization=const AppliedAuthorization(),RegisteredPrintIdentity? branding,Uint8List? registeredLogo})async{
     if(receipts.isEmpty||receipts.length>100)throw ArgumentError('Select 1–100 salary receipts.');
     if(receipts.map((r)=>r.receiptId).toSet().length!=receipts.length)throw ArgumentError('Duplicate salary receipt.');
-    return compute(_salary,(receipts:receipts,a:await SchoolPrintAssets.standard(),twoPerPage:twoPerPage,authorization:authorization),debugLabel:'salary-slip');
+    return compute(_salary,(receipts:receipts,a:await SchoolPrintAssets.standard(),twoPerPage:twoPerPage,authorization:authorization,branding:branding,registeredLogo:registeredLogo),debugLabel:'salary-slip');
   }
-  static Future<Uint8List> _salary(({List<SalaryReceipt> receipts,_Assets a,bool twoPerPage,AppliedAuthorization authorization}) x)async{
-    final doc=_doc(x.a,'Salary payment slips'),logo=_logo(x.a);
+  static Future<Uint8List> _salary(({List<SalaryReceipt> receipts,_Assets a,bool twoPerPage,AppliedAuthorization authorization,RegisteredPrintIdentity? branding,Uint8List? registeredLogo}) x)async{
+    final doc=_doc(x.a,'Salary payment slips'),logo=x.branding==null?_logo(x.a):x.registeredLogo==null?null:pw.MemoryImage(x.registeredLogo!);
     final signature=x.authorization.signatureBytes==null?null:pw.MemoryImage(x.authorization.signatureBytes!);
     final seal=x.authorization.badgeBytes==null?null:pw.MemoryImage(x.authorization.badgeBytes!);
     final parts=<({SalaryReceipt receipt,List<FinanceBill> rows,int part,int count})>[];
@@ -387,8 +390,8 @@ abstract final class FinanceReportPdf{
       String money(int n)=>financeMoney(n).replaceFirst('Rs ','');
       pw.Widget line(String label,String value)=>pw.Padding(padding:const pw.EdgeInsets.only(bottom:2),child:pw.Text(label+': '+value,style:const pw.TextStyle(fontSize:7.5)));
       return pw.Container(padding:const pw.EdgeInsets.all(7),decoration:pw.BoxDecoration(border:pw.Border.all(color:_navy,width:.7),borderRadius:pw.BorderRadius.circular(3)),child:pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.stretch,mainAxisSize:pw.MainAxisSize.min,children:[
-        pw.Row(children:[pw.Image(logo,width:28,height:28),pw.SizedBox(width:5),pw.Expanded(child:pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
-          _text(SchoolPrintIdentity.name,size:11,bold:true),_text(SchoolPrintIdentity.address,size:7),_text(SchoolPrintIdentity.phones,size:6.5),
+        pw.Row(children:[if(logo!=null)...[pw.Image(logo,width:28,height:28,fit:pw.BoxFit.contain),pw.SizedBox(width:5)],pw.Expanded(child:pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
+          _text(x.branding?.name??SchoolPrintIdentity.name,size:11,bold:true),_text(x.branding?.address??SchoolPrintIdentity.address,size:7),_text(x.branding?.phones??SchoolPrintIdentity.phones,size:6.5),
         ]))]),
         pw.Divider(color:_teal,height:5),
         _text('SALARY PAYMENT SLIP | '+title,size:8.5,bold:true),_text('Confidential · PKR · Part '+p.part.toString()+'/'+p.count.toString(),size:6.5),

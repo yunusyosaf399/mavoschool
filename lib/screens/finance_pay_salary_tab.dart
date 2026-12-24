@@ -9,6 +9,9 @@ import '../data/finance_document_reports.dart';
 import 'school_print_wizard.dart';
 import 'authorization_settings_page.dart';
 import '../data/authorization_storage.dart';
+import '../data/school_tenant_scope.dart';
+import '../data/school_print_identity.dart';
+import '../data/admission_storage.dart';
 import '../data/analytics_period.dart';
 import '../data/finance_repository.dart';
 import '../data/school_errors.dart';
@@ -106,11 +109,17 @@ class _FinancePaySalaryTabState extends State<FinancePaySalaryTab> {
   Future<void> _printReceipt(String id)async{
     final account=FirebaseAuth.instance.currentUser?.uid;
     if(account==null||!mounted)return;
-    final auth=await chooseDocumentAuthorization(context,title:'Authorize salary slip');
+    final tenant=widget.repository.tenant;
+    final verified=tenant==null?null:await SchoolTenantScope.verifyOwner(schoolId:tenant.schoolId);
+    if(verified!=null&&verified.uid!=account)throw StateError('School session changed.');
+    if(!mounted)return;
+    final auth=await chooseDocumentAuthorization(context,title:'Authorize salary slip',tenant:verified);
     if(auth==null||!mounted||FirebaseAuth.instance.currentUser?.uid!=account)return;
-    final data=await FinanceDocumentRepository().employeeReceipt(id);
-    final bytes=await FinanceReportPdf.salaryBatch([data],authorization:auth);
-    if(!mounted||FirebaseAuth.instance.currentUser?.uid!=account||(!auth.isEmpty&&!AuthorizationStorage.canApply))return;
+    final branding=verified==null?null:RegisteredPrintIdentity.fromData(await verified.registeredIdentity());
+    final logo=verified==null?null:await (()async{final storage=AdmissionStorage(tenant:verified);try{return await storage.downloadSchoolLogoIfPresent();}finally{storage.close();}})();
+    final data=await FinanceDocumentRepository(tenant:tenant).employeeReceipt(id);
+    final bytes=await FinanceReportPdf.salaryBatch([data],authorization:auth,branding:branding,registeredLogo:logo);
+    if(!mounted||FirebaseAuth.instance.currentUser?.uid!=account||(tenant==null&&!auth.isEmpty&&!AuthorizationStorage.canApply))return;
     await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>SchoolPrintWizard(bytes:bytes,name:'Salary slip - '+id)));
   }
   Future<void> _pay(FinanceBill employee)async{
@@ -151,7 +160,7 @@ class _FinancePaySalaryTabState extends State<FinancePaySalaryTab> {
     if(_working)return;
     setState(()=>_working=true);
     try{
-      final results=await Future.wait([widget.repository.employeeSalaryBills(employee.staffId),FinanceDocumentRepository().employeeTransactions(employee.staffId)]);
+      final results=await Future.wait([widget.repository.employeeSalaryBills(employee.staffId),FinanceDocumentRepository(tenant:widget.repository.tenant).employeeTransactions(employee.staffId)]);
       if(!mounted)return;
       final bills=results[0] as List<FinanceBill>,transactions=results[1] as List<CashbookEntry>;
       if(bills.isEmpty)throw StateError('No salary bills found.');
