@@ -52,7 +52,7 @@ class _FinancePageState extends State<FinancePage>
   void initState() {
     super.initState();
     // Initialize before build, including for roles that have no finance access.
-    final length=widget.tenant==null?13:4;
+    final length=widget.tenant==null?13:SchoolTenantScope.feeAdjustmentsEnabled?5:4;
     _selectedTab=widget.initialTab.clamp(0,length-1).toInt();
     _tabs = TabController(length: length, vsync: this,initialIndex:_selectedTab, animationDuration: schoolTabDuration);
     _tabs.addListener(_syncTab);
@@ -148,6 +148,7 @@ class _FinancePageState extends State<FinancePage>
             Tab(text: 'Generate Finance'),
             Tab(text: 'One-time Fees'),
             Tab(text: 'Collections'),
+            if(widget.tenant!=null&&SchoolTenantScope.feeAdjustmentsEnabled)const Tab(text:'Fee Adjustments'),
             if(widget.tenant==null)...const [Tab(text: 'Salary Setup'),
             Tab(text: 'Pay Salary'),
             Tab(text: 'Expenses'),
@@ -199,6 +200,7 @@ class _FinancePageState extends State<FinancePage>
         return SchoolCachedModule(title:'Fee collections',categories:const ['Fee bills'],embedded:true,
           enabled:widget.repository==null,liveBuilder:(_)=>FinanceCollectionsTab(repository:_repo,serverHistory:widget.repository==null));
       case 4:
+        if(widget.tenant!=null)return FeeAdjustmentsPage(role:widget.role,tenant:widget.tenant);
         return _FinanceScopeTab(
           key: ValueKey('salary-$_scopeVersion'),
           loader: _load,

@@ -5,11 +5,16 @@ import '../data/finance_models.dart';
 import '../data/school_admin_client.dart';
 import '../data/school_errors.dart';
 import 'school_print_wizard.dart';
+import '../data/school_tenant_scope.dart';
+import '../data/school_print_identity.dart';
+import '../data/admission_storage.dart';
+import 'dart:typed_data';
 
 /// Explicit online action, so unavailable notices cannot break the existing
 /// parent fees screen or its offline view.
 class FeeConcessionPage extends StatefulWidget{
-  const FeeConcessionPage({super.key,required this.studentId,this.reviewer=false});
+  const FeeConcessionPage({super.key,required this.studentId,this.reviewer=false,this.tenant});
+  final SchoolTenantScope? tenant;
   final String studentId;final bool reviewer;
   @override State<FeeConcessionPage> createState()=>_FeeConcessionPageState();
 }
@@ -20,7 +25,8 @@ class _FeeConcessionPageState extends State<FeeConcessionPage>{
   late Future<List<Map<String,dynamic>>> _future=_load();
   bool _busy=false;String? _error;
   Future<List<Map<String,dynamic>>> _load()async{
-    final r=await _client.request('feeConcessionList',{'studentId':widget.studentId});
+    if(widget.tenant!=null&&(!SchoolTenantScope.financeEnabled||!SchoolTenantScope.feeAdjustmentsEnabled||widget.tenant!.uid!=_uid))throw StateError('School concession access unavailable.');
+    final r=await _client.request('feeConcessionList',{'studentId':widget.studentId},widget.tenant?.schoolId);
     if(!_same)throw StateError('School account changed.');
     return (r['rows'] as List).map((v)=>Map<String,dynamic>.from(v as Map)).toList();
   }
@@ -31,6 +37,7 @@ class _FeeConcessionPageState extends State<FeeConcessionPage>{
     finally{if(mounted)setState(()=>_busy=false);}
   }
   Future<void> _approve()async=>_run(()async{
+    if(widget.tenant!=null)throw StateError('Use Fee Adjustments to approve and apply a reduction.');
     final statement=await FinanceDocumentRepository().student(widget.studentId);
     if(!_same)return;
     final bills=statement.bills.where((b)=>b.remainingMinor>0).toList();
@@ -58,18 +65,21 @@ class _FeeConcessionPageState extends State<FeeConcessionPage>{
     // Reauthorize the exact notice before exporting, including parent linkage.
     final latest=await _load();
     final selected=latest.firstWhere((r)=>r['id']==row['id'],orElse:()=>throw StateError('Approval notice is unavailable.'));
-    final bytes=await FinanceReportPdf.build(concessionPrint(selected));
+    RegisteredPrintIdentity? branding;Uint8List? logo;
+    if(widget.tenant!=null){final verified=await SchoolTenantScope.verifyOwner(schoolId:widget.tenant!.schoolId);if(verified.uid!=_uid)throw StateError('School session changed.');branding=RegisteredPrintIdentity.fromData(await verified.registeredIdentity());final storage=AdmissionStorage(tenant:verified);try{logo=await storage.downloadSchoolLogoIfPresent();}finally{storage.close();}}
+    final bytes=await FinanceReportPdf.build(concessionPrint(selected),branding:branding,registeredLogo:logo);
     if(_same)await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>SchoolPrintWizard(bytes:bytes,name:'Fee concession - '+selected['id'].toString())));
   });
   @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Fee concession approvals'),actions:[
     IconButton(onPressed:_busy?null:()=>setState(()=>_future=_load()),icon:const Icon(Icons.refresh),tooltip:'Refresh approvals'),
   ]),body:Column(children:[
-    if(widget.reviewer)Padding(padding:const EdgeInsets.all(10),child:FilledButton.icon(onPressed:_busy?null:_approve,icon:const Icon(Icons.add),label:const Text('Approve concession notice'))),
+    if(widget.reviewer&&widget.tenant==null)Padding(padding:const EdgeInsets.all(10),child:FilledButton.icon(onPressed:_busy?null:_approve,icon:const Icon(Icons.add),label:const Text('Approve concession notice'))),
     if(_busy)const LinearProgressIndicator(),
     if(_error!=null)Text(_error!,style:TextStyle(color:Theme.of(context).colorScheme.error)),
     Expanded(child:FutureBuilder<List<Map<String,dynamic>>>(future:_future,builder:(context,snapshot){
       if(snapshot.connectionState!=ConnectionState.done)return const Center(child:CircularProgressIndicator());
       if(snapshot.hasError)return Center(child:Text(schoolErrorMessage(snapshot.error!)));
+      if(!_same)return const Center(child:Text('School session changed.'));
       final rows=snapshot.data!;
       return ListView(padding:const EdgeInsets.all(10),children:[
         const Text('Applied reductions and reversals are shown separately from older notice-only letters. Current fee balances remain authoritative.'),

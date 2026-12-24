@@ -7,6 +7,9 @@ import '../data/school_repository.dart';
 import '../data/finance_models.dart';
 import '../data/finance_document_reports.dart';
 import 'fee_concession_page.dart';
+import '../data/school_tenant_scope.dart';
+import '../data/finance_repository.dart';
+import '../data/student_invoice_repository.dart';
 
 const _types={'scholarship':'Scholarship','sibling_discount':'Sibling discount','concession':'Fee concession','waiver':'Fee waiver'};
 const _modes={'fixed':'Fixed PKR amount','percent':'Percentage of unpaid balance','full':'Full unpaid balance'};
@@ -15,7 +18,8 @@ String _money(Object? v)=>v is num?financeMoney(v.toInt()):'—';
 Map<String,dynamic> _map(Object? v)=>Map<String,dynamic>.from(v as Map);
 
 class FeeAdjustmentsPage extends StatefulWidget{
-  const FeeAdjustmentsPage({super.key,required this.role,this.studentId});
+  const FeeAdjustmentsPage({super.key,required this.role,this.studentId,this.tenant});
+  final SchoolTenantScope? tenant;
   final String role;
   final String? studentId;
   @override State<FeeAdjustmentsPage> createState()=>_FeeAdjustmentsPageState();
@@ -27,7 +31,7 @@ class _FeeAdjustmentsPageState extends State<FeeAdjustmentsPage>{
   String _cursor='',_query='',_filter='',_error='';
   bool _busy=false,_loaded=false;
   bool get _same=>mounted&&_uid!=null&&FirebaseAuth.instance.currentUser?.uid==_uid;
-  bool get _allowed=>widget.role=='owner'||widget.role=='principal';
+  bool get _allowed=>widget.tenant==null?widget.role=='owner'||widget.role=='principal':widget.role=='owner'&&widget.tenant!.uid==_uid&&SchoolTenantScope.financeEnabled&&SchoolTenantScope.feeAdjustmentsEnabled;
   bool get _owner=>widget.role=='owner';
   @override void initState(){super.initState();if(_allowed)_run(()=>_load(reset:true));}
   Future<void> _run(Future<void> Function() task)async{
@@ -36,47 +40,48 @@ class _FeeAdjustmentsPageState extends State<FeeAdjustmentsPage>{
     try{await task();}catch(e){if(_same)setState(()=>_error=schoolErrorMessage(e));}
     finally{if(mounted)setState(()=>_busy=false);}
   }
+  Future<Map<String,dynamic>> _call(String action,Map<String,dynamic> data)async{if(!_same||!_allowed)throw StateError('School session changed.');final result=await _client.request(action,data,widget.tenant?.schoolId);if(!_same)throw StateError('School session changed.');return result;}
   Future<void> _load({bool reset=false})async{
-    final r=await _client.request('feeAdjustmentList',{if(widget.studentId!=null)'studentId':widget.studentId,'cursor':reset?'':_cursor});
+    final r=await _call('feeAdjustmentList',{if(widget.studentId!=null)'studentId':widget.studentId,'cursor':reset?'':_cursor});
     if(_same)setState((){if(reset)_rows.clear();_rows.addAll((r['rows'] as List).map(_map));_cursor=_s(r['cursor']);_loaded=true;});
   }
   Future<void> _request()=>_run(()async{
     String? id=widget.studentId;
     if(id==null){
-      final selected=await showDialog<StudentRecord>(context:context,builder:(_)=>const _StudentPicker());
+      final selected=await showDialog<StudentRecord>(context:context,builder:(_)=>_StudentPicker(tenant:widget.tenant));
       if(selected==null||!_same)return;
       id=selected.id;
     }
-    final statement=await FinanceDocumentRepository().student(id);
+    final records=widget.tenant==null?(await FinanceDocumentRepository().student(id)).bills:(await StudentInvoiceRepository(tenant:widget.tenant).loadBills({id}))[id]??<FinanceBill>[];
     if(!_same)return;
-    final bills=statement.bills.where((b)=>b.remainingMinor>0&&['tuition','transport','one_time'].contains(b.category)).toList();
+    final bills=records.where((b)=>b.remainingMinor>0&&['tuition','transport','one_time'].contains(b.category)).toList();
     if(bills.isEmpty)throw StateError('No eligible outstanding fee bills.');
     final data=await showDialog<Map<String,dynamic>>(context:context,builder:(_)=>_RequestDialog(bills:bills));
     if(data==null||!_same)return;
-    await _client.request('feeAdjustmentRequest',{'id':const Uuid().v4(),'studentId':id,...data});
+    await _call('feeAdjustmentRequest',{'id':const Uuid().v4(),'studentId':id,...data});
     if(_same)await _load(reset:true);
   });
   Future<void> _recurring()=>_run(()async{
     String? id=widget.studentId;
     if(id==null){
-      final selected=await showDialog<StudentRecord>(context:context,builder:(_)=>const _StudentPicker());
+      final selected=await showDialog<StudentRecord>(context:context,builder:(_)=>_StudentPicker(tenant:widget.tenant));
       if(selected==null||!_same)return;
       id=selected.id;
     }
     final data=await showDialog<Map<String,dynamic>>(context:context,builder:(_)=>const _RecurringDialog());
     if(data==null||!_same)return;
-    await _client.request('feeAdjustmentRequest',{'id':const Uuid().v4(),'studentId':id,...data});
+    await _call('feeAdjustmentRequest',{'id':const Uuid().v4(),'studentId':id,...data});
     if(_same)await _load(reset:true);
   });
   Future<void> _decide(Map<String,dynamic> row,String action)=>_run(()async{
     final reverse=action=='reverse';
     final data=await showDialog<Map<String,dynamic>>(context:context,builder:(_)=>_ReviewDialog(action:action,amount:row['recurring']==true?'${(row['value'] as num)/100}%':_money(row['amountMinor']),recurring:row['recurring']==true));
     if(data==null||!_same)return;
-    await _client.request(reverse?'feeAdjustmentReverse':'feeAdjustmentDecide',{'id':row['id'],'revision':row['revision'],'decision':action,'confirmed':true,...data});
+    await _call(reverse?'feeAdjustmentReverse':'feeAdjustmentDecide',{'id':row['id'],'revision':row['revision'],'decision':action,'confirmed':true,...data});
     if(_same)await _load(reset:true);
   });
   Future<void> _letters(String id)async{
-    await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>FeeConcessionPage(studentId:id)));
+    await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>FeeConcessionPage(studentId:id,tenant:widget.tenant)));
   }
   @override Widget build(BuildContext context){
     if(!_allowed||!_same)return const Center(child:Text('Fee adjustment access denied.'));
@@ -129,11 +134,12 @@ class _FeeAdjustmentsPageState extends State<FeeAdjustmentsPage>{
 }
 
 class _StudentPicker extends StatefulWidget{
-  const _StudentPicker();
+  const _StudentPicker({this.tenant});
+  final SchoolTenantScope? tenant;
   @override State<_StudentPicker> createState()=>_StudentPickerState();
 }
 class _StudentPickerState extends State<_StudentPicker>{
-  late final _stream=SchoolRepository().watchStudents();
+  late final _stream=widget.tenant==null?SchoolRepository().watchStudents():FinanceRepository(tenant:widget.tenant).loadStudents().asStream();
   String _query='';
   @override Widget build(BuildContext context)=>AlertDialog(title:const Text('Select student'),content:SizedBox(width:480,height:420,child:Column(children:[
     TextField(autofocus:true,decoration:const InputDecoration(prefixIcon:Icon(Icons.search),hintText:'Name, admission or roll number'),onChanged:(v)=>setState(()=>_query=v.trim().toLowerCase())),

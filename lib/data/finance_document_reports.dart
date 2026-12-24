@@ -10,6 +10,7 @@ import 'school_print_assets.dart';
 import 'authorization_storage.dart';
 import 'school_print_identity.dart';
 import 'student_documents_repository.dart';
+import 'school_tenant_scope.dart';
 
 String ledgerDay(DateTime? d)=>d==null?'Not recorded':d.toUtc().add(const Duration(hours:5)).toIso8601String().substring(0,10);
 String ledgerTime(DateTime? d){
@@ -122,7 +123,24 @@ class SalaryReceipt {
 }
 
 class FinanceDocumentRepository{
-  final _db=FirebaseFirestore.instance;
+  FinanceDocumentRepository({this.tenant});
+  final SchoolTenantScope? tenant;
+  FirebaseFirestore get _db=>tenant==null?FirebaseFirestore.instance:throw StateError('Legacy finance documents unavailable.');
+  void checkTenant(){if(tenant==null||!SchoolTenantScope.financeEnabled||FirebaseAuth.instance.currentUser?.uid!=tenant!.uid)throw StateError('School finance access unavailable.');}
+  Future<List<CashbookEntry>> feeReceipts(String billId)async{
+    checkTenant();final rows=await analyticsDocuments(tenant!.collection('finance_ledger').where('sourceId',isEqualTo:billId),limit:1000,checkAccount:checkTenant);
+    return rows.where((d)=>d.data()['sourceType']=='fee'&&d.data()['direction']=='credit').map(CashbookEntry.fromSnapshot).toList()..sort((a,b)=>(b.entry.createdAt?.millisecondsSinceEpoch??0).compareTo(a.entry.createdAt?.millisecondsSinceEpoch??0));
+  }
+  Future<FinancePrintData> feeReceipt(String receiptId,String billId)async{
+    checkTenant();final doc=await tenant!.collection('finance_ledger').doc(receiptId).get(_server);checkTenant();
+    if(!doc.exists||doc.metadata.isFromCache||doc.metadata.hasPendingWrites)throw StateError('Receipt unavailable.');
+    final row=CashbookEntry.fromSnapshot(doc),e=row.entry;
+    final request=doc.data()?['paymentRequest'];
+    if(e.sourceType!='fee'||e.direction!='credit'||e.sourceId!=billId||request is! Map||request['amountMinor']!=e.amountMinor||request['billId']!=billId||request['expectedAmountMinor'] is! int||request['expectedPaidMinor'] is! int)throw StateError('Recorded payment cannot be verified.');
+    final total=request['expectedAmountMinor'] as int,paid=request['expectedPaidMinor'] as int;
+    if(paid<0||total<paid+e.amountMinor)throw StateError('Invalid receipt balances.');
+    return FinancePrintData(title:'Fee payment receipt',subtitle:'Receipt: '+e.id,metrics:[('Student',e.displayName),('Student ID',row.studentId),('Class',row.className),('Fee month',row.billMonth),('Payer',e.payerName),('Payment method',e.method),('Received on',ledgerTime(e.createdAt)),('Reference',e.reference),('Amount received',financeMoney(e.amountMinor)),('Bill total at payment',financeMoney(total)),('Previously paid',financeMoney(paid)),('Remaining after payment',financeMoney(total-paid-e.amountMinor))],note:'Recorded payment only. Balances reflect the original transaction, not subsequent payments or adjustments.');
+  }
   final _auth=FirebaseAuth.instance;
   String get _uid=>_auth.currentUser?.uid??(throw StateError('Sign in again.'));
   static const _server=GetOptions(source:Source.server);

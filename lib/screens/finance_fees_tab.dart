@@ -7,6 +7,11 @@ import '../data/finance_repository.dart';
 import '../data/school_errors.dart';
 import '../data/school_repository.dart';
 import 'finance_common.dart';
+import '../data/finance_document_reports.dart';
+import '../data/school_tenant_scope.dart';
+import '../data/school_print_identity.dart';
+import '../data/admission_storage.dart';
+import 'school_print_wizard.dart';
 import 'finance_monthly_scheduler_page.dart';
 
 class FinanceFeeSetupTab extends StatefulWidget {
@@ -546,6 +551,19 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
     }
   }
 
+  Future<void> _printReceipt(FinanceBill bill,{String? receipt})async{
+    final tenant=widget.repository.tenant;if(tenant==null)return;
+    try{
+      final repo=FinanceDocumentRepository(tenant:tenant);
+      if(receipt==null){final rows=await repo.feeReceipts(bill.id);if(!mounted)return;if(rows.isEmpty)throw StateError('No recorded payments.');receipt=await showDialog<String>(context:context,builder:(_)=>SimpleDialog(title:const Text('Choose payment receipt'),children:[for(final row in rows)SimpleDialogOption(onPressed:()=>Navigator.pop(context,row.entry.id),child:Text(financeMoney(row.entry.amountMinor)+' · '+ledgerTime(row.entry.createdAt)))]));}
+      if(receipt==null||!mounted)return;
+      final verified=await SchoolTenantScope.verifyOwner(schoolId:tenant.schoolId);if(verified.uid!=tenant.uid)throw StateError('School session changed.');
+      final branding=RegisteredPrintIdentity.fromData(await verified.registeredIdentity()),storage=AdmissionStorage(tenant:verified);
+      final logo=await (()async{try{return await storage.downloadSchoolLogoIfPresent();}finally{storage.close();}})();
+      final data=await repo.feeReceipt(receipt,bill.id);final bytes=await FinanceReportPdf.build(data,branding:branding,registeredLogo:logo);repo.checkTenant();
+      if(mounted)await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>SchoolPrintWizard(bytes:bytes,name:'Fee receipt - '+receipt!)));
+    }catch(e){if(mounted)financeSnack(context,schoolErrorMessage(e));}
+  }
   Future<void> _collect(FinanceBill bill) async {
     final operation=widget.repository.tenant==null?null:widget.repository.newFeeOperation();
     final receipt = await showDialog<String>(
@@ -572,6 +590,7 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
         _resetPaid();_resetOutstanding();
         if(_categoryScoped)_resetCategory();
       }
+      if(widget.repository.tenant!=null)await _printReceipt(bill,receipt:receipt);
     }
   }
 
@@ -725,6 +744,7 @@ class _FinanceCollectionsTabState extends State<FinanceCollectionsTab> {
                           ),
                         ),
                         const SizedBox(width: 8),
+                        if(widget.repository.tenant!=null&&bill.paidMinor>0)IconButton(icon:const Icon(Icons.receipt_long_outlined),tooltip:'Payment receipts',onPressed:()=>_printReceipt(bill)),
                         if (bill.isPaid)
                           const Icon(Icons.check_circle_outline, size: 22)
                         else
