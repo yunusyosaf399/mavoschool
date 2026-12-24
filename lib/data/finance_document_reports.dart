@@ -135,6 +135,8 @@ class FinanceDocumentRepository{
   Future<FinancePrintData> feeReceipt(String receiptId,String billId)async{
     checkTenant();final doc=await tenant!.collection('finance_ledger').doc(receiptId).get(_server);checkTenant();
     if(!doc.exists||doc.metadata.isFromCache||doc.metadata.hasPendingWrites)throw StateError('Receipt unavailable.');
+    final reversal=await tenant!.collection('finance_reversal_links').doc(receiptId).get(_server);checkTenant();
+    if(reversal.exists||reversal.metadata.isFromCache||reversal.metadata.hasPendingWrites)throw StateError('Receipt reversed or status not verified. Use the approved correction record.');
     final row=CashbookEntry.fromSnapshot(doc),e=row.entry;
     final request=doc.data()?['paymentRequest'];
     if(e.sourceType!='fee'||e.direction!='credit'||e.sourceId!=billId||request is! Map||request['amountMinor']!=e.amountMinor||request['billId']!=billId||request['expectedAmountMinor'] is! int||request['expectedPaidMinor'] is! int)throw StateError('Recorded payment cannot be verified.');

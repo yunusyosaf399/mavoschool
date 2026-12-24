@@ -5,25 +5,30 @@ import '../data/school_errors.dart';
 import '../data/finance_models.dart';
 import '../data/finance_document_reports.dart';
 import 'school_print_wizard.dart';
+import '../data/school_tenant_scope.dart';
+import '../data/school_print_identity.dart';
+import '../data/admission_storage.dart';
+import 'dart:typed_data';
 
 bool canRequestFinanceCorrection(CashbookEntry row)=>
   row.quickPaymentId.isNotEmpty||const ['fee','salary','recurring_expense','direct_expense'].contains(row.entry.sourceType);
 
-Future<bool> requestFinanceCorrection(BuildContext context,CashbookEntry row)async{
+Future<bool> requestFinanceCorrection(BuildContext context,CashbookEntry row,{SchoolTenantScope? tenant})async{
   if(!canRequestFinanceCorrection(row))return false;
   final result=await showDialog<bool>(context:context,barrierDismissible:false,
-    builder:(_)=>_CorrectionRequestDialog(row:row));
+    builder:(_)=>_CorrectionRequestDialog(row:row,tenant:tenant));
   return result??false;
 }
-Future<bool> requestQuickPayCorrection(BuildContext context,Map<String,dynamic> receipt)async{
+Future<bool> requestQuickPayCorrection(BuildContext context,Map<String,dynamic> receipt,{SchoolTenantScope? tenant})async{
   final id=receipt['receiptId'].toString();
   final row=CashbookEntry(FinanceEntry(id:id,direction:'credit',category:'fee',amountMinor:(receipt['cashMinor'] as num).toInt(),
     postedMonth:receipt['postedMonth'].toString(),sourceId:id,sourceType:'quick_pay',displayName:receipt['studentName'].toString(),
     createdBy:'',method:receipt['method'].toString()),quickPaymentId:id);
-  return requestFinanceCorrection(context,row);
+  return requestFinanceCorrection(context,row,tenant:tenant);
 }
 class _CorrectionRequestDialog extends StatefulWidget{
-  const _CorrectionRequestDialog({required this.row});
+  const _CorrectionRequestDialog({required this.row,this.tenant});
+  final SchoolTenantScope? tenant;
   final CashbookEntry row;
   @override State<_CorrectionRequestDialog> createState()=>_CorrectionRequestDialogState();
 }
@@ -36,10 +41,10 @@ class _CorrectionRequestDialogState extends State<_CorrectionRequestDialog>{
   Future<void> _submit()async{
     if(_busy||_reason.text.trim().isEmpty)return;
     final uid=FirebaseAuth.instance.currentUser?.uid;
-    if(uid==null)return;
+    if(uid==null||widget.tenant!=null&&(widget.tenant!.uid!=uid||!SchoolTenantScope.financeAuditEnabled||!SchoolTenantScope.financeEnabled))return;
     setState((){_busy=true;_error=null;});
     try{
-      await SchoolAdminClient().request('financeCorrectionSubmit',{if(widget.row.quickPaymentId.isNotEmpty)'quickPaymentId':widget.row.quickPaymentId else 'entryId':widget.row.entry.id,'kind':_kind,'reason':_reason.text.trim()});
+      await SchoolAdminClient().request('financeCorrectionSubmit',{if(widget.row.quickPaymentId.isNotEmpty)'quickPaymentId':widget.row.quickPaymentId else 'entryId':widget.row.entry.id,'kind':_kind,'reason':_reason.text.trim()},widget.tenant?.schoolId);
       if(mounted&&FirebaseAuth.instance.currentUser?.uid==uid){setState(()=>_busy=false);Navigator.pop(context,true);}
     }catch(e){if(mounted)setState(()=>_error=schoolErrorMessage(e));}
     finally{if(mounted)setState(()=>_busy=false);}
@@ -68,7 +73,8 @@ class _CorrectionRequestDialogState extends State<_CorrectionRequestDialog>{
   ));
 }
 class FinanceCorrectionsPage extends StatefulWidget{
-  const FinanceCorrectionsPage({super.key,required this.role});
+  const FinanceCorrectionsPage({super.key,required this.role,this.tenant});
+  final SchoolTenantScope? tenant;
   final String role;
   @override State<FinanceCorrectionsPage> createState()=>_FinanceCorrectionsPageState();
 }
@@ -78,40 +84,44 @@ class _FinanceCorrectionsPageState extends State<FinanceCorrectionsPage>{
   final _rows=<Map<String,dynamic>>[];
   String _cursor='',_error='',_query='';
   bool _busy=false,_loaded=false;
-  bool get _same=>mounted&&_uid!=null&&FirebaseAuth.instance.currentUser?.uid==_uid;
+  bool get _same=>mounted&&_uid!=null&&FirebaseAuth.instance.currentUser?.uid==_uid&&(widget.tenant==null||widget.role=='owner'&&widget.tenant!.uid==_uid&&SchoolTenantScope.financeEnabled&&SchoolTenantScope.financeAuditEnabled);
   @override void initState(){super.initState();_load(reset:true);}
   Future<void> _load({bool reset=false})async{
     if(_busy||!_same)return;
     setState((){_busy=true;_error='';});
     try{
-      final data=await _client.request('financeCorrectionList',{'cursor':reset?'':_cursor});
+      final data=await _client.request('financeCorrectionList',{'cursor':reset?'':_cursor},widget.tenant?.schoolId);
       if(!_same)return;
       final rows=(data['rows'] as List).map((r)=>Map<String,dynamic>.from(r as Map)).toList();
       setState((){
         if(reset)_rows.clear();
         _rows.addAll(rows);_cursor=(data['cursor']??'').toString();_loaded=true;
       });
-    }catch(e){if(_same)setState(()=>_error=schoolErrorMessage(e));}
+    }catch(e){if(_same)setState((){if(widget.tenant!=null){_rows.clear();_cursor='';_loaded=false;}_error=schoolErrorMessage(e);});}
     finally{if(mounted)setState(()=>_busy=false);}
   }
   Future<void> _review(Map<String,dynamic> r,bool approve)async{
     if(_busy||!_same||widget.role!='owner')return;
     final result=await showDialog<String>(context:context,barrierDismissible:false,
-      builder:(_)=>_CorrectionReviewDialog(row:r,approve:approve));
+      builder:(_)=>_CorrectionReviewDialog(row:r,approve:approve,tenant:widget.tenant));
     if(result!=null&&_same)await _load(reset:true);
   }
   Future<void> _print(Map<String,dynamic> r)async{
     if(_busy||!_same||r['status']!='approved')return;
     setState(()=>_busy=true);
     try{
+      final tenant=widget.tenant;
+      RegisteredPrintIdentity? branding;Uint8List? logo;
+      if(tenant!=null){final verified=await SchoolTenantScope.verifyOwner(schoolId:tenant.schoolId);if(verified.uid!=_uid)throw StateError('School session changed.');branding=RegisteredPrintIdentity.fromData(await verified.registeredIdentity());final storage=AdmissionStorage(tenant:verified);try{logo=await storage.downloadSchoolLogoIfPresent();}finally{storage.close();}}
       final bytes=await FinanceReportPdf.build(FinancePrintData(
         title:'Financial correction receipt',subtitle:'Correction reference: '+r['id'].toString(),
         intro:'Approved correction. The original transaction remains in the school ledger. This receipt records the compensating entry, not a new payment instruction.',
         metrics:[('Party',(r['displayName']??'').toString()),('Cash reversal amount',financeMoney((r['amountMinor'] as num).toInt())),('Type',(r['kind']??'').toString().replaceAll('_',' ')),('Method',(r['method']??'').toString())],
         headers:const ['Field','Recorded information'],
         rows:[for(final field in ['originalIds','correctionIds','allocatedMinor','advanceUsedMinor','advanceAddedMinor','requestedBy','requestedAt','reason','reviewedBy','reviewedAt','reviewNote'])[field,(r[field] is List?(r[field] as List).join('\n'):field.endsWith('Minor')&&r[field] is num?financeMoney((r[field] as num).toInt()):r[field]?.toString()??'')]],
-        note:'Confidential accounts record. Original and compensating entries must be retained for reconciliation. This document does not itself transfer funds.'));
-      if(_same)await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>SchoolPrintWizard(bytes:bytes,name:'Correction receipt - '+r['id'].toString())));
+        note:'Confidential accounts record. Original and compensating entries must be retained for reconciliation. This document does not itself transfer funds.'),branding:branding,registeredLogo:logo);
+      if(tenant!=null){final current=await SchoolTenantScope.verifyOwner(schoolId:tenant.schoolId);if(current.uid!=_uid)throw StateError('School session changed.');}
+    if(_same)await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>SchoolPrintWizard(bytes:bytes,name:'Correction receipt - '+r['id'].toString())));
     }catch(e){if(_same)setState(()=>_error=schoolErrorMessage(e));}
     finally{if(mounted)setState(()=>_busy=false);}
   }
@@ -149,7 +159,8 @@ class _FinanceCorrectionsPageState extends State<FinanceCorrectionsPage>{
   }
 }
 class _CorrectionReviewDialog extends StatefulWidget{
-  const _CorrectionReviewDialog({required this.row,required this.approve});
+  const _CorrectionReviewDialog({required this.row,required this.approve,this.tenant});
+  final SchoolTenantScope? tenant;
   final Map<String,dynamic> row;
   final bool approve;
   @override State<_CorrectionReviewDialog> createState()=>_CorrectionReviewDialogState();
@@ -164,7 +175,7 @@ class _CorrectionReviewDialogState extends State<_CorrectionReviewDialog>{
     setState((){_busy=true;_error=null;});
     final uid=FirebaseAuth.instance.currentUser?.uid;
     try{
-      await SchoolAdminClient().request('financeCorrectionReview',{'id':widget.row['id'],'decision':widget.approve?'approve':'reject','note':_note.text.trim(),'confirmed':_confirmed});
+      await SchoolAdminClient().request('financeCorrectionReview',{'id':widget.row['id'],'decision':widget.approve?'approve':'reject','note':_note.text.trim(),'confirmed':_confirmed},widget.tenant?.schoolId);
       if(mounted&&FirebaseAuth.instance.currentUser?.uid==uid){setState(()=>_busy=false);Navigator.pop(context,'saved');}
     }catch(e){if(mounted)setState(()=>_error=schoolErrorMessage(e));}
     finally{if(mounted)setState(()=>_busy=false);}

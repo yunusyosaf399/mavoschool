@@ -167,8 +167,8 @@ class _CashbookPageState extends State<CashbookPage> with WidgetsBindingObserver
             SizedBox(width:115,child:Text(v.$1,style:Theme.of(context).textTheme.bodySmall)),Expanded(child:Text(v.$2,softWrap:true)),
           ])),
         if(reversed)const Text('Reversed — original retained for audit. See the Corrections register.'),
-        if(widget.tenant==null&&!reversed&&!widget.salaryOnly&&canRequestFinanceCorrection(r))OutlinedButton.icon(onPressed:_printing||_cache.error!=null?null:()async{
-          final requested=await requestFinanceCorrection(context,r);
+        if((widget.tenant==null||SchoolTenantScope.financeAuditEnabled)&&!reversed&&!widget.salaryOnly&&canRequestFinanceCorrection(r))OutlinedButton.icon(onPressed:_printing||_cache.error!=null?null:()async{
+          final requested=await requestFinanceCorrection(context,r,tenant:widget.tenant);
           if(requested&&_same)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Correction requested. Review in Fees & Finance → Corrections.')));
         },icon:const Icon(Icons.undo),label:const Text('Request financial correction')),
         if(!reversed&&e.sourceType=='salary'&&(widget.tenant==null||SchoolTenantScope.salaryEnabled))OutlinedButton.icon(onPressed:_printing||_cache.error!=null?null:()=>_print([],payment:r),icon:const Icon(Icons.picture_as_pdf_outlined),label:const Text('Salary slip · two copies')),

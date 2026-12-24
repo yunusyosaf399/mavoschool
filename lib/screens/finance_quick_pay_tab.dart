@@ -53,11 +53,11 @@ class _FinanceQuickPayTabState extends State<FinanceQuickPayTab>{
       Text('Advance balance at original payment: '+financeMoney(amount('advanceBalanceMinor'))),
       if(r['reversed']==true)const Text('Reversed receipt — use the approved correction record instead of printing this original as valid.'),
     ])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('Close')),if(r['reversed']!=true)...[
-      if(widget.repository.tenant==null)TextButton(onPressed:()=>Navigator.pop(ctx,'correct'),child:const Text('Request correction')),
+      if(widget.repository.tenant==null||SchoolTenantScope.financeAuditEnabled)TextButton(onPressed:()=>Navigator.pop(ctx,'correct'),child:const Text('Request correction')),
       FilledButton.icon(onPressed:()=>Navigator.pop(ctx,'print'),icon:const Icon(Icons.print_outlined),label:const Text('Print / PDF'))]]));
     if(action==null||!mounted||_printing)return;
     if(action=='correct'){
-      final ok=await requestQuickPayCorrection(context,r);
+      final ok=await requestQuickPayCorrection(context,r,tenant:widget.repository.tenant);
       if(ok&&mounted)financeSnack(context,'Correction requested. Review in Fees & Finance → Corrections.');
       return;
     }

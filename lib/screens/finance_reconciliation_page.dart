@@ -5,6 +5,10 @@ import '../data/finance_document_reports.dart';
 import '../data/school_admin_client.dart';
 import '../data/school_errors.dart';
 import 'school_print_wizard.dart';
+import '../data/school_tenant_scope.dart';
+import '../data/school_print_identity.dart';
+import '../data/admission_storage.dart';
+import 'dart:typed_data';
 
 const reconciliationLabels={'cash':'Cash in hand','bank':'Bank (combined)','easypaisa':'Easypaisa','jazzcash':'JazzCash','other':'Other payment methods'};
 int reconciliationMinor(String input,{bool allowNegative=false}){
@@ -19,7 +23,8 @@ int _amount(Map<String,dynamic> r,String key)=>(r[key] as num).toInt();
 String _money(Map<String,dynamic> r,String key)=>financeMoney(_amount(r,key));
 
 class FinanceReconciliationPage extends StatefulWidget{
-  const FinanceReconciliationPage({super.key,required this.role});
+  const FinanceReconciliationPage({super.key,required this.role,this.tenant});
+  final SchoolTenantScope? tenant;
   final String role;
   @override State<FinanceReconciliationPage> createState()=>_FinanceReconciliationPageState();
 }
@@ -33,19 +38,19 @@ class _FinanceReconciliationPageState extends State<FinanceReconciliationPage>{
   final _matches=<String,Map<String,dynamic>>{};
   final _actual=TextEditingController(),_evidence=TextEditingController(),_note=TextEditingController();
   String? _operation;
-  bool get _same=>mounted&&_uid!=null&&FirebaseAuth.instance.currentUser?.uid==_uid;
+  bool get _same=>mounted&&_uid!=null&&FirebaseAuth.instance.currentUser?.uid==_uid&&(widget.tenant==null||widget.role=='owner'&&widget.tenant!.uid==_uid&&SchoolTenantScope.financeEnabled&&SchoolTenantScope.financeAuditEnabled);
   bool get _owner=>widget.role=='owner';
   @override void initState(){super.initState();_reload();}
   @override void dispose(){_actual.dispose();_evidence.dispose();_note.dispose();super.dispose();}
   Future<Map<String,dynamic>> _request(String action,[Map<String,dynamic> data=const {}])=>
-    _client.request('financeReconciliation'+action,{'channel':_channel,...data});
+    _client.request('financeReconciliation'+action,{'channel':_channel,...data},widget.tenant?.schoolId);
   void _clearPreview(){
     _preview=null;_matches.clear();_actual.clear();_evidence.clear();_note.clear();_operation=null;
   }
   Future<void> _run(Future<void> Function() action)async{
     if(_busy||!_same)return;
     setState((){_busy=true;_error='';});
-    try{await action();}catch(e){if(_same)setState(()=>_error=schoolErrorMessage(e));}
+    try{await action();}catch(e){if(_same)setState((){_error=schoolErrorMessage(e);});}
     finally{if(mounted)setState(()=>_busy=false);}
   }
   Future<void> _readAccount()async{
@@ -157,14 +162,18 @@ class _FinanceReconciliationPageState extends State<FinanceReconciliationPage>{
   }
   Future<void> _print(Map<String,dynamic> closing)=>_run(()async{
     final matched={for(final m in _rows(closing['matches']))m['id']:m};
-    final bytes=await FinanceReportPdf.build(FinancePrintData(
+    final tenant=widget.tenant;
+      RegisteredPrintIdentity? branding;Uint8List? logo;
+      if(tenant!=null){final verified=await SchoolTenantScope.verifyOwner(schoolId:tenant.schoolId);if(verified.uid!=_uid)throw StateError('School session changed.');branding=RegisteredPrintIdentity.fromData(await verified.registeredIdentity());final storage=AdmissionStorage(tenant:verified);try{logo=await storage.downloadSchoolLogoIfPresent();}finally{storage.close();}}
+      final bytes=await FinanceReportPdf.build(FinancePrintData(
       title:'Financial reconciliation statement',subtitle:reconciliationLabels[closing['channel']]!+' · '+closing['from'].toString()+' to '+closing['through'].toString(),
       intro:'Confidential account closing. Book balance is carried forward; discrepancies remain visible until investigated and corrected.',
       metrics:[for(final field in [('Opening','openingMinor'),('Credits','creditMinor'),('Debits','debitMinor'),('Expected closing','expectedMinor'),('Verified actual','actualMinor'),('Difference','differenceMinor')])(field.$1,_money(closing,field.$2))],
       headers:const ['Payment group','Party','Direction','Amount','Statement date / reference'],
       rows:[for(final r in _rows(closing['payments']))[r['reference'].toString(),r['displayName'].toString(),r['direction'].toString(),_money(r,'amountMinor'),
         matched[r['id']]==null?'—':matched[r['id']]!['date'].toString()+' / '+matched[r['id']]!['reference'].toString()]],
-      note:'Status: '+closing['status'].toString()+' | Evidence: '+closing['evidence'].toString()+' | Review note: '+closing['note'].toString()+' | Closed by: '+closing['closedBy'].toString()+' | Recorded: '+(closing['closedAt']??'').toString()+'\nPrepared by: __________________     Verified by: __________________     School stamp: __________________'));
+      note:'Status: '+closing['status'].toString()+' | Evidence: '+closing['evidence'].toString()+' | Review note: '+closing['note'].toString()+' | Closed by: '+closing['closedBy'].toString()+' | Recorded: '+(closing['closedAt']??'').toString()+'\nPrepared by: __________________     Verified by: __________________     School stamp: __________________'),branding:branding,registeredLogo:logo);
+    if(tenant!=null){final current=await SchoolTenantScope.verifyOwner(schoolId:tenant.schoolId);if(current.uid!=_uid)throw StateError('School session changed.');}
     if(_same)await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>SchoolPrintWizard(bytes:bytes,name:'Reconciliation - '+closing['through'].toString())));
   });
   Widget _metric(String label,String value)=>SizedBox(width:158,child:Card(child:Padding(padding:const EdgeInsets.all(10),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
