@@ -1,5 +1,6 @@
 import '../data/school_repository.dart';
 import '../data/school_tenant_scope.dart';
+import '../data/school_print_identity.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'student_avatar.dart';
 import 'school_print_wizard.dart';
@@ -204,8 +205,9 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> with Single
     );
   }
 
+  bool get _invoicesAvailable=>widget.tenant==null||widget.role=='owner'&&SchoolTenantScope.financeEnabled;
   Future<void> _generateInvoices(List<StudentDocumentFolder> folders) async {
-    if(widget.tenant!=null)return;
+    if(!_invoicesAvailable)return;
     if (_busy || !canManageStudentDocuments(widget.role)) return;
     final students = folders.where((f) => f.status != 'draft').toList();
     if (students.isEmpty) {
@@ -217,11 +219,11 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> with Single
       _invoiceStage = 'Loading fee records for ' + students.length.toString() + ' students…';
     });
     try {
-      final repo = StudentInvoiceRepository();
+      final repo = StudentInvoiceRepository(tenant:widget.tenant);
       final ids = students.map((f) => f.id).toSet();
-      final bills = await repo.loadBills(ids);
+      var bills = await repo.loadBills(ids);
       if (!mounted) return;
-      final now = DateTime.now();
+      final now = widget.tenant==null?DateTime.now():DateTime.now().toUtc().add(const Duration(hours:5));
       final categories = <String>{
         ...financeOneTimeCategories,
         for (final entries in bills.values)
@@ -233,9 +235,11 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> with Single
       final options = await showDialog<_InvoiceOptions>(
         context: context,
         builder: (_) => _InvoiceOptionsDialog(
-          categories: categories, count: students.length, through: now),
+          categories: categories, count: students.length, through: now,materialsAvailable:widget.tenant==null),
       );
       if (!mounted || options == null) return;
+      RegisteredPrintIdentity? branding;Uint8List? logo;
+      if(widget.tenant!=null){final verified=await SchoolTenantScope.verifyOwner(schoolId:widget.tenant!.schoolId);if(verified.uid!=widget.tenant!.uid)throw StateError('School session changed.');branding=RegisteredPrintIdentity.fromData(await verified.registeredIdentity());final storage=AdmissionStorage(tenant:verified);try{logo=await storage.downloadSchoolLogoIfPresent();}finally{storage.close();}bills=await repo.loadBills(ids);repo.checkSession();}
       if (options.material) _invoiceProgress('Loading outstanding material charges…');
       final material = options.material
           ? await repo.loadMaterialDues(ids) : <String, int>{};
@@ -259,11 +263,14 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> with Single
         throw StateError('Cannot generate a complete invoice set. Correct these fee records:\n' + invalid.join('\n'));
       }
       _invoiceProgress('Generating PDF for ' + students.length.toString() + ' students…');
-      final pdf = await StudentPrintDocuments.invoices(students, invoices, now);
+      final pdf = await StudentPrintDocuments.invoices(students, invoices, now,branding:branding,registeredLogo:logo);
       if (!mounted) return;
       final name = students.length == 1
           ? 'Fee-invoice-' + students.first.registrationNo + '-' + financeMonth(now)
           : 'All-student-invoices-' + financeMonth(now);
+      repo.checkSession();
+      if(widget.tenant!=null){final verified=await SchoolTenantScope.verifyOwner(schoolId:widget.tenant!.schoolId);if(verified.uid!=widget.tenant!.uid)throw StateError('School session changed.');}
+      if(!mounted)return;
       _invoiceProgress('Opening PDF preview…');
       await _openGenerated(pdf, name);
     } catch (error, stack) {
@@ -418,7 +425,7 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> with Single
                   label: const Text('Upload document'),
                 ),
                 FilledButton.tonalIcon(
-                  onPressed: widget.tenant!=null || _busy || folder.status == 'draft' ? null : () => _generateInvoices([folder]),
+                  onPressed: !_invoicesAvailable || _busy || folder.status == 'draft' ? null : () => _generateInvoices([folder]),
                   icon: const Icon(Icons.receipt_long_outlined),
                   label: const Text('Invoice'),
                 ),
@@ -533,7 +540,7 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> with Single
                           message:widget.studentId.isEmpty?'Generate invoices for all active students, regardless of filters':'Generate invoice for this student',
                           child:FilledButton.icon(
                             key:const Key('documents_invoice_all'),
-                            onPressed:widget.tenant!=null||_busy||active.isEmpty?null:()=>_generateInvoices(active),
+                            onPressed:!_invoicesAvailable||_busy||active.isEmpty?null:()=>_generateInvoices(active),
                             icon:const Icon(Icons.receipt_long_outlined,size:18),
                             label:Text(widget.studentId.isEmpty?'Invoice all':'Print invoice',maxLines:1,overflow:TextOverflow.ellipsis),
                             style:FilledButton.styleFrom(minimumSize:const Size(0,36),visualDensity:VisualDensity.compact,padding:const EdgeInsets.symmetric(horizontal:8),textStyle:const TextStyle(fontSize:12)),
@@ -553,7 +560,7 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> with Single
                       ]),
                       if (admitted.length > active.length)
                         Align(alignment: Alignment.centerRight, child: TextButton(
-                          onPressed: widget.tenant!=null||_busy ? null : () => _generateInvoices(admitted),
+                          onPressed: !_invoicesAvailable||_busy ? null : () => _generateInvoices(admitted),
                           child: Text(widget.studentId.isEmpty?'Invoice all including archived':'Invoice archived student'),
                         )),
                       SwitchListTile(
@@ -685,7 +692,8 @@ class _InvoiceOptions {
 }
 
 class _InvoiceOptionsDialog extends StatefulWidget {
-  const _InvoiceOptionsDialog({required this.categories, required this.count, required this.through});
+  const _InvoiceOptionsDialog({required this.categories, required this.count, required this.through,this.materialsAvailable=true});
+  final bool materialsAvailable;
   final List<String> categories;
   final int count;
   final DateTime through;
@@ -734,7 +742,8 @@ class _InvoiceOptionsDialogState extends State<_InvoiceOptionsDialog> {
                   contentPadding: EdgeInsets.zero,
                   value: material,
                   title: const Text('Unpaid stationery, books and materials'),
-                  onChanged: (v) => setState(() => material = v ?? false),
+                  subtitle:widget.materialsAvailable?null:const Text('Inventory accounting is not connected yet.'),
+                  onChanged: widget.materialsAvailable?(v) => setState(() => material = v ?? false):null,
                 ),
               ]),
               Column(children: [

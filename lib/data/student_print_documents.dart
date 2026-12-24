@@ -166,21 +166,20 @@ class StudentPrintDocuments {
     ],
   );
 
-  static pw.Widget _compactHeader(pw.MemoryImage logo, String title) =>
+  static pw.Widget _compactHeader(pw.MemoryImage? logo, String title,RegisteredPrintIdentity? branding) =>
       pw.Row(children: [
-        pw.Image(logo, width: 24, height: 24),
-        pw.SizedBox(width: 5),
+        if(logo!=null)...[pw.Image(logo, width: 24, height: 24,fit:pw.BoxFit.contain),pw.SizedBox(width: 5)],
         pw.Expanded(child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start,
           children: [
-            pw.FittedBox(fit: pw.BoxFit.scaleDown,child:_small(SchoolPrintIdentity.name,size:10,bold:true)),
+            pw.FittedBox(fit: pw.BoxFit.scaleDown,child:_small(branding?.name??SchoolPrintIdentity.name,size:10,bold:true)),
             _small(title,size:7.5,bold:true,color:_muted),
-            _small(SchoolPrintIdentity.address,size:6.5,color:_muted),
+            _small(branding?.address??SchoolPrintIdentity.address,size:6.5,color:_muted),
           ])),
       ]);
 
-  static pw.Widget _invoiceContacts()=>pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
-    pw.FittedBox(fit:pw.BoxFit.scaleDown,child:_small(SchoolPrintIdentity.phones,size:7,color:_muted)),
-    pw.FittedBox(fit:pw.BoxFit.scaleDown,child:_small(SchoolPrintIdentity.email,size:7,color:_muted)),
+  static pw.Widget _invoiceContacts(RegisteredPrintIdentity? branding)=>pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[
+    pw.FittedBox(fit:pw.BoxFit.scaleDown,child:_small(branding?.phones??SchoolPrintIdentity.phones,size:7,color:_muted)),
+    pw.FittedBox(fit:pw.BoxFit.scaleDown,child:_small(branding?.email??SchoolPrintIdentity.email,size:7,color:_muted)),
   ]);
 
   static pw.Widget _compactIdentity(StudentDocumentFolder s) => pw.Column(
@@ -224,8 +223,8 @@ class StudentPrintDocuments {
   }
 
   // Fit the slip to its actual content; keep the A4 half-page slots for cutting.
-  static pw.Widget _invoiceSlip(pw.MemoryImage logo, StudentDocumentFolder student,
-      StudentFeeInvoice invoice, InvoicePrintPart part, DateTime issued) {
+  static pw.Widget _invoiceSlip(pw.MemoryImage? logo, StudentDocumentFolder student,
+      StudentFeeInvoice invoice, InvoicePrintPart part, DateTime issued,RegisteredPrintIdentity? branding) {
     final reference = student.registrationNo + '-' + invoice.throughMonth;
     final pageLabel = 'Part ' + part.number.toString() + '/' + part.count.toString();
     return pw.Container(
@@ -241,8 +240,8 @@ class StudentPrintDocuments {
         pw.Expanded(flex: 7, child: pw.Column(
           mainAxisSize: pw.MainAxisSize.min,
           crossAxisAlignment: pw.CrossAxisAlignment.stretch, children: [
-            _compactHeader(logo, 'FEE INVOICE / STUDENT COPY'),
-            _invoiceContacts(),
+            _compactHeader(logo, 'FEE INVOICE / STUDENT COPY',branding),
+            _invoiceContacts(branding),
             pw.SizedBox(height: 4),
             pw.Container(color: _pale, padding: const pw.EdgeInsets.all(4),
               child: pw.Row(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
@@ -287,8 +286,8 @@ class StudentPrintDocuments {
         pw.SizedBox(width: 12),
         pw.Expanded(flex: 3, child: pw.Column(mainAxisSize: pw.MainAxisSize.min,
           crossAxisAlignment: pw.CrossAxisAlignment.stretch, children: [
-            _compactHeader(logo, 'OFFICE COPY'),
-            _invoiceContacts(),
+            _compactHeader(logo, 'OFFICE COPY',branding),
+            _invoiceContacts(branding),
             pw.SizedBox(height: 6),
             _compactIdentity(student),
             pw.SizedBox(height: 4),
@@ -315,32 +314,32 @@ class StudentPrintDocuments {
   }
 
   static Future<Uint8List> invoices(List<StudentDocumentFolder> students,
-      Map<String, StudentFeeInvoice> invoices, DateTime issued) async {
+      Map<String, StudentFeeInvoice> invoices, DateTime issued,{RegisteredPrintIdentity? branding,Uint8List? registeredLogo}) async {
     // Bundle assets on the UI isolate; render and compress PDFs off it.
     final fonts = await _fontData();
-    final logoData = await _assetBytes('assets/icon/app_icon.png');
+    final logoData = branding==null?await _assetBytes('assets/icon/app_icon.png'):registeredLogo;
     final printStudents = [for (final s in students) StudentDocumentFolder(
       id: s.id, name: s.name, registrationNo: s.registrationNo,
       classLabel: s.classLabel, rollNo: s.rollNo, guardianName: s.guardianName,
       dateOfBirth: s.dateOfBirth, campus: s.campus,
     )];
     return compute(_renderInvoices, (students: printStudents, invoices: invoices,
-      issued: issued, fonts: fonts, logoData: logoData), debugLabel: 'school-invoices');
+      issued: issued, fonts: fonts, logoData: logoData,branding:branding), debugLabel: 'school-invoices');
   }
 
   static Future<Uint8List> _renderInvoices(({
     List<StudentDocumentFolder> students, Map<String, StudentFeeInvoice> invoices,
-    DateTime issued, _PrintFonts fonts, Uint8List logoData,
+    DateTime issued, _PrintFonts fonts, Uint8List? logoData,RegisteredPrintIdentity? branding,
   }) input) async {
     final students = input.students;
     final invoices = input.invoices;
     final issued = input.issued;
-    final logo = pw.MemoryImage(input.logoData);
+    final logo = input.logoData==null?null:pw.MemoryImage(input.logoData!);
     final doc = _documentWithFonts(input.fonts);
     final slips = <pw.Widget>[
       for (final student in students)
         for (final part in planInvoicePrintParts(invoices[student.id]!))
-          _invoiceSlip(logo, student, invoices[student.id]!, part, issued),
+          _invoiceSlip(logo, student, invoices[student.id]!, part, issued,input.branding),
     ];
     const margin = 18.0;
     const gap = 10.0;

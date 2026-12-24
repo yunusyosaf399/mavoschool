@@ -1,3 +1,4 @@
+import 'package:suffah_high_school/data/school_print_identity.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:suffah_high_school/data/finance_models.dart';
 import 'package:suffah_high_school/data/student_invoice_repository.dart';
@@ -184,6 +185,9 @@ void main() {
       {for (final student in students) student.id: invoice}, date);
     expect(bytes.take(4), [37, 80, 68, 70]); // %PDF
     expect(RegExp(r'/Type\s*/Page\b').allMatches(String.fromCharCodes(bytes)).length,1);
+    final registered=await StudentPrintDocuments.invoices(students,{for(final student in students)student.id:invoice},date,branding:const RegisteredPrintIdentity(name:'Registered School',address:'School Street'));
+    expect(registered.take(4),[37,80,68,70]);
+    expect(RegExp(r'/Type\s*/Page\b').allMatches(String.fromCharCodes(registered)).length,1);
   });
 
   test('student ID and certificate also use bundled Unicode fonts', () async {

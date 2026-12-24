@@ -1,6 +1,8 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import 'finance_models.dart';
+import 'school_tenant_scope.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 
 /// First month of the inclusive rolling 12-month invoice period.
 String invoicePeriodStart(String throughMonth) => financeMonth(DateTime(
@@ -147,21 +149,24 @@ List<InvoicePrintPart> planInvoicePrintParts(StudentFeeInvoice invoice) {
 }
 
 class StudentInvoiceRepository {
-  StudentInvoiceRepository({FirebaseFirestore? firestore})
+  StudentInvoiceRepository({FirebaseFirestore? firestore,this.tenant})
       : _db = firestore ?? FirebaseFirestore.instance;
   final FirebaseFirestore _db;
+  final SchoolTenantScope? tenant;
+  void checkSession(){if(tenant!=null&&(!SchoolTenantScope.financeEnabled||FirebaseAuth.instance.currentUser?.uid!=tenant!.uid))throw StateError('School invoice access unavailable.');}
 
   // Query only requested students, in bounded groups and pages.
   // No date cutoff: retain every historical unpaid balance.
   Stream<QueryDocumentSnapshot<Map<String, dynamic>>> _studentRecords(
     String collection, String field, Set<String> studentIds,
   ) async* {
+    checkSession();var reads=0;
     final ids = studentIds.toList()..sort();
     const groupSize = 20;
     const pageSize = 250;
     for (var offset = 0; offset < ids.length; offset += groupSize) {
       final group = ids.skip(offset).take(groupSize).toList();
-      final collectionRef = _db.collection(collection);
+      final collectionRef = tenant?.collection(collection)??_db.collection(collection);
       final base = (group.length == 1
           ? collectionRef.where(field, isEqualTo: group.first)
           : collectionRef.where(field, whereIn: group))
@@ -171,6 +176,8 @@ class StudentInvoiceRepository {
         final query = last == null ? base : base.startAfterDocument(last);
         final snapshot = await query.get(const GetOptions(source: Source.server))
             .timeout(const Duration(seconds: 60));
+        checkSession();
+        if(tenant!=null&&(snapshot.metadata.isFromCache||snapshot.metadata.hasPendingWrites||(reads+=snapshot.docs.length)>50000))throw StateError('Invoice records could not be verified or exceed the safe read limit. Select fewer students.');
         for (final doc in snapshot.docs) {
           yield doc;
         }
@@ -184,6 +191,7 @@ class StudentInvoiceRepository {
     final result = <String, List<FinanceBill>>{};
     await for (final doc in _studentRecords('finance_fee_bills', 'studentId', studentIds)) {
       try {
+        if(tenant!=null){final d=doc.data(),amount=doc.data()['amountMinor'],paid=doc.data()['paidMinor'];if(d['billId']!=doc.id||!studentIds.contains(d['studentId'])||d['currency']!='PKR'||amount is! int||paid is! int||paid<0||amount<paid||!['tuition','transport','one_time'].contains(d['category'])||d['status']!=(paid==amount?'paid':paid==0?'unpaid':'partial'))throw StateError('Inconsistent fee record');}
         final bill = FinanceBill.fromSnapshot(doc);
         if (studentIds.contains(bill.studentId)) {
           (result[bill.studentId] ??= []).add(bill);
@@ -196,6 +204,7 @@ class StudentInvoiceRepository {
   }
 
   Future<Map<String, int>> loadMaterialDues(Set<String> studentIds) async {
+    if(tenant!=null)throw StateError('Material accounting is not connected yet.');
     final result = <String, int>{};
     await for (final doc in _studentRecords('inventory_sales', 'customerId', studentIds)) {
       final data = doc.data();
