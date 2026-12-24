@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+import 'dart:convert';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart' show compute;
@@ -180,6 +181,17 @@ class FinanceDocumentRepository{
     if(tenant!=null&&(reversal.metadata.isFromCache||reversal.metadata.hasPendingWrites))throw StateError('Receipt status could not be verified.');
     if(reversal.exists)throw StateError('This salary receipt was reversed. Print its financial correction receipt instead.');
     if(!payments.any((p)=>p.entry.id==first.entry.id))throw StateError('Salary receipt is incomplete.');
+    if(tenant!=null){
+      if(group.isEmpty)throw StateError('Unverified salary receipt group.');
+      final head=await _salaryCollection('finance_ledger').doc(group).get(_server);check();
+      if(!head.exists||head.metadata.isFromCache||head.metadata.hasPendingWrites)throw StateError('Salary receipt header unavailable.');
+      final raw=head.data()?['salaryRequest'];if(raw is! String)throw StateError('Salary allocation unavailable.');
+      final request=jsonDecode(raw) as Map;final expected=request['expected'];
+      if(request['staffId']!=first.staffId||request['paymentId']!=group||expected is! List||expected.length!=payments.length||request['amountMinor']!=payments.fold<int>(0,(n,p)=>n+p.entry.amountMinor))throw StateError('Incomplete salary receipt.');
+      for(var i=0;i<expected.length;i++){final row=expected[i] as Map;final entryId=i==0?group:group+'_'+i.toString();if(!payments.any((p)=>p.entry.id==entryId&&p.entry.sourceId==row['billId']&&p.entry.amountMinor==row['amountMinor']&&p.entry.method==request['method']))throw StateError('Salary allocation does not match the saved payment.');}
+      final reversals=await Future.wait(payments.map((p)=>_salaryCollection('finance_reversal_links').doc(p.entry.id).get(_server)));check();
+      if(reversals.any((d)=>d.exists||d.metadata.isFromCache||d.metadata.hasPendingWrites))throw StateError('Salary receipt is reversed or could not be verified.');
+    }
     payments.sort((a,b)=>a.billMonth.compareTo(b.billMonth));
     final bills=(await analyticsDocuments(_salaryCollection('finance_salary_bills').where('staffId',isEqualTo:first.staffId),limit:2000,checkAccount:check)).map(FinanceBill.fromSnapshot).toList();
     check();

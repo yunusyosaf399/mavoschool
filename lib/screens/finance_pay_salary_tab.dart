@@ -119,6 +119,7 @@ class _FinancePaySalaryTabState extends State<FinancePaySalaryTab> {
     final logo=verified==null?null:await (()async{final storage=AdmissionStorage(tenant:verified);try{return await storage.downloadSchoolLogoIfPresent();}finally{storage.close();}})();
     final data=await FinanceDocumentRepository(tenant:tenant).employeeReceipt(id);
     final bytes=await FinanceReportPdf.salaryBatch([data],authorization:auth,branding:branding,registeredLogo:logo);
+    if(tenant!=null){final current=await SchoolTenantScope.verifyOwner(schoolId:tenant.schoolId);if(current.uid!=account)throw StateError('School session changed.');}
     if(!mounted||FirebaseAuth.instance.currentUser?.uid!=account||(tenant==null&&!auth.isEmpty&&!AuthorizationStorage.canApply))return;
     await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>SchoolPrintWizard(bytes:bytes,name:'Salary slip - '+id)));
   }
@@ -151,7 +152,7 @@ class _FinancePaySalaryTabState extends State<FinancePaySalaryTab> {
         content:const Text('Print office and staff copies side by side now? To print two employees on one sheet, use Salary payment slips in Documents Center.'),
         actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Later')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Print slip'))]));
       if(print==true&&mounted){
-        try{await _printReceipt(receipt);}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Payment saved. Reprint from Cashbook. '+schoolErrorMessage(e))));}
+        try{await _printReceipt(receipt);}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Payment saved. Reprint from salary payment history. '+schoolErrorMessage(e))));}
       }
     }catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(schoolErrorMessage(e))));}
     finally{if(mounted)setState(()=>_working=false);}
@@ -206,7 +207,7 @@ class _FinancePaySalaryTabState extends State<FinancePaySalaryTab> {
       final uid = FirebaseAuth.instance.currentUser?.uid;
       final account = uid == null
           ? 'signed out'
-          : uid == schoolOwnerUid
+          : uid == (widget.repository.tenant?.uid??schoolOwnerUid)
               ? 'registered owner'
               : 'account …${uid.substring(uid.length > 5 ? uid.length - 5 : 0)}';
       return 'Project: $projectId · $account';
@@ -216,7 +217,7 @@ class _FinancePaySalaryTabState extends State<FinancePaySalaryTab> {
   }
 
   Future<void> _probeSalaryDocument() async {
-    var billId = 'SAL-202611-EMP-2026-0001';
+    var billId = widget.repository.tenant==null?'SAL-202611-EMP-2026-0001':'';
     String? result;
     bool busy = false;
 

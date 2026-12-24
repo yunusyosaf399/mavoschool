@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:suffah_high_school/data/school_print_identity.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:suffah_high_school/data/cashbook_session_cache.dart';
 import 'package:suffah_high_school/data/finance_document_reports.dart';
@@ -74,6 +75,9 @@ void main(){
    const bill2=FinanceBill(id:'s2',amountMinor:30000,paidMinor:10000,month:'2026-12',category:'salary',title:'Salary',staffId:'EMP-2');
    final a=SalaryReceipt(payments:[debit],bills:[bill]);
    final b=SalaryReceipt(payments:[payment2],bills:[bill2]);
+   final registered=await FinanceReportPdf.salaryBatch([a,b],branding:const RegisteredPrintIdentity(name:'Registered School'));
+   expect(registered.take(4),[37,80,68,70]);
+   expect(RegExp(r'/Type\s*/Page\b').allMatches(String.fromCharCodes(registered)).length,1);
    final bytes=await FinanceReportPdf.salaryBatch([a,b]);
    expect(RegExp(r'/Type\s*/Page\b').allMatches(String.fromCharCodes(bytes)).length,1);
    final separate=await FinanceReportPdf.salaryBatch([a,b],twoPerPage:false);
