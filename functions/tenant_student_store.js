@@ -3,7 +3,7 @@ const {TenantAccessError}=require('./tenant_authorization');
 const {Timestamp,FieldPath}=require('firebase-admin/firestore');
 const fail=(status,message)=>{throw new TenantAccessError(message,status);};
 const safeId=id=>typeof id==='string'&&/^[A-Za-z0-9_.-]{1,250}$/.test(id)&&id!=='.'&&id!=='..';
-const roots=new Set(['students','classes','class_rosters','inventory_student_directory','parent_profiles','student_exit_clearances','student_discipline_cases','finance_fee_bills','finance_fee_adjustments','finance_recurring_scholarships','fee_concession_notices','finance_student_advances','finance_quick_payments','finance_ledger','inventory_sales','library_books','library_loans','library_borrowers','school_leaving_certificates','school_leaving_certificate_control']);
+const roots=new Set(['students','classes','class_rosters','inventory_student_directory','parent_profiles','student_exit_clearances','student_discipline_cases','finance_fee_bills','finance_fee_adjustments','finance_recurring_scholarships','fee_concession_notices','finance_student_advances','finance_quick_payments','finance_salary_bills','staff','finance_ledger','inventory_sales','library_books','library_loans','library_borrowers','school_leaving_certificates','school_leaving_certificate_control']);
 function pathParts(path,document){
  if(typeof path!=='string')fail(403,'Invalid tenant record path.');
  const parts=path.split('/');

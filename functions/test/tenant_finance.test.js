@@ -3,6 +3,7 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {academicAction}=require('../tenant_academic');
 const {financeAction}=require('../tenant_finance');
+const {salaryAction}=require('../tenant_salary');
 const {tenantQuickPay}=require('../tenant_quick_pay');
 const {tenantAdjustmentAction}=require('../tenant_fee_adjustments');
 const {authorizeClassworkMember}=require('../tenant_authorization');
@@ -128,4 +129,39 @@ test('Quick Pay deposits and reuses advance exactly once while retaining allocat
  await assert.rejects(pay({...apply,paymentId:'CCCCCCCCCCCCCCCCCCCC'}),{status:409});
  await assert.rejects(pay({...deposit,cashMinor:12001}),{status:409});
  assert(f.writes.every(p=>p.startsWith(f.root)));
+});
+
+test('salary setup is versioned and monthly bills snapshot rates without recording cash',async()=>{
+ const f=fixture(),sid='EMP-2026-0001',month=new Date(Date.now()+5*3600000).toISOString().slice(0,7);
+ f.seed('staff/'+sid,{fullName:'Teacher',active:true,roleType:'teacher'});
+ const act=(action,b={})=>salaryAction(f.scope,{action,...b});
+ const rate={staffId:sid,basicMinor:100000,allowanceMinor:20000,bonusMinor:5000,notes:'Monthly',expectedUpdatedAt:null};
+ await act('financeSetSalary',rate);
+ await assert.rejects(act('financeSetSalary',rate),{status:409});
+ const args={month,staffIds:[sid]};
+ assert.equal((await act('financeGenerateSalaries',args)).created,1);
+ await act('financeSetSalary',{...rate,basicMinor:200000,expectedUpdatedAt:version(f.get('finance_salary_rates/'+sid).updatedAt)});
+ assert.equal((await act('financeGenerateSalaries',args)).existing,1);
+ assert.equal(f.get('finance_salary_bills/SAL-'+month.replace('-','')+'-'+sid).amountMinor,125000);
+ assert(!f.writes.some(p=>p.includes('/finance_ledger/')));
+ f.m.set('schools/b/staff/foreign',{active:true,roleType:'teacher'});
+ await assert.rejects(act('financeGenerateSalaries',{month,staffIds:['foreign']}),{status:409});
+ assert(f.writes.every(p=>p.startsWith(f.root)));
+});
+test('oldest salary allocation is atomic and idempotent and rejects stale totals',async()=>{
+ const f=fixture(),sid='EMP-2026-0001';
+ f.seed('staff/'+sid,{fullName:'Teacher',active:false,roleType:'teacher'});
+ for(const [billId,month] of [['old','2025-01'],['new','2025-02']])f.seed('finance_salary_bills/'+billId,{billId,staffId:sid,staffName:'Teacher',category:'salary',currency:'PKR',month,amountMinor:10000,paidMinor:0,status:'unpaid'});
+ const act=(b)=>salaryAction(f.scope,{action:'payEmployeeSalary',staffId:sid,method:'Cash',...b});
+ const pay={paymentId:'AAAAAAAAAAAAAAAAAAAA',amountMinor:15000,expected:[{billId:'old',amountMinor:10000,paidMinor:0,totalMinor:10000},{billId:'new',amountMinor:5000,paidMinor:0,totalMinor:10000}]};
+ await assert.rejects(act({...pay,expected:[...pay.expected].reverse()}),{status:409});
+ assert.equal((await act(pay)).receiptId,pay.paymentId);await act(pay);
+ assert.equal(f.get('finance_salary_bills/old').status,'paid');
+ assert.equal(f.get('finance_salary_bills/new').paidMinor,5000);
+ assert.equal(f.get('finance_ledger/'+pay.paymentId).direction,'debit');
+ assert.equal(f.get('finance_ledger/'+pay.paymentId+'_1').amountMinor,5000);
+ assert.equal(f.writes.filter(p=>p.includes('/finance_ledger/')).length,2);
+ await assert.rejects(act({...pay,paymentId:'BBBBBBBBBBBBBBBBBBBB'}),{status:409});
+ await assert.rejects(act({...pay,amountMinor:15001}),{status:409});
+ await assert.rejects(directoryAction(f.scope,{action:'payEmployeeSalary'},()=>null),{status:403});
 });

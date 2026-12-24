@@ -19,7 +19,12 @@ const {authorActions,authorAction}=require('./tenant_exam_authoring');
 const {financeActions,financeAction}=require('./tenant_finance');
 const {adjustmentActions,tenantAdjustmentAction}=require('./tenant_fee_adjustments');
 const {tenantQuickPay}=require('./tenant_quick_pay');
+const {salaryActions,salaryAction}=require('./tenant_salary');
 async function directoryAction(scope,body,stamp){
+ if(salaryActions.includes(body.action)){
+  if(process.env.TENANT_FINANCE_ENABLED!=='true'||process.env.TENANT_SALARY_ENABLED!=='true')throw new TenantAccessError('Salary management is not enabled yet',403);
+  return salaryAction(scope,body);
+ }
  if(body.action==='quickPay'){
   if(process.env.TENANT_FINANCE_ENABLED!=='true'||process.env.TENANT_QUICK_PAY_ENABLED!=='true')throw new TenantAccessError('Quick Pay is not enabled yet',403);
   return tenantQuickPay(scope,body);
