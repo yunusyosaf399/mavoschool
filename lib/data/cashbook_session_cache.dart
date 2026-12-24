@@ -6,6 +6,7 @@ import 'database_usage.dart';
 import 'finance_document_reports.dart';
 import 'school_admin_client.dart';
 import 'school_downloads.dart';
+import 'school_tenant_scope.dart';
 
 /// Immutable ledger entries are merged by document ID. Never double-count a
 /// payment when the initial scan and the incremental query overlap.
@@ -48,8 +49,11 @@ class CashbookCursor{
 /// Encrypted persistent checkpoint plus RAM reuse across cashbook and salary
 /// views. A fresh server delta must succeed before restored rows are exposed.
 class CashbookSessionCache extends ChangeNotifier{
-  CashbookSessionCache._();
+  CashbookSessionCache._([this.tenant]);
+  factory CashbookSessionCache.registered(SchoolTenantScope tenant)=>CashbookSessionCache._(tenant);
+  final SchoolTenantScope? tenant;
   static final instance=CashbookSessionCache._();
+  @override void dispose(){_generation++;_uid=null;rows=const [];recorders=const {};_authChanges?.cancel();super.dispose();}
   static const _server=GetOptions(source:Source.server);
   static const _limit=50000;
   String? _uid;
@@ -72,7 +76,7 @@ class CashbookSessionCache extends ChangeNotifier{
   DateTime? _lastPersisted;
   Future<void>? _pending;
   StreamSubscription<User?>? _authChanges;
-  bool belongsTo(String? uid)=>uid!=null&&uid==_uid&&FirebaseAuth.instance.currentUser?.uid==uid;
+  bool belongsTo(String? uid)=>uid!=null&&uid==_uid&&FirebaseAuth.instance.currentUser?.uid==uid&&(tenant==null||tenant!.uid==uid&&SchoolTenantScope.financeEnabled&&SchoolTenantScope.cashbookEnabled);
   String recorder(String uid)=>recorders[uid]??(uid.isEmpty?'Unknown account · Unknown role':'Name unavailable · Unknown role');
   void clear(){
     _generation++;_uid=null;loaded=false;syncing=false;error=null;lastChecked=null;_lastNameAttempt=null;_lastAttempt=null;
@@ -81,7 +85,7 @@ class CashbookSessionCache extends ChangeNotifier{
   }
   Future<void> open(String uid){
     _authChanges??=FirebaseAuth.instance.authStateChanges().listen((u){if(_uid!=null&&u?.uid!=_uid)clear();});
-    if(FirebaseAuth.instance.currentUser?.uid!=uid)return Future.value();
+    if(FirebaseAuth.instance.currentUser?.uid!=uid||tenant!=null&&(tenant!.uid!=uid||!SchoolTenantScope.financeEnabled||!SchoolTenantScope.cashbookEnabled))return Future.value();
     if(_uid!=uid){clear();_uid=uid;}
     if(loaded){
       DatabaseUsage.instance.record('Cashbook',cacheHits:1);
@@ -110,14 +114,15 @@ class CashbookSessionCache extends ChangeNotifier{
     void check(){if(!current())throw StateError('School session changed.');}
     _lastAttempt=DateTime.now();syncing=true;error=null;notifyListeners();
     try{
-      final ledger=FirebaseFirestore.instance.collection('finance_ledger');
+      if(tenant!=null){final verified=await SchoolTenantScope.verifyOwner(schoolId:tenant!.schoolId);check();if(verified.uid!=uid)throw StateError('School session changed.');}
+      final ledger=tenant?.collection('finance_ledger')??FirebaseFirestore.instance.collection('finance_ledger');
       final ordered=ledger.orderBy('createdAt').orderBy(FieldPath.documentId);
       var next=_cursor;
       var base=rows;
       var restored=false;
       final store=SchoolDownloads.instance;
       Map<String,String> restoredNames=const {};
-      if(!loaded&&!rebuild){
+      if(tenant==null&&!loaded&&!rebuild){
         final saved=await store.readCashbookCheckpoint(uid);
         check();
         if(saved!=null){
@@ -179,7 +184,7 @@ class CashbookSessionCache extends ChangeNotifier{
           for(var i=0;i<ids.length;i+=100){
             check();
             final batch=ids.skip(i).take(100).toList();
-            final result=await SchoolAdminClient().request('cashbookRecorders',{'entryIds':batch});
+            final result=await SchoolAdminClient().request('cashbookRecorders',{'entryIds':batch},tenant?.schoolId);
             check();
             final names=<String,String>{...recorders};
             for(final v in (result['rows'] as List).whereType<Map>()){
@@ -193,7 +198,7 @@ class CashbookSessionCache extends ChangeNotifier{
           }
         }catch(e){if(current()){debugPrint('Cashbook recorder labels unavailable');}}
       }
-      if(current()&&store.cashbookAccessVerified(uid)&&
+      if(tenant==null&&current()&&store.cashbookAccessVerified(uid)&&
           (rows.isEmpty||_cursor!=null&&rows.any((r)=>r.entry.id==_cursor!.id))&&
           (rebuild||delta.isNotEmpty||!identical(namesBefore,recorders)||_lastPersisted==null||
             DateTime.now().difference(_lastPersisted!)>=schoolDownloadCheckpointInterval)){
@@ -203,9 +208,9 @@ class CashbookSessionCache extends ChangeNotifier{
       }
     }catch(e){
       if(current()){
-        if(e is FirebaseException&&['permission-denied','unauthenticated'].contains(e.code)){
+        if(tenant!=null||e is FirebaseException&&['permission-denied','unauthenticated'].contains(e.code)){
           rows=const [];recorders=const {};loaded=false;_cursor=null;lastChecked=null;_lastPersisted=null;
-          unawaited(SchoolDownloads.instance.invalidateCashbookCheckpoint(uid));
+          if(tenant==null)unawaited(SchoolDownloads.instance.invalidateCashbookCheckpoint(uid));
         }
         error=e;
       }

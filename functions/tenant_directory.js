@@ -21,7 +21,12 @@ const {adjustmentActions,tenantAdjustmentAction}=require('./tenant_fee_adjustmen
 const {tenantQuickPay}=require('./tenant_quick_pay');
 const {salaryActions,salaryAction}=require('./tenant_salary');
 const {expenseActions,expenseAction}=require('./tenant_expenses');
+const {cashbookRecorders}=require('./tenant_cashbook');
 async function directoryAction(scope,body,stamp){
+ if(body.action==='cashbookRecorders'){
+  if(process.env.TENANT_FINANCE_ENABLED!=='true')throw new TenantAccessError('Finance is not enabled yet',403);
+  return cashbookRecorders(scope,body);
+ }
  if(expenseActions.includes(body.action)){
   if(process.env.TENANT_FINANCE_ENABLED!=='true'||process.env.TENANT_EXPENSES_ENABLED!=='true')throw new TenantAccessError('Expense management is not enabled yet',403);
   return expenseAction(scope,body);

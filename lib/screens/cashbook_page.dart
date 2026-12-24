@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../data/cashbook_session_cache.dart';
 import 'package:flutter/material.dart';
@@ -9,21 +10,25 @@ import 'school_print_wizard.dart';
 import 'finance_corrections_page.dart';
 import 'authorization_settings_page.dart';
 import '../data/authorization_storage.dart';
+import '../data/school_tenant_scope.dart';
+import '../data/school_print_identity.dart';
+import '../data/admission_storage.dart';
 
 class CashbookPage extends StatefulWidget{
-  const CashbookPage({super.key,required this.role,this.salaryOnly=false,this.embedded=false});
+  const CashbookPage({super.key,required this.role,this.salaryOnly=false,this.embedded=false,this.tenant});
+  final SchoolTenantScope? tenant;
   final String role;final bool salaryOnly,embedded;
   @override State<CashbookPage> createState()=>_CashbookPageState();
 }
 class _CashbookPageState extends State<CashbookPage> with WidgetsBindingObserver{
-  late final _repo=FinanceDocumentRepository();
+  late final _repo=FinanceDocumentRepository(tenant:widget.tenant);
   late final _uid=FirebaseAuth.instance.currentUser?.uid;
-  final _cache=CashbookSessionCache.instance;
+  late final _cache=widget.tenant==null?CashbookSessionCache.instance:CashbookSessionCache.registered(widget.tenant!);
   Timer? _timer;
   bool _foreground=true;
   String _query='',_error='';bool _printing=false;
   bool get _same=>mounted&&_uid!=null&&FirebaseAuth.instance.currentUser?.uid==_uid;
-  bool get _allowed=>['owner','principal'].contains(widget.role);
+  bool get _allowed=>widget.tenant==null?['owner','principal'].contains(widget.role):widget.role=='owner'&&widget.tenant!.uid==_uid&&SchoolTenantScope.financeEnabled&&SchoolTenantScope.cashbookEnabled&&(!widget.salaryOnly||SchoolTenantScope.salaryEnabled);
   @override void initState(){
     super.initState();
     if(!_allowed)return;
@@ -48,6 +53,7 @@ class _CashbookPageState extends State<CashbookPage> with WidgetsBindingObserver
   @override void dispose(){
     _timer?.cancel();
     _cache.removeListener(_changed);
+    if(widget.tenant!=null)_cache.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -57,12 +63,15 @@ class _CashbookPageState extends State<CashbookPage> with WidgetsBindingObserver
     if(_cache.belongsTo(_uid)){unawaited(_cache.sync(_uid!,rebuild:rebuild));}
     else{unawaited(_cache.open(_uid!));}
   }
+  Future<SchoolTenantScope?> _verifySchool()async{if(widget.tenant==null)return null;final verified=await SchoolTenantScope.verifyOwner(schoolId:widget.tenant!.schoolId);if(verified.uid!=_uid||!_same)throw StateError('School session changed.');return verified;}
+  Future<({RegisteredPrintIdentity? branding,Uint8List? logo})> _branding(SchoolTenantScope? verified)async{if(verified==null)return (branding:null,logo:null);final branding=RegisteredPrintIdentity.fromData(await verified.registeredIdentity());final storage=AdmissionStorage(tenant:verified);try{return (branding:branding,logo:await storage.downloadSchoolLogoIfPresent());}finally{storage.close();}}
   Future<void> _print(List<CashbookEntry> rows,{CashbookEntry? payment})async{
     if(_printing||!_same||!_cache.belongsTo(_uid)||_cache.error!=null)return;
     final query=_query;
     setState((){_printing=true;_error='';});
     try{
       if(payment==null&&rows.length>5000)throw StateError('Filter to at most 5,000 transactions per PDF.');
+      final verified=await _verifySchool();if(!mounted)return;
       bool two=true;
       AppliedAuthorization authorization=const AppliedAuthorization();
       if(payment!=null){
@@ -72,13 +81,15 @@ class _CashbookPageState extends State<CashbookPage> with WidgetsBindingObserver
           FilledButton(onPressed:()=>Navigator.pop(ctx,'two'),child:const Text('Compact A4 layout'))]));
         if(layout==null||!_same)return;
         two=layout=='two';
-        final selected=await chooseDocumentAuthorization(context,title:'Authorize salary slip');
+        final selected=await chooseDocumentAuthorization(context,title:'Authorize salary slip',tenant:verified);
         if(selected==null||!_same)return;
         authorization=selected;
       }
-      final bytes=payment==null?await FinanceReportPdf.build(cashbookPrint(rows,query,recorders:_cache.recorders)):
-        await FinanceReportPdf.salaryBatch([await _repo.employeeReceipt(payment.entry.id)],twoPerPage:two,authorization:authorization);
-      if(!authorization.isEmpty&&!AuthorizationStorage.canApply)return;
+      final identity=await _branding(verified);
+      final bytes=payment==null?await FinanceReportPdf.build(cashbookPrint(rows,query,recorders:_cache.recorders),branding:identity.branding,registeredLogo:identity.logo):
+        await FinanceReportPdf.salaryBatch([await _repo.employeeReceipt(payment.entry.id)],twoPerPage:two,authorization:authorization,branding:identity.branding,registeredLogo:identity.logo);
+      if(widget.tenant==null&&!authorization.isEmpty&&!AuthorizationStorage.canApply)return;
+      await _verifySchool();
       if(!_same)return;
       await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>SchoolPrintWizard(bytes:bytes,
         name:payment==null?'Cashbook and transaction ledger':'Salary slip - '+payment.entry.id)));
@@ -117,15 +128,18 @@ class _CashbookPageState extends State<CashbookPage> with WidgetsBindingObserver
     if(picked==null||!_same)return;
     setState(()=>_printing=true);
     try{
-      final authorization=await chooseDocumentAuthorization(context,title:'Authorize salary slips');
+      final verified=await _verifySchool();if(!mounted)return;
+      final authorization=await chooseDocumentAuthorization(context,title:'Authorize salary slips',tenant:verified);
       if(authorization==null||!_same)return;
       final receipts=<SalaryReceipt>[];
       for(final row in picked){
         if(!_same)return;
         receipts.add(await _repo.employeeReceipt(row.entry.id));
       }
-      final bytes=await FinanceReportPdf.salaryBatch(receipts,authorization:authorization);
-      if(!_same||(!authorization.isEmpty&&!AuthorizationStorage.canApply))return;
+      final identity=await _branding(verified);
+      final bytes=await FinanceReportPdf.salaryBatch(receipts,authorization:authorization,branding:identity.branding,registeredLogo:identity.logo);
+      await _verifySchool();
+      if(!_same||(widget.tenant==null&&!authorization.isEmpty&&!AuthorizationStorage.canApply))return;
       await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>SchoolPrintWizard(bytes:bytes,name:'Employee salary slips')));
     }catch(e){if(_same)setState(()=>_error=schoolErrorMessage(e));}
     finally{if(mounted)setState(()=>_printing=false);}
@@ -153,16 +167,16 @@ class _CashbookPageState extends State<CashbookPage> with WidgetsBindingObserver
             SizedBox(width:115,child:Text(v.$1,style:Theme.of(context).textTheme.bodySmall)),Expanded(child:Text(v.$2,softWrap:true)),
           ])),
         if(reversed)const Text('Reversed — original retained for audit. See the Corrections register.'),
-        if(!reversed&&!widget.salaryOnly&&canRequestFinanceCorrection(r))OutlinedButton.icon(onPressed:_printing||_cache.error!=null?null:()async{
+        if(widget.tenant==null&&!reversed&&!widget.salaryOnly&&canRequestFinanceCorrection(r))OutlinedButton.icon(onPressed:_printing||_cache.error!=null?null:()async{
           final requested=await requestFinanceCorrection(context,r);
           if(requested&&_same)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Correction requested. Review in Fees & Finance → Corrections.')));
         },icon:const Icon(Icons.undo),label:const Text('Request financial correction')),
-        if(!reversed&&e.sourceType=='salary')OutlinedButton.icon(onPressed:_printing||_cache.error!=null?null:()=>_print([],payment:r),icon:const Icon(Icons.picture_as_pdf_outlined),label:const Text('Salary slip · two copies')),
+        if(!reversed&&e.sourceType=='salary'&&(widget.tenant==null||SchoolTenantScope.salaryEnabled))OutlinedButton.icon(onPressed:_printing||_cache.error!=null?null:()=>_print([],payment:r),icon:const Icon(Icons.picture_as_pdf_outlined),label:const Text('Salary slip · two copies')),
       ]))],
     ));
   }
   @override Widget build(BuildContext context){
-    if(!['owner','principal'].contains(widget.role))return const Center(child:Text('Finance access required.'));
+    if(!_allowed)return const Center(child:Text('Finance access required.'));
     final c=Theme.of(context).colorScheme;
     final body=Builder(builder:(context){
       if(!_same)return const Center(child:Text('Sign in again.'));
@@ -178,7 +192,7 @@ class _CashbookPageState extends State<CashbookPage> with WidgetsBindingObserver
         Padding(padding:const EdgeInsets.fromLTRB(10,8,10,4),child:Row(children:[
           Expanded(child:TextField(onChanged:(v)=>setState(()=>_query=v),decoration:InputDecoration(isDense:true,contentPadding:EdgeInsets.symmetric(vertical:MediaQuery.sizeOf(context).width>=1100?8:14,horizontal:12),prefixIconConstraints:BoxConstraints(minWidth:40,minHeight:MediaQuery.sizeOf(context).width>=1100?36:48),prefixIcon:const Icon(Icons.search,size:20),hintText:'Name, type, Dec 2026, reference…'))),
           IconButton(onPressed:_printing||_cache.syncing?null:()=>_reload(),tooltip:'Check new transactions',icon:const Icon(Icons.refresh)),
-          PopupMenuButton<String>(tooltip:'Cashbook cache options',onSelected:(_)=>_reload(rebuild:true),itemBuilder:(_)=>[PopupMenuItem(value:'rebuild',enabled:!_printing&&!_cache.syncing,child:const Text('Rebuild local cache'))]),
+          PopupMenuButton<String>(tooltip:'Cashbook cache options',onSelected:(_)=>_reload(rebuild:true),itemBuilder:(_)=>[PopupMenuItem(value:'rebuild',enabled:!_printing&&!_cache.syncing,child:Text(widget.tenant==null?'Rebuild local cache':'Reload school ledger'))]),
           if(widget.salaryOnly)IconButton(onPressed:_printing||rows.isEmpty||_cache.error!=null?null:()=>_batchSalary(rows),tooltip:'Print salary slips for multiple employees',icon:const Icon(Icons.print_outlined)),
           IconButton(onPressed:_printing||rows.isEmpty||_cache.error!=null?null:()=>_print(rows),tooltip:'Export matching transactions PDF',icon:const Icon(Icons.picture_as_pdf_outlined)),
         ])),

@@ -8,9 +8,11 @@ import 'cashbook_page.dart';
 import 'fee_adjustments_page.dart';
 import 'school_print_wizard.dart';
 import 'school_letter_editor.dart';
+import '../data/school_tenant_scope.dart';
 
 class FinanceDocumentGeneratorPage extends StatefulWidget{
-  const FinanceDocumentGeneratorPage({super.key,required this.role,required this.folders,this.initialGenerator=''});
+  const FinanceDocumentGeneratorPage({super.key,required this.role,required this.folders,this.initialGenerator='',this.tenant});
+  final SchoolTenantScope? tenant;
   final String role,initialGenerator;
   final Future<List<StudentDocumentFolder>> folders;
   @override State<FinanceDocumentGeneratorPage> createState()=>_FinanceDocumentGeneratorPageState();
@@ -34,8 +36,9 @@ class _FinanceDocumentGeneratorPageState extends State<FinanceDocumentGeneratorP
     if(_busy||!_same||!canManageStudentDocuments(widget.role))return;
     setState((){_busy=true;_error=null;});
     try{
+      if(widget.tenant!=null&&!['cashbook','salary','concession'].contains(kind))throw StateError('This document is not connected yet.');
       if(kind=='cashbook'||kind=='salary'){
-        await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>CashbookPage(role:widget.role,salaryOnly:kind=='salary')));
+        await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>CashbookPage(role:widget.role,salaryOnly:kind=='salary',tenant:widget.tenant)));
         return;
       }
       FinancePrintData report;
@@ -49,7 +52,7 @@ class _FinanceDocumentGeneratorPageState extends State<FinanceDocumentGeneratorP
       }else{
         final student=await _pick();if(student==null||!_same)return;
         if(kind=='concession'){
-          await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>Scaffold(appBar:AppBar(title:const Text('Fee adjustments & approval letters')),body:FeeAdjustmentsPage(role:widget.role,studentId:student.id))));
+          await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>Scaffold(appBar:AppBar(title:const Text('Fee adjustments & approval letters')),body:FeeAdjustmentsPage(role:widget.role,studentId:student.id,tenant:widget.tenant))));
           return;
         }
         final statement=await FinanceDocumentRepository().student(student.id);
@@ -74,7 +77,7 @@ class _FinanceDocumentGeneratorPageState extends State<FinanceDocumentGeneratorP
       ('annual','Annual financial statement','Calendar-year cash receipts and payments',Icons.analytics_outlined),
       ('cashbook','Cashbook & transaction ledger','Search transactions and print matching entries',Icons.account_balance_wallet_outlined),
       ('concession','Fee concession approval letters','Request fee reductions and print approved letters for linked parents',Icons.description_outlined),
-    ])Card(child:Column(children:[
+    ])if(widget.tenant==null||item.$1=='cashbook'&&SchoolTenantScope.cashbookEnabled||item.$1=='salary'&&SchoolTenantScope.cashbookEnabled&&SchoolTenantScope.salaryEnabled||item.$1=='concession'&&SchoolTenantScope.feeAdjustmentsEnabled)Card(child:Column(children:[
       ListTile(dense:true,leading:Icon(item.$4),title:Text(item.$2,style:const TextStyle(fontWeight:FontWeight.w700)),subtitle:Text(item.$3),
         trailing:Icon(_selected==item.$1?Icons.expand_less:Icons.expand_more),onTap:_busy?null:()=>setState(()=>_selected=_selected==item.$1?'':item.$1)),
       if(_selected==item.$1)Padding(padding:const EdgeInsets.fromLTRB(12,0,12,8),child:Align(alignment:Alignment.centerLeft,

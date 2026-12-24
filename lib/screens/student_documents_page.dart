@@ -585,7 +585,7 @@ class _StudentDocumentsPageState extends State<StudentDocumentsPage> with Single
           ),
         ),
       ),
-      if(widget.tenant!=null)for(var i=1;i<=_lastTab;i++)const Center(child:Text('This generator is not yet connected to the school database.')),
+      if(widget.tenant!=null)for(var i=1;i<=_lastTab;i++)if(i==5&&widget.studentId.isEmpty&&SchoolTenantScope.financeEnabled&&(SchoolTenantScope.cashbookEnabled||SchoolTenantScope.feeAdjustmentsEnabled))FinanceDocumentGeneratorPage(role:widget.role,folders:_folders,initialGenerator:widget.initialGenerator,tenant:widget.tenant)else const Center(child:Text('This generator is not yet connected to the school database.')),
       if(widget.tenant==null)for(var i=1;i<=3;i++)SafeArea(child:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:1000),
         child:StudentAdminGeneratorPage(key:ValueKey('generator-$i'),role:widget.role,tab:i,folders:_folders,scoped:widget.studentId.isNotEmpty,
           initialGenerator:widget.initialGenerator,onRefresh:_refresh)))),

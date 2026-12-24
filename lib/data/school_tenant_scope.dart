@@ -25,6 +25,7 @@ class SchoolTenantScope {
   static const quickPayEnabled=bool.fromEnvironment('TENANT_QUICK_PAY_UI');
   static const salaryEnabled=bool.fromEnvironment('TENANT_SALARY_UI');
   static const expensesEnabled=bool.fromEnvironment('TENANT_EXPENSES_UI');
+  static const cashbookEnabled=bool.fromEnvironment('TENANT_CASHBOOK_UI');
   final String schoolId;
   final String uid;
   final FirebaseFirestore _db;

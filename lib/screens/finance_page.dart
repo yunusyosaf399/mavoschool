@@ -52,7 +52,7 @@ class _FinancePageState extends State<FinancePage>
   void initState() {
     super.initState();
     // Initialize before build, including for roles that have no finance access.
-    final length=widget.tenant==null?13:4+(SchoolTenantScope.feeAdjustmentsEnabled?1:0)+(SchoolTenantScope.quickPayEnabled?1:0)+(SchoolTenantScope.salaryEnabled?2:0)+(SchoolTenantScope.expensesEnabled?1:0);
+    final length=widget.tenant==null?13:4+(SchoolTenantScope.feeAdjustmentsEnabled?1:0)+(SchoolTenantScope.quickPayEnabled?1:0)+(SchoolTenantScope.salaryEnabled?2:0)+(SchoolTenantScope.expensesEnabled?1:0)+(SchoolTenantScope.cashbookEnabled?1:0);
     _selectedTab=widget.initialTab.clamp(0,length-1).toInt();
     _tabs = TabController(length: length, vsync: this,initialIndex:_selectedTab, animationDuration: schoolTabDuration);
     _tabs.addListener(_syncTab);
@@ -152,6 +152,7 @@ class _FinancePageState extends State<FinancePage>
             if(widget.tenant!=null&&SchoolTenantScope.quickPayEnabled)const Tab(text:'Quick Pay'),
             if(widget.tenant!=null&&SchoolTenantScope.salaryEnabled)...const [Tab(text:'Salary Setup'),Tab(text:'Pay Salary')],
             if(widget.tenant!=null&&SchoolTenantScope.expensesEnabled)const Tab(text:'Expenses'),
+            if(widget.tenant!=null&&SchoolTenantScope.cashbookEnabled)const Tab(text:'Cashbook'),
             if(widget.tenant==null)...const [Tab(text: 'Salary Setup'),
             Tab(text: 'Pay Salary'),
             Tab(text: 'Expenses'),
@@ -179,6 +180,7 @@ class _FinancePageState extends State<FinancePage>
     );
   }
   Widget _buildSelectedTab() {
+    if(widget.tenant!=null&&SchoolTenantScope.cashbookEnabled&&_selectedTab==4+(SchoolTenantScope.feeAdjustmentsEnabled?1:0)+(SchoolTenantScope.quickPayEnabled?1:0)+(SchoolTenantScope.salaryEnabled?2:0)+(SchoolTenantScope.expensesEnabled?1:0))return CashbookPage(role:widget.role,embedded:true,tenant:widget.tenant);
     if(widget.tenant!=null&&SchoolTenantScope.expensesEnabled&&_selectedTab==4+(SchoolTenantScope.feeAdjustmentsEnabled?1:0)+(SchoolTenantScope.quickPayEnabled?1:0)+(SchoolTenantScope.salaryEnabled?2:0))return FinanceExpensesTab(repository:_repo,initialAction:_initialAction);
     if(widget.tenant!=null&&SchoolTenantScope.salaryEnabled){final index=4+(SchoolTenantScope.feeAdjustmentsEnabled?1:0)+(SchoolTenantScope.quickPayEnabled?1:0);if(_selectedTab==index)return _FinanceScopeTab(key:ValueKey('salary-$_scopeVersion'),loader:_load,onRetry:_reload,builder:(scope)=>FinanceSalarySetupTab(scope:scope,repository:_repo));if(_selectedTab==index+1)return FinancePaySalaryTab(repository:_repo,serverHistory:true,onSwipePrevious:()=>_changeTab(index));}
     if(widget.tenant!=null&&SchoolTenantScope.quickPayEnabled&&_selectedTab==(SchoolTenantScope.feeAdjustmentsEnabled?5:4))return FinanceQuickPayTab(repository:_repo);

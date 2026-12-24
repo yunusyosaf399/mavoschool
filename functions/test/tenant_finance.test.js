@@ -5,6 +5,7 @@ const {academicAction}=require('../tenant_academic');
 const {financeAction}=require('../tenant_finance');
 const {salaryAction}=require('../tenant_salary');
 const {expenseAction}=require('../tenant_expenses');
+const {cashbookRecorders}=require('../tenant_cashbook');
 const {tenantQuickPay}=require('../tenant_quick_pay');
 const {tenantAdjustmentAction}=require('../tenant_fee_adjustments');
 const {authorizeClassworkMember}=require('../tenant_authorization');
@@ -201,4 +202,15 @@ test('one-time, partial and direct expenses record exact debits with idempotent 
  assert.equal(f.get('finance_ledger/direct').sourceType,'direct_expense');
  assert.equal(f.writes.filter(p=>p.includes('/finance_ledger/')).length,3);
  await assert.rejects(directoryAction(f.scope,{action:'expenseDirectPayment'},()=>null),{status:403});
+});
+
+test('cashbook recorder lookup exposes only names and roles of actors from this school ledger',async()=>{
+ const f=fixture();
+ f.seed('finance_ledger/receipt',{entryId:'receipt',createdBy:'owner-a'});
+ f.seed('users/owner-a',{fullName:'School Owner',email:'private@example.test',role:'owner'});
+ f.seed('members/owner-a',{role:'owner'});
+ f.m.set('schools/b/finance_ledger/foreign',{entryId:'foreign',createdBy:'foreign'});
+ f.m.set('schools/b/users/foreign',{fullName:'Other School',role:'owner'});
+ assert.deepEqual((await cashbookRecorders(f.scope,{entryIds:['receipt','foreign']})).rows,[{uid:'owner-a',name:'School Owner',role:'owner'}]);
+ await assert.rejects(cashbookRecorders(f.scope,{entryIds:['../receipt']}),{status:400});
 });
