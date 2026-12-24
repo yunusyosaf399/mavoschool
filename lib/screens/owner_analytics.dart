@@ -108,8 +108,9 @@ class _OwnerAnalyticsState extends State<OwnerAnalytics> {
   bool get scoped=>widget.tenant!=null;
   void _verifyTenant(){final t=widget.tenant;if(t!=null&&(!SchoolTenantScope.performanceEnabled||FirebaseAuth.instance.currentUser?.uid!=t.uid))throw StateError('School analytics access unavailable.');}
   CollectionReference<Map<String,dynamic>> _collection(String name)=>widget.tenant?.collection(name)??_db.collection(name);
-  late final _batch=widget.reportBatch??SchoolReportBatch();
-  @override void dispose(){if(widget.reportBatch==null)_batch.dispose();super.dispose();}
+  bool get _schoolFinance=>scoped&&SchoolTenantScope.financeEnabled&&SchoolTenantScope.financeReportsEnabled;
+  late final _batch=scoped?SchoolReportBatch(tenant:_schoolFinance?widget.tenant:null):widget.reportBatch??SchoolReportBatch();
+  @override void dispose(){if(scoped||widget.reportBatch==null)_batch.dispose();super.dispose();}
   late AnalyticsPeriod _period=widget.period??AnalyticsPeriod.current();
   void _selectPeriod(AnalyticsPeriod p){setState((){_period=p;_finance=_loadFinance();_canteen=_loadInventory('canteen');_stationery=_loadInventory('stationery');_attendance=_loadAttendance();_exams=_loadExams();_observeLoads();});}
   late var _finance = _loadFinance();
@@ -151,7 +152,7 @@ class _OwnerAnalyticsState extends State<OwnerAnalytics> {
   }
 
   Future<List<_Report>> _loadFinance() async {
-    if(scoped)return [];
+    if(scoped&&!_schoolFinance)return [];
     final period=_period;
     final data=await _batch.finance(period);
     final label=period.label+' · '+data.sourceLabel;
@@ -175,7 +176,7 @@ class _OwnerAnalyticsState extends State<OwnerAnalytics> {
       _Report('Salary','$label • salary bills',billMetrics(data.salary)),
       _Report('Expenses','$label • recurring bills and cash payments',[
         ...billMetrics(data.expenses),cash('Non-salary cash debits',data.nonSalaryCashDebits),
-      ],note:'Cash payments and bill totals are different measures; do not add them.'),
+      ],note:'Cash payments and bill totals are different measures; do not add them. Non-salary debits include recorded refunds and reversals.'),
     ];
   }
 
@@ -207,7 +208,7 @@ class _OwnerAnalyticsState extends State<OwnerAnalytics> {
 
   Future<List<_Report>> _loadAttendance() async {
     final period=_period;
-    if(scoped&&!SchoolTenantScope.attendanceEnabled)return [_Report('Attendance',period.label,[],note:'Attendance integration unavailable.')];
+    if(scoped&&(!SchoolTenantScope.performanceEnabled||!SchoolTenantScope.attendanceEnabled))return [_Report('Attendance',period.label,[],note:'Attendance integration unavailable.')];
     final data=scoped?await _tenantAttendance(period):await _batch.attendance(period);
     return [_Report('Attendance',period.label+' • recorded class registers',[
       for(final status in attendanceReportStatuses)
@@ -233,6 +234,7 @@ class _OwnerAnalyticsState extends State<OwnerAnalytics> {
   }
   Future<List<_Report>> _loadExams(){
     final period=_period;
+    if(scoped&&!SchoolTenantScope.performanceEnabled)return [for(final title in _titles.skip(9))_Report(title,period.label,[],note:'Academic analytics unavailable.')];
     if(scoped)return _loadTenantExams(period);
     return _batch.liveCache?.aggregate('exams','exams',dashboardPeriodKey(period),()=>_loadExamsLive(period),_encodeReports,_decodeReports)??_loadExamsLive(period);
   }
@@ -332,7 +334,9 @@ class _OwnerAnalyticsState extends State<OwnerAnalytics> {
     if(scoped&&FirebaseAuth.instance.currentUser?.uid!=widget.tenant!.uid)return const Text('School session changed.');
     final groups=[
       ...widget.leadingGroups,
-      for(var i=scoped?8:0;i<_titles.length;i+=2) [_report(i),_report(i+1)],
+      if(!scoped||_schoolFinance)for(var i=0;i<6;i+=2) [_report(i),_report(i+1)],
+      if(!scoped)[_report(6),_report(7)],
+      if(!scoped||SchoolTenantScope.performanceEnabled)for(var i=8;i<_titles.length;i+=2) [_report(i),_report(i+1)],
     ];
     final rows=(groups.fold<int>(1,(n,g)=>math.max(n,g.length))/columns).ceil();
     return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[

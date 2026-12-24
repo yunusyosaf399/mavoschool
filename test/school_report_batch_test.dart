@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:suffah_high_school/data/analytics_period.dart';
 import 'package:suffah_high_school/data/finance_models.dart';
@@ -7,6 +8,15 @@ import 'package:suffah_high_school/data/school_report_batch.dart';
 
 void main(){
   const month=AnalyticsPeriod(AnalyticsScope.month,2026,12);
+  test('registered report rejects malformed money, month, currency and inconsistent bill balances',(){
+    final ledger={'entryId':'r','direction':'debit','currency':'PKR','amountMinor':500,'postedMonth':'2026-12','createdAt':Timestamp.fromDate(DateTime.utc(2026,12,1)),'sourceType':'fee_reversal','category':'tuition'};
+    validateTenantLedger('r',ledger,month);
+    for(final patch in [{'amountMinor':0},{'amountMinor':1.5},{'currency':'USD'},{'direction':'unknown'},{'postedMonth':'2026-11'}]){expect(()=>validateTenantLedger('r',{...ledger,...patch},month),throwsStateError);}
+    final bill={'billId':'b','currency':'PKR','category':'tuition','amountMinor':1000,'paidMinor':400,'month':'2026-12','status':'partial'};
+    validateTenantBill('b',bill,'finance_fee_bills',month);
+    for(final patch in [{'paidMinor':1100},{'status':'paid'},{'category':'salary'}]){expect(()=>validateTenantBill('b',{...bill,...patch},'finance_fee_bills',month),throwsStateError);}
+    validateTenantBill('b',{...bill,'amountMinor':0,'paidMinor':0,'status':'paid'},'finance_fee_bills',month);
+  });
   test('finance summaries preserve integer amounts, individual outstanding and category totals',(){
     final summary=FinanceReportSummary.calculate(month,[
       const FinanceEntry(id:'credit',direction:'credit',category:'tuition',amountMinor:12000,postedMonth:'2026-12',sourceId:'1',sourceType:'fee',displayName:'Fixture',createdBy:'test'),

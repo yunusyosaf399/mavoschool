@@ -4,6 +4,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'analytics_period.dart';
 import 'finance_models.dart';
 import 'dashboard_live_cache.dart';
+import 'school_tenant_scope.dart';
 
 /// Compact exact financial figures, in integer paisa, not student records.
 class BillingTotals {
@@ -144,7 +145,8 @@ class AttendanceReportAccumulator {
 /// Results expire after five minutes; refresh and role disposal invalidate
 /// old requests. The server remains responsible for read authorization.
 class SchoolReportBatch {
-  SchoolReportBatch({FirebaseFirestore? db,FirebaseAuth? auth,this.liveCache}):_givenDb=db,_givenAuth=auth;
+  SchoolReportBatch({FirebaseFirestore? db,FirebaseAuth? auth,this.liveCache,this.tenant}):_givenDb=db,_givenAuth=auth;
+  final SchoolTenantScope? tenant;
   final DashboardLiveCache? liveCache;
   void invalidateSections(Set<String> sections){
     if(sections.contains('finance'))_finance.clear();
@@ -152,7 +154,7 @@ class SchoolReportBatch {
   }
   final FirebaseFirestore? _givenDb;
   final FirebaseAuth? _givenAuth;
-  FirebaseFirestore get _db=>_givenDb??FirebaseFirestore.instance;
+  FirebaseFirestore get _db=>tenant==null?(_givenDb??FirebaseFirestore.instance):throw StateError('Legacy analytics database unavailable for registered schools.');
   FirebaseAuth get _auth=>_givenAuth??FirebaseAuth.instance;
   final _finance=ReportMemo<FinanceReportSummary>();
   final _attendance=ReportMemo<AttendanceReportSummary>();
@@ -165,6 +167,7 @@ class SchoolReportBatch {
   void dispose(){_disposed=true;invalidate();}
   String _account(){
     final uid=_auth.currentUser?.uid;
+    if(tenant!=null&&(tenant!.uid!=uid||!SchoolTenantScope.financeEnabled||!SchoolTenantScope.financeReportsEnabled))throw StateError('School financial analytics unavailable.');
     if(_disposed||uid==null)throw StateError('Sign in again to view school analytics.');
     if(_uid!=uid){invalidate();_uid=uid;}
     return uid;
@@ -200,8 +203,23 @@ class SchoolReportBatch {
       }
     });
   }
+  Future<FinanceReportSummary> _tenantFinance(AnalyticsPeriod period,String uid,int generation)async{
+    final scope=tenant!;
+    Future<void> verify()async{_check(uid,generation);final current=await SchoolTenantScope.verifyOwner(schoolId:scope.schoolId);_check(uid,generation);if(current.uid!=uid)throw StateError('School session changed.');}
+    await verify();
+    final result=await _finance.load(period,()async{
+      final names=['finance_ledger','finance_fee_bills','finance_salary_bills','finance_recurring_bills'];
+      final rows=<List<QueryDocumentSnapshot<Map<String,dynamic>>>>[];
+      var remaining=40000;
+      for(final name in names){final docs=await analyticsDocuments(period.constrain(scope.collection(name),name=='finance_ledger'?'postedMonth':'month'),limit:remaining,checkAccount:()=>_check(uid,generation));remaining-=docs.length;for(final doc in docs){if(doc.metadata.isFromCache||doc.metadata.hasPendingWrites)throw StateError('Financial records could not be verified.');if(name=='finance_ledger'){validateTenantLedger(doc.id,doc.data(),period);}else{validateTenantBill(doc.id,doc.data(),name,period);}}rows.add(docs);}
+      _check(uid,generation);
+      return FinanceReportSummary.calculate(period,rows[0].map(FinanceEntry.fromSnapshot),rows[1].map(FinanceBill.fromSnapshot),rows[2].map(FinanceBill.fromSnapshot),rows[3].map(FinanceBill.fromSnapshot));
+    });
+    await verify();return result;
+  }
   Future<FinanceReportSummary> finance(AnalyticsPeriod period){
     final uid=_account(),generation=_generation;
+    if(tenant!=null)return _tenantFinance(period,uid,generation);
     Future<FinanceReportSummary> load()async{
       void check()=>_check(uid,generation);
       final published=await _readPublished(period,uid,generation);
@@ -397,4 +415,17 @@ class PublishedAnalyticsMonth{
     return AttendanceReportSummary(registerCount:registers,counts:Map.unmodifiable(counts),trend:Map.unmodifiable(trend),
       verifiedAt:oldest(months),published:true);
   }
+}
+
+/// Validate original integer-paisa records before permissive legacy models parse them.
+bool _tenantMonth(Object? value)=>value is String&&RegExp(r'^\d{4}-(0[1-9]|1[0-2])$').hasMatch(value);
+bool _tenantMoney(Object? value)=>value is int&&value>=0&&value<=100000000000;
+void validateTenantLedger(String id,Map<String,dynamic> data,AnalyticsPeriod period){
+ final month=data['postedMonth'],amount=data['amountMinor'],stamp=data['createdAt'];
+ if(data['entryId']!=id||data['currency']!='PKR'||!['credit','debit'].contains(data['direction'])||!_tenantMoney(amount)||amount==0||!_tenantMonth(month)||!period.includesMonth(month as String)||stamp is! Timestamp||financeMonth(stamp.toDate().toUtc().add(const Duration(hours:5)))!=month||data['sourceType'] is! String||(data['sourceType'] as String).isEmpty||data['category'] is! String)throw StateError('Inconsistent financial ledger entry: '+id);
+}
+void validateTenantBill(String id,Map<String,dynamic> data,String collection,AnalyticsPeriod period){
+ final amount=data['amountMinor'],paid=data['paidMinor'],month=data['month'];
+ final categories=switch(collection){'finance_fee_bills'=>const ['tuition','transport','one_time'],'finance_salary_bills'=>const ['salary'],'finance_recurring_bills'=>const ['expense'],_=>const <String>[]};
+ if(data['billId']!=id||data['currency']!='PKR'||!categories.contains(data['category'])||!_tenantMonth(month)||!period.includesMonth(month as String)||!_tenantMoney(amount)||!_tenantMoney(paid)||(paid as int)>(amount as int)||data['status']!=(paid==amount?'paid':paid==0?'unpaid':'partial'))throw StateError('Inconsistent financial bill: '+id);
 }
