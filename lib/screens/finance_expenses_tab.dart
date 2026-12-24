@@ -17,7 +17,8 @@ class FinanceExpensesTab extends StatefulWidget {
 
 class _FinanceExpensesTabState extends State<FinanceExpensesTab>{
   String _status='all';
-  String? _month=financeMonth(DateTime.now());
+  DateTime get _schoolNow=>widget.repository.tenant==null?DateTime.now():DateTime.now().toUtc().add(const Duration(hours:5));
+  late String? _month=financeMonth(_schoolNow);
   String? _setup;
   bool _formBusy=false,_loading=false;
   Object? _error;
@@ -73,7 +74,7 @@ class _FinanceExpensesTabState extends State<FinanceExpensesTab>{
     }catch(e){setState((){_rows=[];_loading=false;_error=e;});}
   }
   Future<void> _chooseMonth()async{
-    final initial=DateTime.tryParse('${_month??financeMonth(DateTime.now())}-01')??DateTime.now();
+    final initial=DateTime.tryParse('${_month??financeMonth(_schoolNow)}-01')??DateTime.now();
     var year=initial.year,month=initial.month;
     final selected=await showDialog<String>(context:context,builder:(dialog)=>StatefulBuilder(builder:(context,update)=>AlertDialog(
       title:const Text('Choose expense month'),
@@ -103,7 +104,7 @@ class _FinanceExpensesTabState extends State<FinanceExpensesTab>{
   }
   void _saved(String id){
     final monthly=_setup=='monthly';
-    setState((){_formBusy=false;_setup=null;_plans=null;_status='all';if(!monthly)_month=financeMonth(DateTime.now());});
+    setState((){_formBusy=false;_setup=null;_plans=null;_status='all';if(!monthly)_month=financeMonth(_schoolNow);});
     _reload();
     financeSnack(context,monthly?'Monthly plan and schedule saved.':'Expense saved: $id');
   }
@@ -116,7 +117,7 @@ class _FinanceExpensesTabState extends State<FinanceExpensesTab>{
         selected:{_setup!},showSelectedIcon:false,onSelectionChanged:_formBusy?null:(s)=>_openSetup(s.single))),
       Expanded(child:ListView(padding:const EdgeInsets.all(14),children:[
         if(_setup=='monthly')...[
-          OutlinedButton.icon(onPressed:_formBusy?null:()=>setState(()=>_setup='scheduler'),icon:const Icon(Icons.event_repeat),label:const Text('Monthly finance scheduler')),
+          if(widget.repository.tenant==null)OutlinedButton.icon(onPressed:_formBusy?null:()=>setState(()=>_setup='scheduler'),icon:const Icon(Icons.event_repeat),label:const Text('Monthly finance scheduler')),
           FutureBuilder<List<FinanceAutomationPlan>>(future:_plans,builder:(context,s){
             if(s.hasError)return Text(schoolErrorMessage(s.error!));
             if(!s.hasData)return const LinearProgressIndicator();
@@ -130,6 +131,7 @@ class _FinanceExpensesTabState extends State<FinanceExpensesTab>{
     ]);
   }
   Future<void> _pay(FinanceBill bill) async {
+    final operation=widget.repository.tenant==null?null:widget.repository.newFeeOperation();
     final receipt = await showDialog<String>(
       context: context,
       builder: (_) => FinancePaymentDialog(
@@ -137,7 +139,7 @@ class _FinanceExpensesTabState extends State<FinanceExpensesTab>{
         title: 'Pay expense',
         submitLabel: 'Pay expense & record debit',
         onPay: (amount, method, reference, notes, payerName) =>
-            widget.repository.payRecurringExpense(
+            operation!=null?widget.repository.payTenantExpense(bill:bill,operationId:operation,amountMinor:amount,method:method,reference:reference,notes:notes):widget.repository.payRecurringExpense(
               billId: bill.id, amountMinor: amount,
               method: method, reference: reference, notes: notes),
       ),
@@ -177,7 +179,7 @@ class _FinanceExpensesTabState extends State<FinanceExpensesTab>{
           items:const [DropdownMenuItem(value:'all',child:Text('All expenses')),DropdownMenuItem(value:'paid',child:Text('Paid')),DropdownMenuItem(value:'outstanding',child:Text('Outstanding'))],
           onChanged:(v){if(v!=null){setState(()=>_status=v);_reload();}})),
         const SizedBox(width:8),
-        Expanded(child:PopupMenuButton<String>(tooltip:'Filter month',onSelected:(v){if(v=='choose'){_chooseMonth();return;}setState(()=>_month=v=='all'?null:financeMonth(DateTime.now()));_reload();},
+        Expanded(child:PopupMenuButton<String>(tooltip:'Filter month',onSelected:(v){if(v=='choose'){_chooseMonth();return;}setState(()=>_month=v=='all'?null:financeMonth(_schoolNow));_reload();},
           itemBuilder:(_)=>const [PopupMenuItem(value:'all',child:Text('All months')),PopupMenuItem(value:'current',child:Text('Current month')),PopupMenuItem(value:'choose',child:Text('Choose month…'))],
           child:InputDecorator(decoration:const InputDecoration(labelText:'Month',isDense:true),child:Row(children:[Expanded(child:Text(_month==null?'All months':financeMonthLabel(_month!),overflow:TextOverflow.ellipsis)),const Icon(Icons.arrow_drop_down)])))),
       ])),
@@ -224,6 +226,8 @@ class _ExpenseEntryFormState extends State<_ExpenseEntryForm> {
   int _minute=financeDefaultMinute;
   String _zone=financeDefaultZone;
   bool _automatic=false;
+  String? _operation;
+  Map<String,dynamic>? _pending;
   bool _busy = false;
 
   @override
@@ -240,7 +244,9 @@ class _ExpenseEntryFormState extends State<_ExpenseEntryForm> {
     setState(() => _busy = true);widget.onBusy(true);
     try {
       final amount = financeMinorUnits(_amount.text);
-      final id = widget.monthly
+      final payload=<String,dynamic>{'name':_name.text,'category':_category,'subcategory':_subcategory,'description':_description.text,'amountMinor':amount,if(widget.monthly)...{'scheduleDay':_day,'automaticEnabled':false},if(widget.direct)...{'method':_method,'reference':_reference.text}};
+      if(widget.repository.tenant!=null){if(_pending!=null&&_pending.toString()!=payload.toString())throw StateError('Previous request may have been saved. Restore its original details and retry, or verify the expense register.');_operation??=widget.repository.newFeeOperation();_pending=payload;}
+      final id = widget.repository.tenant!=null?await widget.repository.tenantExpense(widget.monthly?'expenseCreatePlan':widget.direct?'expenseDirectPayment':'expenseCreateBill',{...payload,'operationId':_operation!}):widget.monthly
           ? await widget.repository.setRecurringExpense(
               name: _name.text,
               category: _category,
@@ -339,16 +345,16 @@ class _ExpenseEntryFormState extends State<_ExpenseEntryForm> {
               onChanged: _busy?null:(v) => setState(() => _day = v ?? 1),
             ),
             const SizedBox(height: 8),
-            SwitchListTile.adaptive(contentPadding:EdgeInsets.zero,title:const Text('Automatic monthly generation'),value:_automatic,onChanged:_busy?null:(v)=>setState(()=>_automatic=v)),
-            Row(children:[const Expanded(child:Text('Trigger time')),TextButton.icon(icon:const Icon(Icons.schedule),label:Text(financeScheduleClock(_minute)),onPressed:_busy?null:()async{
+            if(widget.repository.tenant==null)SwitchListTile.adaptive(contentPadding:EdgeInsets.zero,title:const Text('Automatic monthly generation'),value:_automatic,onChanged:_busy?null:(v)=>setState(()=>_automatic=v)),
+            if(widget.repository.tenant==null)Row(children:[const Expanded(child:Text('Trigger time')),TextButton.icon(icon:const Icon(Icons.schedule),label:Text(financeScheduleClock(_minute)),onPressed:_busy?null:()async{
               final t=await showTimePicker(context:context,initialTime:TimeOfDay(hour:_minute~/60,minute:_minute%60));
               if(t!=null&&mounted)setState(()=>_minute=t.hour*60+t.minute);
             })]),
-            Row(children:[const Text('Time zone'),Expanded(child:TextButton.icon(icon:const Icon(Icons.public),label:Text(_zone.replaceAll('_',' '),overflow:TextOverflow.ellipsis),onPressed:_busy?null:()async{
+            if(widget.repository.tenant==null)Row(children:[const Text('Time zone'),Expanded(child:TextButton.icon(icon:const Icon(Icons.public),label:Text(_zone.replaceAll('_',' '),overflow:TextOverflow.ellipsis),onPressed:_busy?null:()async{
               final zone=await showDialog<String>(context:context,builder:(_)=>FinanceScheduleZonePicker(selected:_zone));
               if(zone!=null&&mounted)setState(()=>_zone=zone);
             }))]),
-            const Text('Creates a monthly plan, not a payment. If enabled and already due this month, Cloudflare can generate its unpaid bill on the next check.',style:TextStyle(fontSize:11)),
+            Text(widget.repository.tenant==null?'Creates a monthly plan, not a payment. If enabled and already due this month, Cloudflare can generate its unpaid bill on the next check.':'Creates a monthly plan, not a payment. Generate the bill manually from Generate Finance.',style:const TextStyle(fontSize:11)),
           ] else if(widget.direct) ...[
             const SizedBox(height: 12),
             FinanceMethodSelector(value: _method,

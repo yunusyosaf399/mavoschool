@@ -233,7 +233,7 @@ class _FinanceGenerateTabState extends State<FinanceGenerateTab> {
         title: const Text('Monthly teacher salaries'),
         subtitle: const Text('All active teachers with salary setup'),
         onChanged: _busy ? null : (v) => setState(() => _salary = v ?? false)),
-      if(widget.repository.tenant==null)CheckboxListTile(
+      if(widget.repository.tenant==null||SchoolTenantScope.expensesEnabled)CheckboxListTile(
         key: const Key('generate_recurring_expenses'),
         value: _recurringExpenses,
         title: const Text('Monthly recurring expenses'),

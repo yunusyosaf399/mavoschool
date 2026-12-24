@@ -85,14 +85,14 @@ class FinanceRepository {
   CollectionReference<Map<String, dynamic>> get salaryRates =>
       _collection('finance_salary_rates');
   CollectionReference<Map<String, dynamic>> get recurringPlans =>
-      _db.collection('finance_recurring_plans');
+      _collection('finance_recurring_plans');
 
   CollectionReference<Map<String, dynamic>> get feeBills =>
       _collection('finance_fee_bills');
   CollectionReference<Map<String, dynamic>> get salaryBills =>
       _collection('finance_salary_bills');
   CollectionReference<Map<String, dynamic>> get recurringBills =>
-      _db.collection('finance_recurring_bills');
+      _collection('finance_recurring_bills');
   CollectionReference<Map<String, dynamic>> get ledger =>
       _collection('finance_ledger');
 
@@ -451,6 +451,16 @@ class FinanceRepository {
       missingSetup: missing);
   }
 
+  Future<String> tenantExpense(String action,Map<String,dynamic> data)async{
+    if(tenant==null||!SchoolTenantScope.expensesEnabled)throw StateError('School expense management unavailable.');
+    final r=await _request(action,data);return r['id'] as String;
+  }
+  Future<void> disableTenantExpense(String planId)async{
+    final ref=recurringPlans.doc(planId),d=await ref.get(const GetOptions(source:Source.server));checkTenant();
+    if(!d.exists||d.metadata.isFromCache||d.metadata.hasPendingWrites)throw StateError('Expense plan unavailable.');
+    await _request('expenseDisablePlan',{'planId':planId,'expectedUpdatedAt':rateVersion(d.data()?['updatedAt'])});
+  }
+  Future<String> payTenantExpense({required FinanceBill bill,required String operationId,required int amountMinor,required String method,String reference='',String notes=''})=>tenantExpense('expensePayBill',{'billId':bill.id,'operationId':operationId,'amountMinor':amountMinor,'expectedPaidMinor':bill.paidMinor,'expectedAmountMinor':bill.amountMinor,'method':method,'reference':reference,'notes':notes});
   Future<String> setRecurringExpense({
     String? existingId,
     required String name,
@@ -463,6 +473,7 @@ class FinanceRepository {
     String scheduleTimeZone=financeDefaultZone,
     int scheduleMinute=financeDefaultMinute,
   }) async {
+    if(tenant!=null)throw StateError('Use the verified expense form.');
     if (name.trim().isEmpty || amountMinor <= 0 || scheduleDay < 1 ||
         scheduleDay > 31 || !financeExpenseCategories.containsKey(category) ||
         !financeExpenseCategories[category]!.contains(subcategory)||!financeScheduleZones.contains(scheduleTimeZone)||scheduleMinute<0||scheduleMinute>=1440) {
@@ -491,7 +502,7 @@ class FinanceRepository {
     return ref.id;
   }
 
-  Future<void> disableRecurringExpense(String planId) =>
+  Future<void> disableRecurringExpense(String planId) =>tenant!=null?disableTenantExpense(planId):
       recurringPlans.doc(planId).update({
         'active': false,
         'automaticEnabled': false,
@@ -500,6 +511,7 @@ class FinanceRepository {
       });
 
   Future<FinanceGenerationResult> generateRecurringExpenses(String month) async {
+    if(tenant!=null){if(!SchoolTenantScope.expensesEnabled)throw StateError('Expense management unavailable.');final plans=await loadExpensePlans();var created=0,existing=0;for(var i=0;i<plans.length;i+=50){final r=await _request('expenseGenerate',{'month':month,'planIds':plans.skip(i).take(50).map((p)=>p.id).toList()});created+=r['created'] as int;existing+=r['existing'] as int;}return FinanceGenerationResult(created:created,existing:existing);}
     _requireGenerationMonth(month);
     final snapshots = await recurringPlans.where('active', isEqualTo: true)
         .limit(500).get(const GetOptions(source: Source.server));
@@ -762,6 +774,7 @@ class FinanceRepository {
     final account=_uid;
     final snapshot=await recurringPlans.where('active',isEqualTo:true).limit(501).get(const GetOptions(source:Source.server));
     if(_auth.currentUser?.uid!=account)throw StateError('School account changed.');
+    if(tenant!=null&&(snapshot.metadata.isFromCache||snapshot.metadata.hasPendingWrites))throw StateError('Expense plans could not be verified.');
     if(snapshot.docs.length>500)throw StateError('Too many expense plans. Open the monthly scheduler to review.');
     return snapshot.docs.map((doc){
       final d=doc.data();
@@ -778,6 +791,7 @@ class FinanceRepository {
     required String name,required String category,required String subcategory,
     required String description,required int amountMinor,
   }) async {
+    if(tenant!=null)throw StateError('Use the verified expense form.');
     if(name.trim().isEmpty||amountMinor<=0||!financeExpenseCategories.containsKey(category)||
         !financeExpenseCategories[category]!.contains(subcategory)||
         (subcategory=='Other'&&description.trim().isEmpty)){
@@ -1008,6 +1022,7 @@ class FinanceRepository {
     required String method,
     String reference = '',
   }) async {
+    if(tenant!=null)throw StateError('Use the verified expense form.');
     if (!financeExpenseCategories.containsKey(category) ||
         !financeExpenseCategories[category]!.contains(subcategory) ||
         amountMinor <= 0 || !financePaymentMethods.contains(method) ||
