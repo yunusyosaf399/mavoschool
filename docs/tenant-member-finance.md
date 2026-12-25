@@ -1,0 +1,7 @@
+# Tenant member finance: read-only backend checkpoint
+
+The member finance endpoint is disabled unless TENANT_FINANCE_ENABLED and TENANT_FINANCE_MEMBER_ENABLED are explicitly true. Salary and concession reads additionally require their existing feature flags. No rules changes or deployment are included.
+
+The endpoint rechecks verified school membership, school status, linked user, email and role permission in the same read transaction. Parents can only see actively admitted linked children with matching guardian email; salary reads derive the teacher's own staff ID from the verified profile. Only allowlisted finance fields are returned. Cash reversals and noncash advance allocations are represented separately and paid totals must reconcile. Queries are bounded by person; exceeding a limit fails explicitly rather than returning misleading partial totals.
+
+Next: verify backend CI, then connect the original parent fees/concession and employee salary interfaces, with school-branded printing as appropriate. Inventory purchase history must be integrated after its tenant migration; no legacy/global queries or cached cross-school history. The pilot has explicit history bounds (500 bills, 2500 ledger records and 500 each Quick Pay and reversal records); pagination and representative staging checks are required before commercial rollout. No production service or feature is enabled by this commit.

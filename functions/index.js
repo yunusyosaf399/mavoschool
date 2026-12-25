@@ -107,12 +107,13 @@ exports.deliverAcademicNotices=onSchedule({schedule:'30 6 * * *',timeZone:'Asia/
   logger.info('Academic notices completed',result);
 });
 
-const {authorizeSchoolOwner,authorizeTeacherLeave,authorizeClassworkMember,TenantAccessError}=require('./tenant_authorization');
+const {authorizeSchoolOwner,authorizeTeacherLeave,authorizeClassworkMember,authorizeFinanceMember,TenantAccessError}=require('./tenant_authorization');
 const {tenantStaffAttendance}=require('./tenant_staff_attendance');
 const {directoryAction}=require('./tenant_directory');
 const {accountAction}=require('./tenant_accounts');
 const {classworkAction,classworkTeacherActions,classworkParentActions}=require('./tenant_classwork');
 const {examAction,examTeacherActions,examParentActions}=require('./tenant_exams');
+const {financeMemberAction,financeMemberActions}=require('./tenant_finance_member');
 exports.tenantDirectory=onRequest({region:'asia-south1',timeoutSeconds:60,maxInstances:5},async(req,res)=>{
  res.set('Cache-Control','private, no-store');
  if(req.method!=='POST')return res.status(405).json({error:'POST required'});
@@ -121,6 +122,15 @@ exports.tenantDirectory=onRequest({region:'asia-south1',timeoutSeconds:60,maxIns
  const body=req.body;
  if(!body||typeof body!=='object'||Array.isArray(body))return res.status(400).json({error:'Invalid request'});
  try{
+  if(body.action==='financeMember'){
+   if(process.env.TENANT_FINANCE_ENABLED!=='true'||process.env.TENANT_FINANCE_MEMBER_ENABLED!=='true')throw new TenantAccessError('Member finance access is not enabled yet',403);
+   const action=body.memberAction,role=body.memberRole;
+   if(!financeMemberActions(role).includes(action))throw new TenantAccessError('Invalid member finance action',403);
+   if(role==='teacher'&&process.env.TENANT_SALARY_ENABLED!=='true')throw new TenantAccessError('Salary access is not enabled yet',403);
+   if(action==='financeParentConcessions'&&process.env.TENANT_FEE_ADJUSTMENTS_ENABLED!=='true')throw new TenantAccessError('Fee concessions are not enabled yet',403);
+   const member=await authorizeFinanceMember({auth:getAuth(),db:getFirestore(),token:match[1],schoolId:body.schoolId,role});
+   return res.json(await financeMemberAction(member,{...body,action},role));
+  }
   if(body.action==='examMember'){
    if(process.env.TENANT_EXAMS_ENABLED!=='true'||process.env.TENANT_EXAM_MEMBER_ENABLED!=='true')throw new TenantAccessError('Member examination access is not enabled yet',403);
    const action=body.memberAction,role=body.memberRole;
