@@ -21,6 +21,7 @@ class SchoolTenantScope {
   static const examAuthoringEnabled=bool.fromEnvironment('TENANT_EXAM_AUTHORING_UI');
   static const performanceEnabled=bool.fromEnvironment('TENANT_PERFORMANCE_UI');
   static const financeEnabled=bool.fromEnvironment('TENANT_FINANCE_UI');
+  static const financeMemberEnabled=bool.fromEnvironment('TENANT_FINANCE_MEMBER_UI');
   static const feeAdjustmentsEnabled=bool.fromEnvironment('TENANT_FEE_ADJUSTMENTS_UI');
   static const quickPayEnabled=bool.fromEnvironment('TENANT_QUICK_PAY_UI');
   static const salaryEnabled=bool.fromEnvironment('TENANT_SALARY_UI');

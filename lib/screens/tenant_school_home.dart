@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import '../data/school_tenant_scope.dart';
 import 'owner_analytics.dart';
 import 'finance_page.dart';
+import 'role_portal_pages.dart';
+import '../data/tenant_finance_member.dart';
 import 'classes_page.dart';
 import 'staff_page.dart';
 import 'users_page.dart';
@@ -57,7 +59,7 @@ class _TenantSchoolHomeState extends State<TenantSchoolHome> {
         if(active && widget.role=='owner' && widget.schoolId!=null && const bool.fromEnvironment('TENANT_DIRECTORY_UI')) {
           return _OwnerDirectoryPilot(key:ValueKey('${widget.user.uid}:${school.id}'),schoolId:school.id,schoolName:(data['name']??'My school').toString());
         }
-        if(active&&widget.role=='teacher'&&widget.schoolId!=null&&SchoolTenantScope.staffAttendanceEnabled&&SchoolTenantScope.teacherLeaveEnabled&&!(SchoolTenantScope.classworkEnabled&&SchoolTenantScope.classworkMemberEnabled)&&!(SchoolTenantScope.examsEnabled&&SchoolTenantScope.examMemberEnabled)){
+        if(active&&widget.role=='teacher'&&widget.schoolId!=null&&SchoolTenantScope.staffAttendanceEnabled&&SchoolTenantScope.teacherLeaveEnabled&&!(SchoolTenantScope.classworkEnabled&&SchoolTenantScope.classworkMemberEnabled)&&!(SchoolTenantScope.examsEnabled&&SchoolTenantScope.examMemberEnabled)&&!(SchoolTenantScope.financeEnabled&&SchoolTenantScope.financeMemberEnabled&&SchoolTenantScope.salaryEnabled)){
           return TeacherLeavePage(key:ValueKey('${widget.user.uid}:${school.id}'),tenantSchoolId:school.id,accountUid:widget.user.uid,embedded:true);
         }
         return ListView(padding: const EdgeInsets.all(24), children: [
@@ -74,7 +76,9 @@ class _TenantSchoolHomeState extends State<TenantSchoolHome> {
           if(active&&widget.role=='teacher'&&widget.schoolId!=null&&SchoolTenantScope.examsEnabled&&SchoolTenantScope.examMemberEnabled&&SchoolTenantScope.dmcEnabled)ListTile(leading:const Icon(Icons.rule_outlined),title:const Text('Grade Policy'),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>TeacherGradePolicyPage(staffId:'',member:TenantExamMember(schoolId:school.id,accountUid:widget.user.uid,role:'teacher'))))),
           if(active&&widget.role=='parent'&&widget.schoolId!=null&&SchoolTenantScope.examsEnabled&&SchoolTenantScope.examMemberEnabled)ListTile(leading:const Icon(Icons.fact_check_outlined),title:const Text('Examination results'),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>TenantParentResultsPage(member:TenantExamMember(schoolId:school.id,accountUid:widget.user.uid,role:'parent'))))),
           if(active&&widget.role=='parent'&&widget.schoolId!=null&&SchoolTenantScope.classworkEnabled&&SchoolTenantScope.classworkMemberEnabled)ListTile(leading:const Icon(Icons.assignment_outlined),title:const Text('Homework & assignments'),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>TenantParentHomeworkPage(schoolId:school.id,accountUid:widget.user.uid)))),
-          for (final name in ['Classes','Students','Staff','Attendance','Fees','Examinations','Documents'])
+          if(active&&widget.schoolId!=null&&SchoolTenantScope.financeEnabled&&SchoolTenantScope.financeMemberEnabled&&widget.role=='parent')ListTile(leading:const Icon(Icons.receipt_long_outlined),title:const Text('Fees and dues'),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>TenantParentFeesPage(member:TenantFinanceMember(schoolId:school.id,accountUid:widget.user.uid,role:'parent'))))),
+          if(active&&widget.schoolId!=null&&SchoolTenantScope.financeEnabled&&SchoolTenantScope.financeMemberEnabled&&SchoolTenantScope.salaryEnabled&&widget.role=='teacher')ListTile(leading:const Icon(Icons.payments_outlined),title:const Text('My salary'),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>TeacherPersonalPage(section:'salary',financeMember:TenantFinanceMember(schoolId:school.id,accountUid:widget.user.uid,role:'teacher'))))),
+          for (final name in ['Classes','Students','Staff','Attendance',if(!(active&&widget.schoolId!=null&&widget.role=='parent'&&SchoolTenantScope.financeEnabled&&SchoolTenantScope.financeMemberEnabled))'Fees','Examinations','Documents'])
             ListTile(leading: const Icon(Icons.lock_outline),title: Text(name),subtitle: const Text('Tenant migration pending')),
         ]);
       },

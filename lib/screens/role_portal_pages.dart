@@ -1,4 +1,6 @@
 import 'package:flutter/services.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import '../data/tenant_finance_member.dart';
 import 'global_search_page.dart';
 import '../data/analytics_period.dart';
 import 'analytics_period_selector.dart';
@@ -683,14 +685,68 @@ int? completedServiceMonths(String date,{DateTime? now}){
   if(start==null||start.isAfter(end))return null;
   return (end.year-start.year)*12+end.month-start.month-(end.day<start.day?1:0);
 }
+/// Discard private finance screens when the authenticated account changes.
+class TenantFinanceSession extends StatefulWidget {
+  const TenantFinanceSession({super.key,required this.member,required this.child});
+  final TenantFinanceMember member;
+  final Widget child;
+  @override State<TenantFinanceSession> createState()=>_TenantFinanceSessionState();
+}
+class _TenantFinanceSessionState extends State<TenantFinanceSession>{
+  late final _auth=FirebaseAuth.instance.authStateChanges();
+  @override Widget build(BuildContext context)=>StreamBuilder<User?>(
+    stream:_auth,builder:(context,snapshot){
+      if(snapshot.connectionState==ConnectionState.waiting)return const Scaffold(body:Center(child:CircularProgressIndicator()));
+      if(snapshot.data?.uid!=widget.member.accountUid||!widget.member.isCurrent)return const Scaffold(body:Center(child:Text('School account changed.')));
+      return widget.child;
+    });
+}
+class TenantParentFeesPage extends StatelessWidget{
+  const TenantParentFeesPage({super.key,required this.member});
+  final TenantFinanceMember member;
+  @override Widget build(BuildContext context)=>TenantFinanceSession(member:member,child:Scaffold(
+    appBar:AppBar(title:const Text('Fees and dues')),
+    body:_PortalLoad(load:member.children,content:(context,data){
+      final children=portalRows(data['children']);
+      return [
+        if(children.isEmpty)_notice('No verified linked children. Contact the school office.'),
+        for(final child in children)Card(child:ListTile(
+          title:Text(_value(child['name'])),subtitle:Text(_value(child['id'])),
+          trailing:const Icon(Icons.chevron_right),
+          onTap:child['id'] is String?()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>
+            _TenantParentFeeDetails(member:member,studentId:child['id'] as String,name:_value(child['name'])))):null,
+        )),
+      ];
+    }),
+  ));
+}
+class _TenantParentFeeDetails extends StatelessWidget{
+  const _TenantParentFeeDetails({required this.member,required this.studentId,required this.name});
+  final TenantFinanceMember member;
+  final String studentId,name;
+  @override Widget build(BuildContext context)=>TenantFinanceSession(member:member,child:Scaffold(
+    appBar:AppBar(title:Text('Fees and dues · $name')),
+    body:_PortalLoad(key:ValueKey(studentId),load:()=>member.fees(studentId),content:(context,data)=>[
+      if(data['advanceMinor']!=null)_notice('Available fee advance: '+_money(data['advanceMinor'])),
+      _ParentHistory(rows:portalRows(data['rows']),section:'fees'),
+      const Text('Inventory purchase history and printable concession letters are not available in this tenant pilot yet.'),
+    ]),
+  ));
+}
 class TeacherPersonalPage extends StatefulWidget{
-  const TeacherPersonalPage({super.key,required this.section});
+  const TeacherPersonalPage({super.key,required this.section,this.financeMember});
   final String section;
+  final TenantFinanceMember? financeMember;
   @override State<TeacherPersonalPage> createState()=>_TeacherPersonalPageState();
 }
 class _TeacherPersonalPageState extends State<TeacherPersonalPage>{
   String get section=>widget.section;
   Future<Map<String,dynamic>> _loadTeacherSection({bool force=false}){
+    final member=widget.financeMember;
+    if(member!=null){
+      if(section!='salary')throw StateError('This school member path supports salary only.');
+      return member.salary();
+    }
     final period=_period;
     final load=()=>TeacherPortalRepository().loadForPeriod(section,section=='profile'?null:period);
     if(section=='profile')return load();
@@ -699,9 +755,14 @@ class _TeacherPersonalPageState extends State<TeacherPersonalPage>{
   }
   late AnalyticsPeriod _period=AnalyticsPeriod.current(scope:section=='salary'?AnalyticsScope.month:AnalyticsScope.all);
   @override
-  Widget build(BuildContext context)=>Scaffold(
+  Widget build(BuildContext context){
+    final page=_buildPage(context);
+    final member=widget.financeMember;
+    return member==null?page:TenantFinanceSession(member:member,child:page);
+  }
+  Widget _buildPage(BuildContext context)=>Scaffold(
     appBar:AppBar(title:Text(section=='profile'?'My profile & contract':section=='salary'?'My salary':'Performance analytics')),
-    body:Column(children:[if(section!='profile')Padding(padding:const EdgeInsets.symmetric(horizontal:12),child:AnalyticsPeriodSelector(value:_period,onChanged:(v)=>setState(()=>_period=v))),Expanded(child:_PortalLoad(key:ValueKey(_period),load:()=>_loadTeacherSection(),refresh:()=>_loadTeacherSection(force:true),content:(context,data){
+    body:Column(children:[if(section!='profile')Padding(padding:const EdgeInsets.symmetric(horizontal:12),child:AnalyticsPeriodSelector(value:_period,onChanged:(v)=>setState(()=>_period=v))),Expanded(child:_PortalLoad(key:widget.financeMember==null?ValueKey(_period):ValueKey(widget.financeMember!.accountUid+':'+widget.financeMember!.schoolId),load:()=>_loadTeacherSection(),refresh:()=>_loadTeacherSection(force:true),content:(context,data){
       if(section=='profile'){
         final p=portalMap(data['profile']),c=portalMap(data['contract']);
         final months=completedServiceMonths(p['joinDate']?.toString()??'');
@@ -718,7 +779,7 @@ class _TeacherPersonalPageState extends State<TeacherPersonalPage>{
       if(section=='salary'){
         final rate=portalMap(data['rate']);
         return [_heading(context,'Current salary rate'),_notice(rate.isEmpty?'No salary rate set.':'Basic: ${_money(rate['basicMinor'])}\nAllowances: ${_money(rate['allowanceMinor'])}\nBonus: ${_money(rate['bonusMinor'])}\nTotal: ${_money(rate['amountMinor'])}'),
-          _heading(context,'Salary history'),_notice('Paid salaries: '+_period.label+'. Outstanding salaries from all months remain included.'),..._bills(rows)];
+          _heading(context,'Salary history'),_notice('Paid salaries: '+_period.label+'. Outstanding salaries from all months remain included.'),..._bills(widget.financeMember==null?rows:tenantSalaryRowsForPeriod(rows,_period))];
       }
       String percent(dynamic v)=>v is num?'${v.toStringAsFixed(1)}%':'Not available';
       return [
