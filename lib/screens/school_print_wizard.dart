@@ -10,7 +10,7 @@ import 'school_pdf_preview.dart';
 /// PDF handle, and cannot reparent a PDF viewer's internal GlobalKeys.
 class SchoolPrintWizard extends StatefulWidget {
   const SchoolPrintWizard({super.key,required this.bytes,required this.name,this.finishPaper=false,
-    this.paperFontSize=11,this.rebuildPaper,this.onPaperFontSizeChanged,this.previewLoader=loadSchoolPdfPreview,this.idCardLayout,this.idCardFlip='long'});
+    this.paperFontSize=11,this.rebuildPaper,this.onPaperFontSizeChanged,this.previewLoader=loadSchoolPdfPreview,this.idCardLayout,this.idCardFlip='long',this.beforeExport});
   final Uint8List bytes;
   final String name;
   final bool finishPaper;
@@ -20,6 +20,7 @@ class SchoolPrintWizard extends StatefulWidget {
   final Future<Uint8List> Function(double)? rebuildPaper;
   final ValueChanged<double>? onPaperFontSizeChanged;
   final SchoolPdfPreviewLoader previewLoader;
+  final Future<void> Function()? beforeExport;
   @override State<SchoolPrintWizard> createState()=>_SchoolPrintWizardState();
 }
 class _SchoolPrintWizardState extends State<SchoolPrintWizard>{
@@ -151,6 +152,8 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard>{
     if(_printing||_saving||_regenerating)return;
     setState(() => _saving = true);
     try {
+      await widget.beforeExport?.call();
+      if(!mounted)return;
       final path = await FilePicker.platform.saveFile(
         dialogTitle: 'Save generated PDF',
         fileName: widget.name.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_') + '.pdf',
@@ -178,6 +181,8 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard>{
     if(_busy||_pages==0)return;
     setState((){_printing=true;_error=null;});
     try{
+      await widget.beforeExport?.call();
+      if(!mounted)return;
       await _androidPrint.invokeMethod<void>('printPdf',{'bytes':_bytes,'name':widget.name,'pages':_pages,'landscape':_landscape,if(widget.idCardLayout!=null)'idCardLayout':widget.idCardLayout,if(widget.idCardLayout!=null)'idCardFlip':widget.idCardFlip});
       if(mounted)_message('Android print dialog opened.');
     }catch(e){
@@ -202,6 +207,7 @@ class _SchoolPrintWizardState extends State<SchoolPrintWizard>{
     setState(() { _printing = true; _error = null; _progress = 'Preparing print job…'; });
     bool started = false;
     try {
+      await widget.beforeExport?.call();
       if(!mounted)throw StateError('Print cancelled because the preview closed.');
       await _channel.invokeMethod<void>('begin', {'printer': _printer!, 'name': widget.name, 'landscape': _landscape,if(widget.idCardLayout!=null)'idCardLayout':widget.idCardLayout,if(widget.idCardLayout!=null)'idCardFlip':widget.idCardFlip});
       started = true;

@@ -127,7 +127,7 @@ exports.tenantDirectory=onRequest({region:'asia-south1',timeoutSeconds:60,maxIns
    const action=body.memberAction,role=body.memberRole;
    if(!financeMemberActions(role).includes(action))throw new TenantAccessError('Invalid member finance action',403);
    if(role==='teacher'&&process.env.TENANT_SALARY_ENABLED!=='true')throw new TenantAccessError('Salary access is not enabled yet',403);
-   if(action==='financeParentConcessions'&&process.env.TENANT_FEE_ADJUSTMENTS_ENABLED!=='true')throw new TenantAccessError('Fee concessions are not enabled yet',403);
+   if(['financeParentConcessions','financeParentConcessionPrint'].includes(action)&&process.env.TENANT_FEE_ADJUSTMENTS_ENABLED!=='true')throw new TenantAccessError('Fee concessions are not enabled yet',403);
    const member=await authorizeFinanceMember({auth:getAuth(),db:getFirestore(),token:match[1],schoolId:body.schoolId,role});
    return res.json(await financeMemberAction(member,{...body,action},role));
   }
@@ -173,6 +173,11 @@ exports.tenantFileAuthorization=onRequest({region:'asia-south1',timeoutSeconds:3
  const body=req.body;
  if(!body||typeof body!=='object'||Array.isArray(body))return res.status(400).json({error:'Invalid request'});
  try{
+  if(body.action==='financeConcessionLogo'){
+   if(process.env.TENANT_FINANCE_ENABLED!=='true'||process.env.TENANT_FINANCE_MEMBER_ENABLED!=='true'||process.env.TENANT_FEE_ADJUSTMENTS_ENABLED!=='true')throw new TenantAccessError('Member concession documents are not enabled yet',403);
+   const member=await authorizeFinanceMember({auth:getAuth(),db:getFirestore(),token:match[1],schoolId:body.schoolId,role:'parent'});
+   return res.json(await financeMemberAction(member,{...body,action:'financeParentConcessionPrint'},'parent',{logoOnly:true}));
+  }
   const scope=await authorizeSchoolOwner({auth:getAuth(),db:getFirestore(),token:match[1],schoolId:body.schoolId});
   return res.json(await fileAction(scope,body,tenantFileSecret.value(),req.get('X-Worker-Secret')));
  }catch(error){

@@ -22,6 +22,16 @@ export default {async fetch(request,env){
   const url=new URL(request.url),schoolId=url.searchParams.get('schoolId'),token=request.headers.get('Authorization');
   if(!token||!/^Bearer [^\s]+$/.test(token))return json({error:'Sign in required'},401);
   if(!schoolId||!/^[A-Za-z0-9_-]{1,128}$/.test(schoolId))return json({error:'Invalid school'},400);
+  if(url.pathname==='/v1/branding/concession-logo'&&request.method==='GET'){
+   const studentId=url.searchParams.get('studentId'),noticeId=url.searchParams.get('noticeId'),logoVersion=url.searchParams.get('version');
+   if(!/^ST-\d{4}-\d{4}$/.test(studentId??'')||!/^[A-Za-z0-9_-]{1,250}$/.test(noticeId??'')||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(logoVersion??''))return json({error:'Invalid concession logo request'},400);
+   const record=await authorize(env,token,{action:'financeConcessionLogo',schoolId,studentId,noticeId,logoVersion});
+   if(record.path!=='schools/'+schoolId+'/branding/logo/'+logoVersion||record.contentType!=='image/png'||!Number.isInteger(record.bytes)||record.bytes<33||record.bytes>1048576)return json({error:'School logo unavailable'},409);
+   const object=await env.FILES.get(record.path);
+   if(!object)return json({error:'File not found'},404);
+   if(object.size!==record.bytes)return json({error:'School logo changed. Reopen the letter.'},409);
+   return new Response(object.body,{headers:{'Content-Type':'image/png','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});
+  }
   if(url.pathname==='/v1/authorization-images'&&request.method==='GET')return json(await authorize(env,token,{action:'authorizationList',schoolId}));
   const auth=/^\/v1\/authorization-images\/(signature|badge)\/([1-4])$/.exec(url.pathname);
   if(auth&&['GET','PUT','DELETE'].includes(request.method)){

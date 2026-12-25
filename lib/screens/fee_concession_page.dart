@@ -9,24 +9,28 @@ import '../data/school_tenant_scope.dart';
 import '../data/school_print_identity.dart';
 import '../data/admission_storage.dart';
 import 'dart:typed_data';
+import '../data/tenant_finance_member.dart';
+import 'tenant_finance_session.dart';
 
 /// Explicit online action, so unavailable notices cannot break the existing
 /// parent fees screen or its offline view.
 class FeeConcessionPage extends StatefulWidget{
-  const FeeConcessionPage({super.key,required this.studentId,this.reviewer=false,this.tenant});
+  const FeeConcessionPage({super.key,required this.studentId,this.reviewer=false,this.tenant,this.member}):assert(tenant==null||member==null);
   final SchoolTenantScope? tenant;
+  final TenantFinanceMember? member;
   final String studentId;final bool reviewer;
   @override State<FeeConcessionPage> createState()=>_FeeConcessionPageState();
 }
 class _FeeConcessionPageState extends State<FeeConcessionPage>{
   final _client=SchoolAdminClient();
   final _uid=FirebaseAuth.instance.currentUser?.uid;
-  bool get _same=>mounted&&_uid!=null&&FirebaseAuth.instance.currentUser?.uid==_uid;
+  bool get _same=>mounted&&_uid!=null&&FirebaseAuth.instance.currentUser?.uid==_uid&&(widget.member?.isCurrent??true);
   late Future<List<Map<String,dynamic>>> _future=_load();
   bool _busy=false;String? _error;
   Future<List<Map<String,dynamic>>> _load()async{
     if(widget.tenant!=null&&(!SchoolTenantScope.financeEnabled||!SchoolTenantScope.feeAdjustmentsEnabled||widget.tenant!.uid!=_uid))throw StateError('School concession access unavailable.');
-    final r=await _client.request('feeConcessionList',{'studentId':widget.studentId},widget.tenant?.schoolId);
+    final member=widget.member;
+    final r=member==null?await _client.request('feeConcessionList',{'studentId':widget.studentId},widget.tenant?.schoolId):await member.concessions(widget.studentId);
     if(!_same)throw StateError('School account changed.');
     return (r['rows'] as List).map((v)=>Map<String,dynamic>.from(v as Map)).toList();
   }
@@ -37,7 +41,7 @@ class _FeeConcessionPageState extends State<FeeConcessionPage>{
     finally{if(mounted)setState(()=>_busy=false);}
   }
   Future<void> _approve()async=>_run(()async{
-    if(widget.tenant!=null)throw StateError('Use Fee Adjustments to approve and apply a reduction.');
+    if(widget.tenant!=null||widget.member!=null)throw StateError('Use Fee Adjustments to approve and apply a reduction.');
     final statement=await FinanceDocumentRepository().student(widget.studentId);
     if(!_same)return;
     final bills=statement.bills.where((b)=>b.remainingMinor>0).toList();
@@ -62,6 +66,21 @@ class _FeeConcessionPageState extends State<FeeConcessionPage>{
     if(_same)setState(()=>_future=_load());
   });
   Future<void> _print(Map<String,dynamic> row)async=>_run(()async{
+    final member=widget.member;
+    if(member!=null){
+      final noticeId=row['id'] as String;
+      final document=await member.concessionDocument(widget.studentId,noticeId);
+      final logo=await member.concessionLogo(document);
+      final bytes=await FinanceReportPdf.build(concessionPrint(document.row),branding:document.branding,registeredLogo:logo);
+      if(!_same)return;
+      Future<void> authorizeExport()async{
+        final latest=await member.concessionDocument(widget.studentId,noticeId);
+        if(!document.matches(latest)||!member.isCurrent)throw StateError('Approval letter or school branding changed. Reopen the letter.');
+      }
+      await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>TenantFinanceSession(member:member,
+        child:SchoolPrintWizard(bytes:bytes,name:'Fee concession - '+noticeId,beforeExport:authorizeExport))));
+      return;
+    }
     // Reauthorize the exact notice before exporting, including parent linkage.
     final latest=await _load();
     final selected=latest.firstWhere((r)=>r['id']==row['id'],orElse:()=>throw StateError('Approval notice is unavailable.'));
@@ -70,10 +89,14 @@ class _FeeConcessionPageState extends State<FeeConcessionPage>{
     final bytes=await FinanceReportPdf.build(concessionPrint(selected),branding:branding,registeredLogo:logo);
     if(_same)await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>SchoolPrintWizard(bytes:bytes,name:'Fee concession - '+selected['id'].toString())));
   });
-  @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Fee concession approvals'),actions:[
+  @override Widget build(BuildContext context){
+    final page=_buildPage(context),member=widget.member;
+    return member==null?page:TenantFinanceSession(member:member,child:page);
+  }
+  Widget _buildPage(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Fee concession approvals'),actions:[
     IconButton(onPressed:_busy?null:()=>setState(()=>_future=_load()),icon:const Icon(Icons.refresh),tooltip:'Refresh approvals'),
   ]),body:Column(children:[
-    if(widget.reviewer&&widget.tenant==null)Padding(padding:const EdgeInsets.all(10),child:FilledButton.icon(onPressed:_busy?null:_approve,icon:const Icon(Icons.add),label:const Text('Approve concession notice'))),
+    if(widget.reviewer&&widget.tenant==null&&widget.member==null)Padding(padding:const EdgeInsets.all(10),child:FilledButton.icon(onPressed:_busy?null:_approve,icon:const Icon(Icons.add),label:const Text('Approve concession notice'))),
     if(_busy)const LinearProgressIndicator(),
     if(_error!=null)Text(_error!,style:TextStyle(color:Theme.of(context).colorScheme.error)),
     Expanded(child:FutureBuilder<List<Map<String,dynamic>>>(future:_future,builder:(context,snapshot){

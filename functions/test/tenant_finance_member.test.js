@@ -3,6 +3,7 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {authorizeFinanceMember}=require('../tenant_authorization');
 const {financeMemberAction}=require('../tenant_finance_member');
+const {registryId}=require('../tenant_files');
 const child='ST-2026-0001',other='ST-2026-0002',staff='EMP-2026-0001';
 function fixture(role='parent'){
  const permission=role==='parent'?'parent_fees':'teacher_payroll';
@@ -74,4 +75,64 @@ test('concession response omits internal approval fields',async()=>{
  const f=fixture();f.records.set('schools/a/fee_concession_notices/n',{studentId:child,note:'Public',approvedBy:'private',reason:'private'});
  const r=await call(f,{action:'financeParentConcessions',studentId:child});
  assert.deepEqual(r.rows,[{id:'n',studentId:child,note:'Public'}]);
+});
+
+const logoVersion='00000000-0000-4000-8000-000000000001';
+const printRequest={action:'financeParentConcessionPrint',studentId:child,noticeId:'ADJ-1'};
+function printFixture(){
+ const f=fixture(),root='schools/a/';
+ f.records.set('schools/a',{status:'active',name:'Registered school A',phone:'123',ownerUid:'private-owner',billing:'private-billing'});
+ f.records.set(root+'fee_concession_notices/ADJ-1',{studentId:child,studentName:'Child',amountMinor:100,noticeKind:'applied',payableBeforeMinor:500,payableAfterMinor:400,note:'Public',approvedBy:'private-approver'});
+ const path=root+'branding/logo/'+logoVersion;
+ const record={path,kind:'logo',assetId:'school',contentType:'image/png',bytes:100};
+ f.records.set(root+'private_assets/logo_school',record);
+ f.records.set(root+'file_registry/'+registryId(path),record);
+ return {f,root,path,record};
+}
+test('exact concession print returns only verified child notice, public identity and logo version',async()=>{
+ const {f}=printFixture();
+ const r=await call(f,printRequest);
+ assert.deepEqual(r.branding,{name:'Registered school A',phone:'123'});
+ assert.equal(r.row.studentId,child);assert.equal(r.row.id,'ADJ-1');assert.equal(r.row.approvedBy,undefined);
+ assert.equal(r.logoVersion,logoVersion);assert.equal(r.path,undefined);assert.equal(f.queried.length,0);
+});
+test('concession print and logo cannot be used for other notices or children',async()=>{
+ const {f,root}=printFixture();
+ f.records.set(root+'fee_concession_notices/ADJ-other',{studentId:other,amountMinor:100});
+ await assert.rejects(call(f,{...printRequest,noticeId:'ADJ-other'}),{status:404});
+ await assert.rejects(call(f,{...printRequest,studentId:other}),{status:403});
+ await assert.rejects(call(f,{...printRequest,noticeId:'../ADJ-1'}),{status:400});
+ f.records.set('schools/b/fee_concession_notices/ADJ-cross',{studentId:child,amountMinor:100});
+ await assert.rejects(call(f,{...printRequest,noticeId:'ADJ-cross'}),{status:404});
+ const scope=await authorizeFinanceMember(f);
+ f.records.get(root+'users/u').linkedStudentIds=[];
+ await assert.rejects(financeMemberAction(scope,{...printRequest,logoVersion},'parent',{logoOnly:true}),{status:403});
+});
+test('logo access requires exact current registered version and never accepts arbitrary path',async()=>{
+ const {f,root,path,record}=printFixture(),scope=await authorizeFinanceMember(f);
+ const request={...printRequest,logoVersion,path:'schools/b/branding/logo/other'};
+ assert.deepEqual(await financeMemberAction(scope,request,'parent',{logoOnly:true}),{path,contentType:'image/png',bytes:100});
+ await assert.rejects(financeMemberAction(scope,{...request,logoVersion:'stale'},'parent',{logoOnly:true}),{status:404});
+ f.records.set(root+'private_assets/logo_school',{...record,path:path.replace('/a/','/b/')});
+ await assert.rejects(call(f,printRequest),{status:409});
+ f.records.delete(root+'private_assets/logo_school');
+ assert.equal((await call(f,printRequest)).logoVersion,'');
+ await assert.rejects(financeMemberAction(scope,request,'parent',{logoOnly:true}),{status:404});
+});
+test('concession logo worker authorizes exact notice before R2 and cannot use supplied path',async t=>{
+ const worker=(await import('../../cloudflare-tenant-files/worker.mjs')).default;
+ let denied=true,reads=0;
+ const path='schools/a/branding/logo/'+logoVersion;
+ t.mock.method(globalThis,'fetch',async(url,init)=>{
+  assert.match(url,/tenantFileAuthorization$/);
+  const b=JSON.parse(init.body);
+  assert.deepEqual(b,{action:'financeConcessionLogo',schoolId:'a',studentId:child,noticeId:'ADJ-1',logoVersion});
+  return denied?Response.json({error:'Denied'},{status:403}):Response.json({path,contentType:'image/png',bytes:100});
+ });
+ const env={FILES:{get:async p=>{assert.equal(p,path);reads++;return {size:100,body:new Uint8Array(100)};}}};
+ const url='https://example.test/v1/branding/concession-logo?schoolId=a&studentId='+child+'&noticeId=ADJ-1&version='+logoVersion+'&path=schools/b/secret';
+ const request=()=>new Request(url,{headers:{Authorization:'Bearer token'}});
+ assert.equal((await worker.fetch(request(),env)).status,403);assert.equal(reads,0);
+ denied=false;const response=await worker.fetch(request(),env);
+ assert.equal(response.status,200);assert.equal(response.headers.get('Cache-Control'),'private, no-store');assert.equal(reads,1);
 });

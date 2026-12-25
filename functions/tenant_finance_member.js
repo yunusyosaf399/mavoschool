@@ -1,11 +1,12 @@
 'use strict';
 const {TenantAccessError}=require('./tenant_authorization');
+const {registryId}=require('./tenant_files');
 const fail=(message,status=403)=>{throw new TenantAccessError(message,status);};
 const id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,250}$/.test(x);
 const month=x=>typeof x==='string'&&/^\d{4}-(0[1-9]|1[0-2])$/.test(x);
 const money=x=>Number.isSafeInteger(x)&&x>=0&&x<=100000000000;
 const pick=(data,keys)=>Object.fromEntries(keys.filter(k=>data[k]!==undefined).map(k=>[k,data[k]]));
-const financeMemberActions=role=>role==='parent'?['financeParentChildren','financeParentFees','financeParentConcessions']:role==='teacher'?['financeTeacherSalary']:[];
+const financeMemberActions=role=>role==='parent'?['financeParentChildren','financeParentFees','financeParentConcessions','financeParentConcessionPrint']:role==='teacher'?['financeTeacherSalary']:[];
 const get=async(tx,ref)=>(await tx.get(ref)).data();
 async function ownRows(tx,school,collection,field,value,limit){
  const rows=(await tx.get(school.collection(collection).where(field,'==',value).limit(limit+1))).docs;
@@ -25,8 +26,32 @@ function bill(row,role){
  if(d.billId!==row.id||!category||d.currency!=='PKR'||!month(d.month)||!money(d.amountMinor)||!money(d.paidMinor)||d.paidMinor>d.amountMinor||d.status!==(d.paidMinor===d.amountMinor?'paid':d.paidMinor===0?'unpaid':'partial'))fail('Invalid financial bill. Ask the school office to review.',409);
  return {id:row.id,...pick(d,['title','month','category','subcategory','amountMinor','paidMinor','status','currency','originalAmountMinor','adjustmentMinor','scholarshipBasisPoints','scholarshipNote','basicMinor','allowanceMinor','bonusMinor']),receipts:[]};
 }
-async function financeMemberAction(scope,b,role){
- if(!financeMemberActions(role).includes(b.action))fail('Invalid member finance action');
+const concessionFields=['studentId','billId','studentName','admissionNo','month','scope','amountMinor','note','date','adjustmentId','adjustmentType','noticeKind','payableBeforeMinor','payableAfterMinor'];
+async function concessionPrintRecord(tx,school,scope,studentId,noticeId){
+ if(!id(noticeId))fail('Invalid approval notice',400);
+ const d=await get(tx,school.collection('fee_concession_notices').doc(noticeId));
+ if(!d||d.studentId!==studentId)fail('Approval notice unavailable',404);
+ if(!money(d.amountMinor)||(['applied','reversed'].includes(d.noticeKind)&&(!money(d.payableBeforeMinor)||!money(d.payableAfterMinor))))fail('Invalid approval amounts. Ask the school office to review.',409);
+ const identity=await get(tx,school);
+ const branding={};
+ for(const k of ['name','address','phones','phone','email']){
+  if(typeof identity?.[k]==='string')branding[k]=identity[k].trim();
+ }
+ if(!branding.name)fail('Registered school identity unavailable',409);
+ const current=await get(tx,school.collection('private_assets').doc('logo_school'));
+ let logo=null;
+ if(current){
+  const prefix='schools/'+scope.schoolId+'/branding/logo/',path=current.path;
+  const version=typeof path==='string'&&path.startsWith(prefix)?path.slice(prefix.length):'';
+  if(!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(version)||current.kind!=='logo'||current.assetId!=='school'||current.contentType!=='image/png'||!Number.isInteger(current.bytes)||current.bytes<33||current.bytes>1048576)fail('Invalid registered school logo',409);
+  const registry=await get(tx,school.collection('file_registry').doc(registryId(path)));
+  if(!registry||['path','kind','assetId','contentType','bytes'].some(k=>registry[k]!==current[k]))fail('Registered school logo unavailable',409);
+  logo={path,version,bytes:current.bytes,contentType:'image/png'};
+ }
+ return {row:{id:noticeId,...pick(d,concessionFields)},branding,logo};
+}
+async function financeMemberAction(scope,b,role,{logoOnly=false}={}){
+ if(!financeMemberActions(role).includes(b.action)||logoOnly&&b.action!=='financeParentConcessionPrint')fail('Invalid member finance action');
  return scope.runTransaction(async(tx,school,actor)=>{
   if(!actor||actor.uid!==scope.uid||actor.role!==role)fail('Verified member required');
   let personId,field,collection;
@@ -45,7 +70,15 @@ async function financeMemberAction(scope,b,role){
    personId=b.studentId;field='studentId';collection='finance_fee_bills';
    if(b.action==='financeParentConcessions'){
     const rows=await ownRows(tx,school,'fee_concession_notices',field,personId,500);
-    return {rows:rows.map(r=>({id:r.id,...pick(r.data(),['studentId','billId','studentName','admissionNo','month','scope','amountMinor','note','date','adjustmentId','adjustmentType','noticeKind','payableBeforeMinor','payableAfterMinor'])}))};
+    return {rows:rows.map(r=>({id:r.id,...pick(r.data(),concessionFields)}))};
+   }
+   if(b.action==='financeParentConcessionPrint'){
+    const {row,branding,logo}=await concessionPrintRecord(tx,school,scope,personId,b.noticeId);
+    if(logoOnly){
+     if(!logo||logo.version!==b.logoVersion)fail('School logo changed or unavailable. Reopen the letter.',404);
+     return {path:logo.path,contentType:logo.contentType,bytes:logo.bytes};
+    }
+    return {row,branding,logoVersion:logo?.version??''};
    }
   }else{
    if(!/^EMP-\d{4}-\d{4}$/.test(actor.staffId??'')||(b.staffId!==undefined&&b.staffId!==actor.staffId))fail('Employee access unavailable');

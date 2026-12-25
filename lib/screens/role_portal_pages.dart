@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
-import 'package:firebase_auth/firebase_auth.dart';
+import 'tenant_finance_session.dart';
+import '../data/school_tenant_scope.dart';
 import '../data/tenant_finance_member.dart';
 import 'global_search_page.dart';
 import '../data/analytics_period.dart';
@@ -685,22 +686,6 @@ int? completedServiceMonths(String date,{DateTime? now}){
   if(start==null||start.isAfter(end))return null;
   return (end.year-start.year)*12+end.month-start.month-(end.day<start.day?1:0);
 }
-/// Discard private finance screens when the authenticated account changes.
-class TenantFinanceSession extends StatefulWidget {
-  const TenantFinanceSession({super.key,required this.member,required this.child});
-  final TenantFinanceMember member;
-  final Widget child;
-  @override State<TenantFinanceSession> createState()=>_TenantFinanceSessionState();
-}
-class _TenantFinanceSessionState extends State<TenantFinanceSession>{
-  late final _auth=FirebaseAuth.instance.authStateChanges();
-  @override Widget build(BuildContext context)=>StreamBuilder<User?>(
-    stream:_auth,builder:(context,snapshot){
-      if(snapshot.connectionState==ConnectionState.waiting)return const Scaffold(body:Center(child:CircularProgressIndicator()));
-      if(snapshot.data?.uid!=widget.member.accountUid||!widget.member.isCurrent)return const Scaffold(body:Center(child:Text('School account changed.')));
-      return widget.child;
-    });
-}
 class TenantParentFeesPage extends StatelessWidget{
   const TenantParentFeesPage({super.key,required this.member});
   final TenantFinanceMember member;
@@ -729,7 +714,10 @@ class _TenantParentFeeDetails extends StatelessWidget{
     body:_PortalLoad(key:ValueKey(studentId),load:()=>member.fees(studentId),content:(context,data)=>[
       if(data['advanceMinor']!=null)_notice('Available fee advance: '+_money(data['advanceMinor'])),
       _ParentHistory(rows:portalRows(data['rows']),section:'fees'),
-      const Text('Inventory purchase history and printable concession letters are not available in this tenant pilot yet.'),
+      if(SchoolTenantScope.feeAdjustmentsEnabled)OutlinedButton.icon(
+        onPressed:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>FeeConcessionPage(studentId:studentId,member:member))),
+        icon:const Icon(Icons.description_outlined),label:const Text('Fee concession approval letters')),
+      const Text('Inventory purchase history is not available in this tenant pilot yet.'),
     ]),
   ));
 }
