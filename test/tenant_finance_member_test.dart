@@ -22,6 +22,8 @@ void main(){
     expect(()=>parse({...documentData,'row':{'id':'ADJ-2','studentId':'ST-2026-0001'}}),throwsStateError);
     expect(()=>parse({...documentData,'branding':<String,dynamic>{}}),throwsStateError);
     expect(()=>parse({...documentData,'logoVersion':'schools/b/secret'}),throwsStateError);
+    expect(()=>parse({...documentData,'logoVersion':'00000000-0000-4000-8000-000000000001extra'}),throwsStateError);
+    expect(parse({...documentData,'logoVersion':''}).logoVersion,isEmpty);
   });
   final rows=<Map<String,dynamic>>[
     {'id':'old-paid','month':'2025-03','status':'paid'},

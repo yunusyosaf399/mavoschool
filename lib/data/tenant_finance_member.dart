@@ -64,15 +64,7 @@ class TenantConcessionDocument {
     final identity=Map<String,dynamic>.from(data['branding'] as Map);
     final version=data['logoVersion'];
     if(row['id']!=noticeId||row['studentId']!=studentId||version is! String||
-      version.isNotEmpty&&!RegExp(r'^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}
-
-/// Match the original payroll history: paid bills follow the period, but
-/// outstanding balances remain visible regardless of age. Filter a single
-/// verified response locally, rather than fetching again on period changes.
-List<Map<String,dynamic>> tenantSalaryRowsForPeriod(
-  Iterable<Map<String,dynamic>> rows,AnalyticsPeriod period,
-)=>rows.where((r)=>r['status']!='paid'||period.includesMonth((r['month']??'').toString())).toList();
-).hasMatch(version)){
+      version.isNotEmpty&&!RegExp(r'^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$').hasMatch(version)){
       throw StateError('Approval notice identity changed.');
     }
     return TenantConcessionDocument._(Map.unmodifiable(row),RegisteredPrintIdentity.fromData(identity),version,Map.unmodifiable(identity));
