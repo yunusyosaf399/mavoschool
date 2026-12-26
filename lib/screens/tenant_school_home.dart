@@ -3,6 +3,8 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import '../data/school_tenant_scope.dart';
 import 'owner_analytics.dart';
+import 'owner_dashboard.dart';
+import '../data/school_repository.dart';
 import 'finance_page.dart';
 import 'role_portal_pages.dart';
 import '../data/tenant_finance_member.dart';
@@ -86,9 +88,7 @@ class _TenantSchoolHomeState extends State<TenantSchoolHome> {
   );
 }
 
-/* Limited opt-in entry to audited original screens. The old full dashboard
- * still contains unscoped modules and is not mounted here. Destroying this
- * subtree when the membership/status gate changes also removes its routes. */
+// The original dashboard is mounted only after server-verified owner access.
 class _OwnerDirectoryPilot extends StatefulWidget {
   const _OwnerDirectoryPilot({super.key,required this.schoolId,required this.schoolName});
   final String schoolId,schoolName;
@@ -97,32 +97,45 @@ class _OwnerDirectoryPilot extends StatefulWidget {
 }
 class _OwnerDirectoryPilotState extends State<_OwnerDirectoryPilot> {
   late Future<SchoolTenantScope> scope=SchoolTenantScope.verifyOwner(schoolId:widget.schoolId);
-  final navigator=GlobalKey<NavigatorState>();
   @override
   Widget build(BuildContext context)=>FutureBuilder<SchoolTenantScope>(future:scope,builder:(context,snapshot){
     if(snapshot.hasError)return Center(child:TextButton(onPressed:()=>setState(()=>scope=SchoolTenantScope.verifyOwner(schoolId:widget.schoolId)),child:const Text('Verify school access again')));
     final tenant=snapshot.data;
     if(tenant==null)return const Center(child:CircularProgressIndicator());
-    return NavigatorPopHandler<void>(
-      onPopWithResult:(_){navigator.currentState?.maybePop();},
-      child:Navigator(key:navigator,onGenerateRoute:(_)=>MaterialPageRoute<void>(builder:(context)=>ListView(padding:const EdgeInsets.all(24),children:[
-        Text(widget.schoolName,style:Theme.of(context).textTheme.headlineSmall),
-        const Text('Directory preview • Original school screens'),
-        ListTile(leading:const Icon(Icons.class_outlined),title:const Text('Classes & subjects'),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>ClassesPage(tenant:tenant)))),
-        ListTile(leading:const Icon(Icons.people_outline),title:const Text('Staff'),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>StaffPage(tenant:tenant)))),
-        ListTile(leading:const Icon(Icons.manage_accounts_outlined),title:const Text('Users & accounts'),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>UsersPage(role:'owner',tenant:tenant)))),
-        ListTile(leading:const Icon(Icons.groups_outlined),title:const Text('Students'),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>StudentsPage(role:'owner',tenant:tenant)))),
-        ListTile(leading:const Icon(Icons.folder_outlined),title:const Text('Documents'),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>StudentDocumentsPage(role:'owner',tenant:tenant)))),
+    final modules=<int>{0,1,5,8,11,
+      if(SchoolTenantScope.attendanceEnabled)2,
+      if(SchoolTenantScope.financeEnabled)3,
+      if(SchoolTenantScope.examsEnabled||SchoolTenantScope.classworkEnabled)4,
+      if(SchoolTenantScope.academicEnabled)13,
+    };
+    return OwnerDashboard(
+      key:ValueKey('${tenant.uid}:${tenant.schoolId}'),
+      displayName:widget.schoolName,
+      tenantSchoolName:widget.schoolName,
+      tenantModuleIndices:modules,
+      summaryLoader:SchoolRepository(tenant:tenant).loadSummary,
+      financePreview:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+        if(SchoolTenantScope.performanceEnabled&&(SchoolTenantScope.examsEnabled||SchoolTenantScope.attendanceEnabled)||SchoolTenantScope.financeEnabled&&SchoolTenantScope.financeReportsEnabled)
+          OwnerAnalytics(slideshow:false,tenant:tenant),
         ListTile(leading:const Icon(Icons.branding_watermark_outlined),title:const Text('School branding'),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>TenantBrandingPage(tenant:tenant)))),
         ListTile(leading:const Icon(Icons.draw_outlined),title:const Text('Authorized signatures & seals'),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>AuthorizationSettingsPage(tenant:tenant)))),
-        if(SchoolTenantScope.attendanceEnabled)ListTile(leading:const Icon(Icons.fact_check_outlined),title:const Text('Attendance'),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>AttendancePage(role:'owner',tenant:tenant)))),
         if(SchoolTenantScope.staffAttendanceEnabled)ListTile(leading:const Icon(Icons.badge_outlined),title:const Text('Staff attendance'),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>StaffAttendancePage(tenant:tenant)))),
-        if(SchoolTenantScope.academicEnabled)ListTile(leading:const Icon(Icons.menu_book_outlined),title:const Text('Syllabus & academic planning'),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>SyllabusPage(role:'owner',tenant:tenant)))),
-        if(SchoolTenantScope.classworkEnabled)ListTile(leading:const Icon(Icons.assignment_outlined),title:const Text('Classwork & homework'),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>ExaminationsPage(role:'owner',initialFilter:'assignment',tenant:tenant)))),
-        if(SchoolTenantScope.performanceEnabled&&(SchoolTenantScope.examsEnabled||SchoolTenantScope.attendanceEnabled)||SchoolTenantScope.financeEnabled&&SchoolTenantScope.financeReportsEnabled)ListTile(leading:const Icon(Icons.analytics_outlined),title:const Text('School analytics'),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>Scaffold(appBar:AppBar(title:const Text('School analytics')),body:SingleChildScrollView(padding:const EdgeInsets.all(12),child:OwnerAnalytics(slideshow:false,tenant:tenant)))))),
-        if(SchoolTenantScope.examsEnabled)ListTile(leading:const Icon(Icons.event_note_outlined),title:const Text('Examinations'),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>ExaminationsPage(role:'owner',tenant:tenant)))),
-        if(SchoolTenantScope.financeEnabled)ListTile(leading:const Icon(Icons.payments_outlined),title:const Text('Fees & Finance'),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>FinancePage(role:'owner',tenant:tenant)))),
-        for(final name in [if(!SchoolTenantScope.classworkEnabled)'Classwork & homework',if(!SchoolTenantScope.academicEnabled)'Academic planning',if(!SchoolTenantScope.attendanceEnabled)'Attendance',if(!SchoolTenantScope.staffAttendanceEnabled)'Staff attendance',if(!SchoolTenantScope.financeEnabled)'Fees',if(!SchoolTenantScope.examsEnabled)'Examinations'])ListTile(leading:const Icon(Icons.lock_outline),title:Text(name),subtitle:const Text('Tenant integration pending')),
-      ]))));
+      ]),
+      tenantModuleBuilder:(index,tab,filter,action,financeAction){
+        if(!modules.contains(index))return const Center(child:Text('Module unavailable'));
+        return switch(index){
+          0=>StudentsPage(role:'owner',tenant:tenant,openAdmission:action,openPromotion:filter=='promotion'||filter=='yearClosing',openYearClosing:filter=='yearClosing',initialStatus:filter.startsWith('status:')?filter.substring(7):'current'),
+          1=>ClassesPage(tenant:tenant,openCreate:action),
+          2=>AttendancePage(role:'owner',tenant:tenant,initialTab:tab),
+          3=>FinancePage(role:'owner',tenant:tenant,initialTab:tab,initialAction:financeAction),
+          4=>ExaminationsPage(role:'owner',tenant:tenant,initialFilter:!SchoolTenantScope.examsEnabled?'assignment':filter,openCreate:action),
+          5=>StaffPage(tenant:tenant,initialTab:tab,openAddStaff:action),
+          8=>UsersPage(role:'owner',tenant:tenant,openCreate:action),
+          11=>StudentDocumentsPage(role:'owner',tenant:tenant,initialTab:tab,initialGenerator:filter),
+          13=>SyllabusPage(role:'owner',tenant:tenant),
+          _=>const Center(child:Text('Module unavailable')),
+        };
+      },
+    );
   });
 }
