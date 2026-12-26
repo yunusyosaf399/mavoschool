@@ -114,6 +114,7 @@ const {accountAction}=require('./tenant_accounts');
 const {classworkAction,classworkTeacherActions,classworkParentActions}=require('./tenant_classwork');
 const {examAction,examTeacherActions,examParentActions}=require('./tenant_exams');
 const {financeMemberAction,financeMemberActions}=require('./tenant_finance_member');
+const {authorizeInventoryMember,inventoryMemberAction}=require('./tenant_inventory_member');
 exports.tenantDirectory=onRequest({region:'asia-south1',timeoutSeconds:60,maxInstances:5},async(req,res)=>{
  res.set('Cache-Control','private, no-store');
  if(req.method!=='POST')return res.status(405).json({error:'POST required'});
@@ -122,6 +123,12 @@ exports.tenantDirectory=onRequest({region:'asia-south1',timeoutSeconds:60,maxIns
  const body=req.body;
  if(!body||typeof body!=='object'||Array.isArray(body))return res.status(400).json({error:'Invalid request'});
  try{
+  if(body.action==='inventoryMember'){
+   if(process.env.TENANT_INVENTORY_ENABLED!=='true')throw new TenantAccessError('Tenant inventory is not enabled yet',403);
+   const action=body.memberAction,role=body.memberRole;
+   const member=await authorizeInventoryMember({auth:getAuth(),db:getFirestore(),token:match[1],schoolId:body.schoolId,role,action});
+   return res.json(await inventoryMemberAction(member,{...body,action},()=>FieldValue.serverTimestamp()));
+  }
   if(body.action==='financeMember'){
    if(process.env.TENANT_FINANCE_ENABLED!=='true'||process.env.TENANT_FINANCE_MEMBER_ENABLED!=='true')throw new TenantAccessError('Member finance access is not enabled yet',403);
    const action=body.memberAction,role=body.memberRole;
