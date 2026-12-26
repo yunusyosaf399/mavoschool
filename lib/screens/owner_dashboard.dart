@@ -58,15 +58,22 @@ class OwnerDashboard extends StatefulWidget {
     this.moduleBuilder,
     this.financeRepository,
     this.permissions=const {},
+    this.tenantSchoolName,
+    this.tenantModuleBuilder,
+    this.tenantModuleIndices=const {},
   });
 
   final String displayName;
+  final String? tenantSchoolName;
+  final Set<int> tenantModuleIndices;
+  final Widget Function(int index,int tab,String filter,bool action,String financeAction)? tenantModuleBuilder;
+  bool get tenantMode=>tenantSchoolName!=null;
   final String role;
   final Map<String,bool> permissions;
   final FinanceRepository? financeRepository;
   bool get examAccess=>role=='owner'||role=='it_admin'||schoolPermission(permissions,'principal_exams');
-  bool get messageAccess=>role=='owner'||schoolPermission(permissions,'messages');
-  bool get messageAdmin=>role=='owner'||role=='principal';
+  bool get messageAccess=>!tenantMode&&(role=='owner'||schoolPermission(permissions,'messages'));
+  bool get messageAdmin=>!tenantMode&&(role=='owner'||role=='principal');
   // Optional sources make navigation and scrolling testable without Firebase.
   final Future<SchoolSummary> Function()? summaryLoader;
   final Widget? financePreview;
@@ -433,14 +440,15 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     }
     void sub(int index,String id,String title,String kind,{int tab=0,String filter='term',bool action=false,String financeAction='',String keywords=''}) {
       if(!allowed.contains(_modules[index]))return;
+      if(widget.tenantMode&&index==0&&['library','alumni','discipline','exit'].contains(filter))return;
       add(id,title,_modules[index].title,kind,()=>unawaited(_openModule(index,tab:tab,filter:filter,action:action,financeAction:financeAction,preserve:true)),keywords:keywords);
     }
     add('dashboard','Dashboard','Dashboard','Screens',()=>unawaited(_safeHome()));
     add('search','Global search','Dashboard','Screens',_search,keywords:'find command palette');
     add('settings','Dashboard settings','Settings','Screens',_settings);
     // Keep the original search/shortcut ID so saved owner shortcuts still work.
-    if(widget.role=='owner')add('module.12','Backup & Export','Settings','Screens',_openBackupSettings,keywords:'backup export JSON Excel CSV database download');
-    if(!_itAdmin)add('settings.storageSync','Storage & synchronization','Settings','Screens',()=>unawaited(_showPage(-3,const SchoolSyncSettingsPage(),preserve:true)),keywords:'offline cache download history retention sync storage');
+    if(widget.role=='owner'&&!widget.tenantMode)add('module.12','Backup & Export','Settings','Screens',_openBackupSettings,keywords:'backup export JSON Excel CSV database download');
+    if(!_itAdmin&&!widget.tenantMode)add('settings.storageSync','Storage & synchronization','Settings','Screens',()=>unawaited(_showPage(-3,const SchoolSyncSettingsPage(),preserve:true)),keywords:'offline cache download history retention sync storage');
     if(widget.messageAdmin)add('school.notices','School notifications','Dashboard','Screens',()=>unawaited(_openSchoolNotices()),keywords:'alerts pending finance salary attendance marks inventory approvals');
     if(widget.messageAdmin){
       add('teacher.leave','Staff leave requests','Leave requests','Tabs',()=>unawaited(_showPage(-5,const LeaveManagementPage(initialTab:1),preserve:true)),keywords:'staff absence teacher leave approve reject substitution');
@@ -676,7 +684,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
   }
 
   void _openBackupSettings(){
-    if(widget.role!='owner')return;
+    if(widget.role!='owner'||widget.tenantMode)return;
     unawaited(_showPage(-3,widget.moduleBuilder?.call(12)??const BackupExportPage(),preserve:true));
   }
 
@@ -684,6 +692,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
     unawaited(_showPage(-3, _DashboardSettings(
       pinned: _pinned, slideshow: _slideshow, expandOnHover: _expandOnHover,
       owner: widget.role == 'owner',
+      tenantMode:widget.tenantMode,
       onPinned: (v) => _setPreferences(pinned: v),
       onExpandOnHover: (v) => _setPreferences(expandOnHover: v),
       onSlideshow: (v) => _setPreferences(slideshow: v),
@@ -730,7 +739,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
           child: expanded ? Row(children: [
             Image.asset('assets/icon/app_icon.png',width:38,height:38,fit:BoxFit.contain),
             const SizedBox(width:8),
-            const Expanded(child: Text('Suffah\nHigh School', style:TextStyle(fontSize:16,fontWeight:FontWeight.w800))),
+            Expanded(child: Text(widget.tenantSchoolName??'Suffah\nHigh School', style:const TextStyle(fontSize:16,fontWeight:FontWeight.w800))),
             if(!drawer) IconButton(tooltip:_pinned?'Collapse navigation':'Pin expanded navigation',onPressed:_savingPreferences?null:()=>_setPreferences(pinned:!_pinned),
               icon:Icon(_pinned?Icons.keyboard_double_arrow_left:Icons.push_pin_outlined,color:_colors.primary)),
           ]) : Column(children:[
@@ -852,7 +861,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${module.title} is planned for a future version.')));
       return;
     }
-    final page = widget.moduleBuilder?.call(index) ?? (switch(index) {
+    final page = widget.tenantMode ? (widget.tenantModuleBuilder?.call(index,tab,filter,action,financeAction)??const Center(child:Text('Module unavailable'))) : widget.moduleBuilder?.call(index) ?? (switch(index) {
       0 => filter=='library'?LibraryPage(role:_moduleRole):filter=='alumni'?const AlumniPage():filter=='discipline'?StudentDisciplinePage(role:_moduleRole):filter=='exit'?StudentExitRegisterPage(role:_moduleRole):SchoolCachedModule(title:'Students',categories:const ['Students','Classes'],initialCategory:'Students',
         enabled:!_itAdmin,liveBuilder:(restored)=>StudentsPage(role:_moduleRole,openAdmission:action&&!restored,openPromotion:filter=='promotion'||filter=='yearClosing',openYearClosing:filter=='yearClosing',initialStatus:filter.startsWith('status:')?filter.substring(7):'current')),
       1 => SchoolCachedModule(title:'Classes & sections',categories:const ['Classes'],
@@ -878,7 +887,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
 
   List<_DashboardModule> get _shownModules => [
     for(final i in [0,1,13,2,3,4,5,9,10,11,8,6,7])
-      if ((widget.role=='owner'||(_itAdmin&&![8,12].contains(i))||![8,9,10,12,14].contains(i)) &&
+      if ((!widget.tenantMode||widget.tenantModuleIndices.contains(i)) && (widget.role=='owner'||(_itAdmin&&![8,12].contains(i))||![8,9,10,12,14].contains(i)) &&
           (i!=4||widget.examAccess) && (i!=7||widget.messageAccess) &&
           (i!=13||_operator||schoolPermission(widget.permissions,'principal_syllabus'))) _modules[i],
   ];
@@ -914,7 +923,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
                 )))),
                 const SizedBox(width:12),
               ] else IconButton(key:const Key('dashboard_global_search'),tooltip:'Global search',onPressed:_search,icon:const Icon(Icons.search)),
-              if(widget.role=='owner')
+              if(widget.role=='owner'&&(!widget.tenantMode||widget.tenantModuleIndices.contains(3)))
                 if(width>620)FilledButton.tonalIcon(key:const Key('dashboard_cashbook'),onPressed:()=>_openModule(3,tab:9),icon:const Icon(Icons.account_balance_wallet_outlined),label:const Text('Cashbook'))
                 else IconButton(key:const Key('dashboard_cashbook'),tooltip:'Cashbook',onPressed:()=>_openModule(3,tab:9),icon:const Icon(Icons.account_balance_wallet_outlined))
               else if(width>620)ConstrainedBox(constraints:const BoxConstraints(maxWidth:110),child:Text(widget.displayName,maxLines:1,overflow:TextOverflow.ellipsis)),
@@ -1052,7 +1061,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
           child:AppBar(
             toolbarHeight:toolbarHeight,
             key:const Key('school_main_toolbar'),
-            title:const Text('Suffah High School'),actions:[
+            title:Text(widget.tenantSchoolName??'Suffah High School'),actions:[
               _communicationActions(),
             ],
           ),
@@ -1118,9 +1127,9 @@ class _DashboardBody extends StatelessWidget {
 
 class _DashboardSettings extends StatefulWidget {
   const _DashboardSettings({required this.pinned,required this.slideshow,required this.owner,
-    required this.expandOnHover,required this.onPinned,required this.onSlideshow,required this.onExpandOnHover,required this.onShortcuts,required this.onBackup});
+    required this.expandOnHover,required this.onPinned,required this.onSlideshow,required this.onExpandOnHover,required this.onShortcuts,required this.onBackup,this.tenantMode=false});
   final VoidCallback onShortcuts,onBackup;
-  final bool pinned,slideshow,owner,expandOnHover;
+  final bool pinned,slideshow,owner,expandOnHover,tenantMode;
   final ValueChanged<bool> onPinned,onSlideshow,onExpandOnHover;
   @override State<_DashboardSettings> createState()=>_DashboardSettingsState();
 }
@@ -1128,16 +1137,16 @@ class _DashboardSettingsState extends State<_DashboardSettings>{
   late bool pinned=widget.pinned, slideshow=widget.slideshow, expandOnHover=widget.expandOnHover;
   @override Widget build(BuildContext context)=>Scaffold(appBar: AppBar(toolbarHeight: MediaQuery.sizeOf(context).width>=1100?42:kToolbarHeight,title:const Text('Dashboard settings')),
     body:ListView(padding:const EdgeInsets.all(16),children:[
-      ListTile(leading:const Icon(Icons.palette_outlined),title:const Text('Appearance and account settings'),onTap:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>const SchoolSettingsPage()))),
+      if(!widget.tenantMode)ListTile(leading:const Icon(Icons.palette_outlined),title:const Text('Appearance and account settings'),onTap:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>const SchoolSettingsPage()))),
       SwitchListTile(title:const Text('Expanded desktop sidebar'),value:pinned,onChanged:(v){setState(()=>pinned=v);widget.onPinned(v);}),
       SwitchListTile(key:const Key('sidebar_hover_setting'),title:const Text('Expand sidebar on hover'),
         subtitle:const Text('Temporarily expand a collapsed desktop sidebar when the mouse enters it.'),
         value:expandOnHover,onChanged:(v){setState(()=>expandOnHover=v);widget.onExpandOnHover(v);}),
-      ListTile(leading:const Icon(Icons.notifications_outlined),title:const Text('Automatic notices'),onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const SchoolAutomationNoticesPage()))),
-      ListTile(leading:const Icon(Icons.fact_check_outlined),title:const Text('Notification diagnostics'),onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const NotificationDiagnosticsPage()))),
-      if(widget.owner)ListTile(key:const Key('dashboard_backup_settings'),leading:const Icon(Icons.download_for_offline_outlined),title:const Text('Backup & Export'),subtitle:const Text('Download school data on request'),trailing:const Icon(Icons.chevron_right),onTap:widget.onBackup),
-      if(widget.owner)ListTile(leading:const Icon(Icons.settings_outlined),title:const Text('Automation & notifications'),onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const SchoolAutomationSettingsPage()))),
-      if(widget.owner)ListTile(leading:const Icon(Icons.auto_awesome),title:const Text('AI configuration'),onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const AiConfigurationPage()))),
+      if(!widget.tenantMode)ListTile(leading:const Icon(Icons.notifications_outlined),title:const Text('Automatic notices'),onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const SchoolAutomationNoticesPage()))),
+      if(!widget.tenantMode)ListTile(leading:const Icon(Icons.fact_check_outlined),title:const Text('Notification diagnostics'),onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const NotificationDiagnosticsPage()))),
+      if(widget.owner&&!widget.tenantMode)ListTile(key:const Key('dashboard_backup_settings'),leading:const Icon(Icons.download_for_offline_outlined),title:const Text('Backup & Export'),subtitle:const Text('Download school data on request'),trailing:const Icon(Icons.chevron_right),onTap:widget.onBackup),
+      if(widget.owner&&!widget.tenantMode)ListTile(leading:const Icon(Icons.settings_outlined),title:const Text('Automation & notifications'),onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const SchoolAutomationSettingsPage()))),
+      if(widget.owner&&!widget.tenantMode)ListTile(leading:const Icon(Icons.auto_awesome),title:const Text('AI configuration'),onTap:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>const AiConfigurationPage()))),
       if(widget.owner)ListTile(leading:const Icon(Icons.keyboard),title:const Text('Keyboard shortcuts'),subtitle:const Text('Customize shortcuts for screens, tabs and actions'),onTap:widget.onShortcuts),
       if(widget.owner)SwitchListTile(title:const Text('Dashboard slideshow'),subtitle:const Text('Rotate finance cards every 6 seconds and graphs every 10 seconds'),
         value:slideshow,onChanged:(v){setState(()=>slideshow=v);widget.onSlideshow(v);}),
