@@ -1,0 +1,67 @@
+name: MavoSchool tenant functions deployment
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_project:
+        description: Type mavoschool-c37c3 to authorize deployment
+        required: true
+        type: string
+      deploy_file_authorization:
+        description: Also deploy file authorization (requires existing Secret Manager configuration)
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: mavoschool-tenant-functions-deploy
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate deployment target
+        env:
+          CONFIRM_PROJECT: ${{ inputs.confirm_project }}
+        run: |
+          set -eu
+          test "$CONFIRM_PROJECT" = mavoschool-c37c3
+          node -e 'const f=require("./firebase.json"); if(f.functions.source!=="functions" || f.functions.runtime!=="nodejs22" || f.firestore.rules!=="firestore.platform.rules") throw Error("Unexpected Firebase configuration");'
+      - name: Install and verify backend
+        working-directory: functions
+        run: |
+          set -eu
+          if [ -f package-lock.json ]; then npm ci --ignore-scripts; else npm install --ignore-scripts --no-audit --no-fund; fi
+          node --check index.js
+          for file in tenant_*.js; do node --check "$file"; done
+          node --test test/tenant_*.test.js
+      - name: Deploy allowlisted tenant HTTPS functions
+        env:
+          SERVICE_ACCOUNT: ${{ secrets.FIREBASE_ADMIN_SERVICE_ACCOUNT_JSON }}
+          DEPLOY_FILES: ${{ inputs.deploy_file_authorization }}
+        run: |
+          set -eu
+          umask 077
+          export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/firebase-tenant-deploy.json"
+          trap 'rm -f "$GOOGLE_APPLICATION_CREDENTIALS"' EXIT
+          printf '%s' "$SERVICE_ACCOUNT" > "$GOOGLE_APPLICATION_CREDENTIALS"
+          unset SERVICE_ACCOUNT
+          node -e 'const c=require(process.env.GOOGLE_APPLICATION_CREDENTIALS); if(c.type!=="service_account" || c.project_id!=="mavoschool-c37c3") throw Error("Wrong Firebase service account");'
+          TARGETS=functions:tenantDirectory
+          if [ "$DEPLOY_FILES" = true ]; then TARGETS="$TARGETS,functions:tenantFileAuthorization"; fi
+          npx --yes firebase-tools@14 deploy --only "$TARGETS" --project mavoschool-c37c3 --non-interactive
+      - name: Verify unauthenticated requests are denied
+        env:
+          DEPLOY_FILES: ${{ inputs.deploy_file_authorization }}
+        run: |
+          set -eu
+          for name in tenantDirectory $(if [ "$DEPLOY_FILES" = true ]; then echo tenantFileAuthorization; fi); do
+            url="https://asia-south1-mavoschool-c37c3.cloudfunctions.net/$name"
+            status=$(curl --silent --show-error --max-time 30 --retry 3 --output "$RUNNER_TEMP/tenant-probe.json" --write-out '%{http_code}' --request POST --header 'Content-Type: application/json' --data '{}' "$url")
+            test "$status" = 401
+          done
+          echo "Tenant endpoints reject unauthenticated requests."
