@@ -28,7 +28,12 @@ const {saveSchedules}=require('./tenant_finance_scheduler');
 const {inventoryActions,inventoryAction}=require('./tenant_inventory');
 const {checkoutActions,checkoutAction}=require('./tenant_inventory_checkout');
 const {inventoryReport}=require('./tenant_inventory_reports');
+const {inventoryRead,readActions}=require('./tenant_inventory_member');
 async function directoryAction(scope,body,stamp){
+ if([...readActions,'inventoryListCosts','inventoryListPurchases'].includes(body.action)){
+  if(process.env.TENANT_INVENTORY_ENABLED!=='true')throw new TenantAccessError('Tenant inventory is not enabled yet',403);
+  return inventoryRead(scope,body);
+ }
  if(body.action==='inventoryReport'){
   if(process.env.TENANT_INVENTORY_ENABLED!=='true')throw new TenantAccessError('Tenant inventory is not enabled yet',403);
   return inventoryReport(scope,body);
