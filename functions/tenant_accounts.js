@@ -1,7 +1,7 @@
 'use strict';
 const {TenantAccessError}=require('./tenant_authorization');
 const rolePermissions={
- it_admin:['messages'],examiner:['messages'],accountant:['messages'],clerk:['messages'],canteen_seller:['messages'],inventory_manager:['messages'],
+ it_admin:['messages'],examiner:['messages'],accountant:['messages'],clerk:['messages'],canteen_seller:['messages','inventory_access'],inventory_manager:['messages','inventory_access'],
  parent:['parent_profile','parent_fees','parent_attendance','parent_exams','parent_documents','parent_syllabus','messages'],
  teacher:['teacher_profile','teacher_payroll','teacher_academics','teacher_classwork','teacher_attendance','teacher_analytics','teacher_syllabus','messages'],
  principal:['principal_exams','principal_syllabus','messages']
