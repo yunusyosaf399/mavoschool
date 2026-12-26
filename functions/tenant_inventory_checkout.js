@@ -75,6 +75,7 @@ async function checkoutAction(scope,body,stamp){
   }else{
    const orderRef=orders.doc(input.orderId),order=(await tx.get(orderRef)).data();
    if(!order||!Array.isArray(order.lineIds)||order.lineIds.length<1||order.lineIds.length>6||!order.lineIds.every(id)||new Set(order.lineIds).size!==order.lineIds.length)fail('Order not found',404);
+   if(scope.role==='canteen_seller'&&order.sellerUid!==actor)fail('Order not found',404);
    const refs=order.lineIds.map(v=>sales.doc(v)),snaps=await Promise.all(refs.map(r=>tx.get(r))),rows=snaps.map(s=>s.data());
    if(rows.some(r=>!r||r.orderId!==input.orderId||r.sellerUid!==order.sellerUid||!int(r.totalMinor,1,Number.MAX_SAFE_INTEGER)||!int(r.paidMinor,0,r.totalMinor)))fail('Order changed',409);
    const due=rows.reduce((s,r)=>s+r.totalMinor-r.paidMinor,0),paid=rows.reduce((s,r)=>s+r.paidMinor,0);
