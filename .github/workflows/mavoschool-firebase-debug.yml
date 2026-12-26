@@ -1,6 +1,15 @@
 name: MavoSchool Firebase debug builds
 on:
   workflow_dispatch:
+    inputs:
+      enable_owner_dashboard:
+        description: Enable original tenant owner dashboard (requires deployed tenantDirectory)
+        type: boolean
+        default: true
+      enable_configured_modules:
+        description: Include explicitly enabled repository TENANT_*_UI variables
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -29,7 +38,33 @@ jobs:
         shell: bash
         env:
           TENANT_R2_WORKER_URL: ${{ vars.TENANT_R2_WORKER_URL }}
-          TENANT_DIRECTORY_UI: ${{ vars.TENANT_DIRECTORY_UI }}
+          TENANT_DIRECTORY_UI: ${{ inputs.enable_owner_dashboard }}
+          ENABLE_CONFIGURED_MODULES: ${{ inputs.enable_configured_modules }}
+          TENANT_STUDENT_EXIT_UI: ${{ vars.TENANT_STUDENT_EXIT_UI }}
+          TENANT_CERTIFICATE_UI: ${{ vars.TENANT_CERTIFICATE_UI }}
+          TENANT_ATTENDANCE_UI: ${{ vars.TENANT_ATTENDANCE_UI }}
+          TENANT_STAFF_ATTENDANCE_UI: ${{ vars.TENANT_STAFF_ATTENDANCE_UI }}
+          TENANT_TEACHER_LEAVE_UI: ${{ vars.TENANT_TEACHER_LEAVE_UI }}
+          TENANT_ACADEMIC_UI: ${{ vars.TENANT_ACADEMIC_UI }}
+          TENANT_TIMETABLE_UI: ${{ vars.TENANT_TIMETABLE_UI }}
+          TENANT_CLASSWORK_UI: ${{ vars.TENANT_CLASSWORK_UI }}
+          TENANT_CLASSWORK_MEMBER_UI: ${{ vars.TENANT_CLASSWORK_MEMBER_UI }}
+          TENANT_EXAMS_UI: ${{ vars.TENANT_EXAMS_UI }}
+          TENANT_EXAM_MEMBER_UI: ${{ vars.TENANT_EXAM_MEMBER_UI }}
+          TENANT_DMC_UI: ${{ vars.TENANT_DMC_UI }}
+          TENANT_EXAM_DOCUMENTS_UI: ${{ vars.TENANT_EXAM_DOCUMENTS_UI }}
+          TENANT_EXAM_AUTHORING_UI: ${{ vars.TENANT_EXAM_AUTHORING_UI }}
+          TENANT_PERFORMANCE_UI: ${{ vars.TENANT_PERFORMANCE_UI }}
+          TENANT_FINANCE_UI: ${{ vars.TENANT_FINANCE_UI }}
+          TENANT_FINANCE_MEMBER_UI: ${{ vars.TENANT_FINANCE_MEMBER_UI }}
+          TENANT_FEE_ADJUSTMENTS_UI: ${{ vars.TENANT_FEE_ADJUSTMENTS_UI }}
+          TENANT_QUICK_PAY_UI: ${{ vars.TENANT_QUICK_PAY_UI }}
+          TENANT_SALARY_UI: ${{ vars.TENANT_SALARY_UI }}
+          TENANT_EXPENSES_UI: ${{ vars.TENANT_EXPENSES_UI }}
+          TENANT_CASHBOOK_UI: ${{ vars.TENANT_CASHBOOK_UI }}
+          TENANT_FINANCE_AUDIT_UI: ${{ vars.TENANT_FINANCE_AUDIT_UI }}
+          TENANT_FINANCE_SCHEDULER_UI: ${{ vars.TENANT_FINANCE_SCHEDULER_UI }}
+          TENANT_FINANCE_REPORTS_UI: ${{ vars.TENANT_FINANCE_REPORTS_UI }}
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
           FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
           FIREBASE_MESSAGING_SENDER_ID: ${{ vars.FIREBASE_MESSAGING_SENDER_ID }}
@@ -61,6 +96,11 @@ jobs:
           if os.environ.get('TENANT_R2_WORKER_URL'):
               cfg['TENANT_R2_WORKER_URL'] = os.environ['TENANT_R2_WORKER_URL']
           cfg['TENANT_DIRECTORY_UI'] = os.environ.get('TENANT_DIRECTORY_UI','').lower() == 'true'
+          optional = ["TENANT_STUDENT_EXIT_UI","TENANT_CERTIFICATE_UI","TENANT_ATTENDANCE_UI","TENANT_STAFF_ATTENDANCE_UI","TENANT_TEACHER_LEAVE_UI","TENANT_ACADEMIC_UI","TENANT_TIMETABLE_UI","TENANT_CLASSWORK_UI","TENANT_CLASSWORK_MEMBER_UI","TENANT_EXAMS_UI","TENANT_EXAM_MEMBER_UI","TENANT_DMC_UI","TENANT_EXAM_DOCUMENTS_UI","TENANT_EXAM_AUTHORING_UI","TENANT_PERFORMANCE_UI","TENANT_FINANCE_UI","TENANT_FINANCE_MEMBER_UI","TENANT_FEE_ADJUSTMENTS_UI","TENANT_QUICK_PAY_UI","TENANT_SALARY_UI","TENANT_EXPENSES_UI","TENANT_CASHBOOK_UI","TENANT_FINANCE_AUDIT_UI","TENANT_FINANCE_SCHEDULER_UI","TENANT_FINANCE_REPORTS_UI"]
+          opt_in = os.environ.get('ENABLE_CONFIGURED_MODULES','').lower() == 'true'
+          for key in optional:
+              cfg[key] = cfg['TENANT_DIRECTORY_UI'] and opt_in and os.environ.get(key,'').lower() == 'true'
+          print('Enabled tenant UI flags:', ', '.join(k for k in ['TENANT_DIRECTORY_UI', *optional] if cfg[k]) or 'none')
           Path('mavo-build-defines.json').write_text(json.dumps(cfg), encoding='utf-8')
           PY
       - run: flutter pub get
