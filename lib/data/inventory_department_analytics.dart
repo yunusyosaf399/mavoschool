@@ -1,5 +1,6 @@
 import 'analytics_period.dart';
 import 'dashboard_live_cache.dart';
+import 'tenant_inventory_client.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 /// Owner/manager-only inventory profitability report. Profit is a gross
@@ -33,6 +34,11 @@ class InventoryDepartmentAnalytics {
     required this.uncostedUnits,
     required this.trend,
     required this.limited,
+    this.historicalCosts=false,
+    this.stockValueMinor,
+    this.uncostedStockUnits=0,
+    this.cashReceivedMinor,
+    this.periodSaleOutstandingMinor,
   });
   final int stockUnits;
   final int soldUnits;
@@ -42,7 +48,32 @@ class InventoryDepartmentAnalytics {
   final int uncostedUnits;
   final List<InventoryTrendPoint> trend;
   final bool limited;
-  bool get completeCostCoverage => uncostedUnits == 0;
+  final bool historicalCosts;
+  final int? stockValueMinor,cashReceivedMinor,periodSaleOutstandingMinor;
+  final int uncostedStockUnits;
+  bool get completeCostCoverage => uncostedUnits == 0 && !limited;
+
+  factory InventoryDepartmentAnalytics.fromTenantReport(Map<String,dynamic> report){
+    int number(Map<String,dynamic> row,String key,{bool signed=false}){
+      final value=row[key];
+      if(value is! int||(!signed&&value<0))throw FormatException('Invalid inventory report: $key');
+      return value;
+    }
+    final points=report['trend'];
+    final limited=report['limited'];
+    if(points is! List||limited is! bool)throw const FormatException('Invalid inventory report');
+    final trend=points.map((raw){
+      if(raw is! Map)throw const FormatException('Invalid inventory trend');
+      final row=Map<String,dynamic>.from(raw);
+      if(row['key'] is! String||row['label'] is! String)throw const FormatException('Invalid inventory trend labels');
+      return InventoryTrendPoint(key:row['key'] as String,label:row['label'] as String,
+        salesMinor:number(row,'salesMinor'),purchasesMinor:number(row,'purchasesMinor'),estimatedProfitMinor:number(row,'estimatedProfitMinor',signed:true));
+    }).toList();
+    return InventoryDepartmentAnalytics(stockUnits:number(report,'stockUnits'),soldUnits:number(report,'soldUnits'),salesMinor:number(report,'salesMinor'),
+      purchaseMinor:number(report,'purchaseMinor'),estimatedProfitMinor:number(report,'estimatedProfitMinor',signed:true),uncostedUnits:number(report,'uncostedUnits'),
+      trend:trend,limited:limited,historicalCosts:true,stockValueMinor:number(report,'stockValueMinor'),uncostedStockUnits:number(report,'uncostedStockUnits'),
+      cashReceivedMinor:number(report,'cashReceivedMinor'),periodSaleOutstandingMinor:number(report,'periodSaleOutstandingMinor'));
+  }
 }
 
 DateTime? _reportDate(dynamic value) =>
@@ -185,10 +216,11 @@ InventoryDepartmentAnalytics calculateDepartmentInventoryAnalytics({
 }
 
 class InventoryDepartmentAnalyticsRepository {
-  InventoryDepartmentAnalyticsRepository({FirebaseFirestore? firestore,this.liveCache})
+  InventoryDepartmentAnalyticsRepository({FirebaseFirestore? firestore,this.liveCache,this.tenant})
       : _db = firestore ?? FirebaseFirestore.instance;
   final FirebaseFirestore _db;
   final DashboardLiveCache? liveCache;
+  final TenantInventoryClient? tenant;
   static const maxRecords = 2500;
 
   Future<InventoryDepartmentAnalytics> load({
@@ -199,6 +231,10 @@ class InventoryDepartmentAnalyticsRepository {
   }) async {
     if (department != 'canteen' && department != 'stationery') {
       throw ArgumentError('Choose a valid inventory department.');
+    }
+    if(tenant!=null){
+      final report=await tenant!.request('inventoryReport',{'department':department,'period':period.name,'year':year,'month':month});
+      return InventoryDepartmentAnalytics.fromTenantReport(report);
     }
     final scope=AnalyticsPeriod(period==InventoryReportPeriod.all?AnalyticsScope.all:period==InventoryReportPeriod.year?AnalyticsScope.year:AnalyticsScope.month,year,month);
     final rows=await Future.wait([
