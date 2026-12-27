@@ -190,6 +190,9 @@ class _InventoryDepartmentAnalyticsTabState
                       Icons.local_shipping_outlined, cardWidth),
                     _metric('Sales value', inventoryRupees(data.salesMinor),
                       Icons.receipt_long_outlined, cardWidth),
+                    if(data.stockValueMinor!=null) _metric('Current stock value', data.uncostedStockUnits==0&&!data.limited?inventoryRupees(data.stockValueMinor!):'Incomplete', Icons.inventory_outlined,cardWidth),
+                    if(data.cashReceivedMinor!=null) _metric('Payments received', inventoryRupees(data.cashReceivedMinor!), Icons.payments_outlined,cardWidth),
+                    if(data.periodSaleOutstandingMinor!=null) _metric('Period sales outstanding', inventoryRupees(data.periodSaleOutstandingMinor!), Icons.account_balance_wallet_outlined,cardWidth),
                   ]),
                   const SizedBox(height: 22),
                   _salesBreakdown(data),
@@ -228,7 +231,7 @@ class _InventoryDepartmentAnalyticsTabState
                     ),
                   ),
                   const SizedBox(height: 14),
-                  Text('Profit = sales value minus the current confidential '
+                  Text(data.historicalCosts?'Profit = sales value minus confidential purchase cost recorded at the time of each sale. Gross profit is not net profit or payments received.':'Profit = sales value minus the current confidential '
                       'purchase cost × units sold. It is an estimated gross '
                       'profit, not net profit or cash collected. Earlier sales '
                       'may be valued at today’s purchase cost.',
@@ -240,15 +243,16 @@ class _InventoryDepartmentAnalyticsTabState
                       'Existing products created before cost tracking may lack '
                       'historical opening purchases.',
                     style: TextStyle(fontSize: 11)),
-                  if (!data.completeCostCoverage)
+                  if (data.uncostedUnits>0)
                     Padding(
                       padding: const EdgeInsets.only(top: 12),
                       child: Text(
                         'Purchase price missing for ${data.uncostedUnits} sold '
-                        'units. Enter their cost before using profit totals.',
+                        '${data.historicalCosts?'units. Historical cost records must be verified before using profit totals.':'units. Enter their cost before using profit totals.'}',
                         style: TextStyle(fontSize: 12, color: colors.error),
                       ),
                     ),
+                  if(data.uncostedStockUnits>0) Text('Current stock value is incomplete: ${data.uncostedStockUnits} units have no recorded cost.',style:TextStyle(fontSize:12,color:colors.error)),
                   if (data.limited)
                     const Padding(
                       padding: EdgeInsets.only(top: 10),
@@ -370,7 +374,7 @@ class _InventoryDepartmentAnalyticsTabState
               Padding(
                 padding: const EdgeInsets.only(top: 12),
                 child: Text(!data.completeCostCoverage
-                    ? 'Purchase costs are missing; breakdown unavailable.'
+                    ? 'Cost coverage or report history is incomplete; breakdown unavailable.'
                     : data.salesMinor <= 0 ? 'No sales recorded for this period.'
                     : 'A loss is recorded; see the amounts above.',
                   style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant)),
