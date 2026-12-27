@@ -2,6 +2,37 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:suffah_high_school/data/inventory_department_analytics.dart';
 
 void main() {
+  Map<String,dynamic> tenantReport({bool limited=false,int missing=0}) => {
+    'stockUnits':12,'stockValueMinor':12000,'uncostedStockUnits':0,
+    'soldUnits':3,'salesMinor':3000,'purchaseMinor':15000,
+    'estimatedProfitMinor':-500,'uncostedUnits':missing,
+    'cashReceivedMinor':2000,'periodSaleOutstandingMinor':1000,
+    'limited':limited,
+    'trend':[{'key':'2026-12-01','label':'1','salesMinor':3000,
+      'purchasesMinor':15000,'estimatedProfitMinor':-500}],
+  };
+
+  test('tenant reports preserve historical loss, cash and outstanding balances', () {
+    final report=InventoryDepartmentAnalytics.fromTenantReport(tenantReport());
+    expect(report.historicalCosts,isTrue);
+    expect(report.completeCostCoverage,isTrue);
+    expect(report.estimatedProfitMinor,-500);
+    expect(report.trend.single.estimatedProfitMinor,-500);
+    expect(report.stockValueMinor,12000);
+    expect(report.cashReceivedMinor,2000);
+    expect(report.periodSaleOutstandingMinor,1000);
+  });
+
+  test('limited or uncosted tenant reports cannot claim complete cost coverage', () {
+    expect(InventoryDepartmentAnalytics.fromTenantReport(tenantReport(limited:true)).completeCostCoverage,isFalse);
+    expect(InventoryDepartmentAnalytics.fromTenantReport(tenantReport(missing:1)).completeCostCoverage,isFalse);
+  });
+
+  test('malformed report numbers are rejected rather than displayed as zero', () {
+    final report=tenantReport()..remove('salesMinor');
+    expect(()=>InventoryDepartmentAnalytics.fromTenantReport(report),throwsFormatException);
+  });
+
   final sales = <Map<String, dynamic>>[
     {
       'itemId': 'CN-01', 'department': 'canteen',
