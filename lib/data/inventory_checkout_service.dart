@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
 import 'inventory_repository.dart';
+import 'tenant_inventory_client.dart';
 
 /// The canteen customer directory contains names and class only, no private admission, health,
 /// document or contact fields. Sellers must never be granted students reads.
@@ -22,9 +23,12 @@ class InventoryStudent {
 
   factory InventoryStudent.fromSnapshot(
       DocumentSnapshot<Map<String, dynamic>> snap) {
-    final data = snap.data() ?? {};
+    return InventoryStudent.fromMap(snap.id,snap.data() ?? {});
+  }
+
+  factory InventoryStudent.fromMap(String id,Map<String,dynamic> data) {
     return InventoryStudent(
-      id: snap.id,
+      id: id,
       fullName: (data['fullName'] as String?) ?? '',
       guardianName: (data['guardianName'] as String?) ?? '',
       rollNo: (data['rollNo'] as String?) ?? '',
@@ -218,12 +222,13 @@ List<InventoryOrderSummary> inventoryGroupSales(
 /// Server-side Firestore transactions lock the owner-set price and stock and
 /// create one immutable sale line per cart item in the same atomic checkout.
 class InventoryCheckoutService {
-  InventoryCheckoutService({FirebaseFirestore? firestore, FirebaseAuth? auth})
+  InventoryCheckoutService({FirebaseFirestore? firestore, FirebaseAuth? auth,this.tenant})
       : _db = firestore ?? FirebaseFirestore.instance,
         _auth = auth ?? FirebaseAuth.instance;
 
   final FirebaseFirestore _db;
   final FirebaseAuth _auth;
+  final TenantInventoryClient? tenant;
 
   String get _uid {
     final uid = _auth.currentUser?.uid;
@@ -241,6 +246,10 @@ class InventoryCheckoutService {
       _db.collection('inventory_payments');
 
   Future<List<InventoryStudent>> loadStudents() async {
+    if(tenant!=null){
+      return (await tenant!.rows('inventoryListStudents')).map((row)=>InventoryStudent.fromMap(row['id'] as String,row)).toList()
+        ..sort((a,b)=>a.fullName.compareTo(b.fullName));
+    }
     final snap = await _students
         .where('active', isEqualTo: true)
         .limit(1000)
@@ -257,6 +266,11 @@ class InventoryCheckoutService {
   /// Use small commits because Firestore rules verify each projected record
   /// against its corresponding private source student document.
   Future<InventoryStudentSyncResult> syncStudentDirectory() async {
+    if(tenant!=null){
+      // Tenant admissions are projected live by the server; no copies or writes.
+      final students=await loadStudents();
+      return InventoryStudentSyncResult(scanned:students.length,synced:students.length,active:students.length,skipped:0);
+    }
     _uid;
     const pageSize = 100;
     const batchSize = 5;
@@ -341,6 +355,17 @@ class InventoryCheckoutService {
       throw ArgumentError('Select a school student.');
     }
 
+    if(tenant!=null){
+      final result=await tenant!.write('inventoryCheckout',{
+        'department':quickCanteen?'canteen':'stationery',
+        'paid':paid,'paymentMethod':paid?paymentMethod:'Unpaid',
+        'customer':{'type':customer.type,'id':customer.customerId,'name':customer.name.trim(),'phone':customer.phone.trim()},
+        'lines':[for(final line in lines){'sku':line.sku,'quantity':line.quantity}],
+      });
+      final id=result['orderId'];
+      if(id is! String||id.isEmpty)throw StateError('Invalid checkout response');
+      return id;
+    }
     final seller = _uid;
     final orderId = _sales.doc().id;
     final saleRefs = [for (final _ in lines) _sales.doc()];
@@ -436,6 +461,10 @@ class InventoryCheckoutService {
     if (amountMinor <= 0 || amountMinor > order.dueMinor ||
         !inventoryPaymentMethods.contains(method)) {
       throw ArgumentError('Enter a payment no greater than the outstanding amount.');
+    }
+    if(tenant!=null){
+      await tenant!.write('inventoryCollectPayment',{'orderId':order.orderId,'amountMinor':amountMinor,'method':method});
+      return;
     }
     final collector = _uid;
     final unpaidLines = order.lines.where((line) => line.dueMinor > 0).toList();
