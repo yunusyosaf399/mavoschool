@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'tenant_inventory_client.dart';
 
 /// Prices are stored as integer paisa to prevent rounding errors.
 /// Sellers only submit an item ID, quantity and payment method. The current
@@ -75,9 +76,12 @@ class InventoryItem {
 
   factory InventoryItem.fromSnapshot(
       DocumentSnapshot<Map<String, dynamic>> snapshot) {
-    final data = snapshot.data() ?? {};
+    return InventoryItem.fromMap(snapshot.id,snapshot.data() ?? {});
+  }
+
+  factory InventoryItem.fromMap(String id,Map<String,dynamic> data) {
     return InventoryItem(
-      id: snapshot.id,
+      id: id,
       name: (data['name'] as String?) ?? '',
       department: (data['department'] as String?) ?? 'canteen',
       unit: (data['unit'] as String?) ?? 'piece',
@@ -102,11 +106,44 @@ class InventoryItem {
 }
 
 class InventoryRepository {
-  InventoryRepository({FirebaseFirestore? firestore, FirebaseAuth? auth})
+  InventoryRepository({FirebaseFirestore? firestore, FirebaseAuth? auth,this.tenant})
       : _db = firestore ?? FirebaseFirestore.instance,
         _auth = auth ?? FirebaseAuth.instance;
   final FirebaseFirestore _db;
   final FirebaseAuth _auth;
+  final TenantInventoryClient? tenant;
+
+  // Poll slowly rather than rereading the whole catalog on every rebuild.
+  // The endpoint revalidates membership on every refresh.
+  Stream<T> _watchTenant<T>(Future<T> Function() load) async* {
+    while(true){
+      yield await load();
+      await Future<void>.delayed(const Duration(seconds:60));
+    }
+  }
+  Future<Map<String,int>> _tenantCosts() async=>{
+    for(final row in await tenant!.rows('inventoryListCosts'))
+      if(row['unitCostMinor'] is num) row['id'] as String:(row['unitCostMinor'] as num).toInt(),
+  };
+  Future<List<Map<String,dynamic>>> _tenantHistory(String action,String dateKey) async {
+    final rows=await tenant!.rows(action);
+    for(final row in rows){
+      for(final key in ['soldAt','lastPaymentAt','purchasedAt','recordedAt']){
+        final value=row[key];
+        if(value is String){
+          final parsed=DateTime.tryParse(value);
+          if(parsed==null)throw StateError('Invalid inventory timestamp');
+          row[key]=Timestamp.fromDate(parsed);
+        }
+      }
+    }
+    rows.sort((a,b){
+      final x=a[dateKey],y=b[dateKey];
+      if(x is Timestamp&&y is Timestamp)return y.compareTo(x);
+      return x is Timestamp?-1:y is Timestamp?1:0;
+    });
+    return rows;
+  }
 
   String get _uid {
     final uid = _auth.currentUser?.uid;
@@ -121,7 +158,7 @@ class InventoryRepository {
       _db.collection('inventory_costs');
 
   /// Confidential cost documents are readable only by owner/manager.
-  Stream<Map<String, int>> watchCosts() => _costs.limit(500).snapshots().map(
+  Stream<Map<String, int>> watchCosts() => tenant!=null?_watchTenant(_tenantCosts):_costs.limit(500).snapshots().map(
     (snap) => {
       for (final doc in snap.docs)
         if (doc.data()['unitCostMinor'] is num)
@@ -130,11 +167,12 @@ class InventoryRepository {
   );
 
   Future<int?> loadCost(String sku) async {
+    if(tenant!=null)return (await _tenantCosts())[sku];
     final snapshot = await _costs.doc(sku).get();
     return (snapshot.data()?['unitCostMinor'] as num?)?.toInt();
   }
 
-  Stream<List<InventoryItem>> watchItems() => _items
+  Stream<List<InventoryItem>> watchItems() => tenant!=null?_watchTenant(loadItems):_items
       .orderBy('name')
       .limit(300)
       .snapshots()
@@ -144,6 +182,7 @@ class InventoryRepository {
   /// the independent live stream ensures edits and stock movements continue
   /// appearing automatically after a manual refresh.
   Future<List<InventoryItem>> loadItems() async {
+    if(tenant!=null)return (await tenant!.rows('inventoryListProducts')).map((row)=>InventoryItem.fromMap(row['id'] as String,row)).toList();
     final snapshot = await _items
         .orderBy('name')
         .limit(300)
@@ -152,6 +191,7 @@ class InventoryRepository {
   }
 
   Stream<List<Map<String, dynamic>>> watchBorrowed({required bool manager}) {
+    if(tenant!=null)return _watchTenant(()=>_tenantHistory('inventoryListBorrowed','soldAt'));
     // Separate query means old borrowed items remain collectible after
     // they are no longer in the recent-sales window.
     final source = _db.collection('inventory_sales');
@@ -175,6 +215,7 @@ class InventoryRepository {
   }
 
   Stream<List<Map<String, dynamic>>> watchSales({required bool manager}) {
+    if(tenant!=null)return _watchTenant(()=>_tenantHistory('inventoryListSales','soldAt'));
     final query = manager
         ? _db.collection('inventory_sales')
             .orderBy('soldAt', descending: true).limit(300)
@@ -192,7 +233,7 @@ class InventoryRepository {
     });
   }
 
-  Stream<List<Map<String, dynamic>>> watchPurchases() => _db
+  Stream<List<Map<String, dynamic>>> watchPurchases() => tenant!=null?_watchTenant(()=>_tenantHistory('inventoryListPurchases','recordedAt')):_db
       .collection('inventory_purchases')
       .orderBy('recordedAt', descending: true)
       .limit(60)
@@ -210,6 +251,7 @@ class InventoryRepository {
     required int reorderPoint,
     String description = '',
   }) async {
+    if(tenant!=null)throw StateError('Use the tenant product registration form.');
     final key = sku.trim().toUpperCase();
     final cleanName = name.trim();
     if (!RegExp(r'^[A-Z0-9_-]{3,32}$').hasMatch(key) ||
@@ -246,6 +288,7 @@ class InventoryRepository {
     required bool active,
     String description = '',
   }) async {
+    if(tenant!=null)throw StateError('Use the tenant product edit form.');
     if (name.trim().length < 2 || name.trim().length > 100 ||
         !inventoryDepartments.containsKey(department) ||
         unit.trim().isEmpty || unit.trim().length > 24 ||
@@ -265,6 +308,7 @@ class InventoryRepository {
     required int quantity,
     required String paymentMethod,
   }) async {
+    if(tenant!=null)throw StateError('Use the tenant checkout service.');
     if (quantity < 1 || quantity > 100 ||
         !inventoryPaymentMethods.contains(paymentMethod)) {
       throw ArgumentError('Choose a valid quantity and payment method.');
@@ -311,6 +355,10 @@ class InventoryRepository {
         supplier.trim().isEmpty || supplier.trim().length > 100 ||
         invoice.trim().length > 80) {
       throw ArgumentError('Check stock quantity, supplier and purchase cost.');
+    }
+    if(tenant!=null){
+      await tenant!.write('inventoryReceiveStock',{'sku':sku,'quantity':quantity,'unitCostMinor':unitCostMinor,'supplier':supplier.trim(),'invoice':invoice.trim()});
+      return;
     }
     final userId = _uid;
     final event = _db.collection('inventory_purchases').doc();
@@ -366,6 +414,10 @@ class InventoryRepository {
     if (delta == 0 || delta.abs() > 100000 ||
         !reasons.contains(reason) || notes.trim().length > 250) {
       throw ArgumentError('Choose a valid adjustment and reason.');
+    }
+    if(tenant!=null){
+      await tenant!.write('inventoryAdjustStock',{'sku':sku,'delta':delta,'reason':reason,'notes':notes.trim()});
+      return;
     }
     final userId = _uid;
     final event = _db.collection('inventory_adjustments').doc();
