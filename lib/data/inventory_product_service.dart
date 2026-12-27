@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
 import 'inventory_catalog.dart';
+import 'tenant_inventory_client.dart';
 import 'inventory_repository.dart';
 
 /// The only entry point for direct product-quantity edits.
@@ -98,11 +99,13 @@ class InventoryProductInput {
 }
 
 class InventoryProductService {
-  InventoryProductService({FirebaseFirestore? firestore, FirebaseAuth? auth})
+  InventoryProductService({FirebaseFirestore? firestore, FirebaseAuth? auth, this.tenant})
       : _db = firestore ?? FirebaseFirestore.instance,
         _auth = auth ?? FirebaseAuth.instance;
 
+  final TenantInventoryClient? tenant;
   final FirebaseFirestore _db;
+  Map<String,dynamic> _payload(InventoryProductInput input)=>{...input.metadata,'quantity':input.quantity,'purchaseCostMinor':input.purchaseCostMinor};
   final FirebaseAuth _auth;
 
   String get _uid {
@@ -114,6 +117,12 @@ class InventoryProductService {
   /// Returns an auto-generated immutable item code, e.g. ST-3V... or CN-8K....
   Future<String> create(InventoryProductInput input) async {
     input.validate();
+    if(tenant!=null){
+      final result=await tenant!.write('inventoryCreateProduct',{'product':_payload(input)});
+      final id=result['id'];
+      if(id is! String||id.isEmpty)throw StateError('Invalid product response');
+      return id;
+    }
     final editor = _uid;
     final randomId = _db.collection('inventory_items').doc().id.toUpperCase();
     final sku = '${input.department == 'stationery' ? 'ST' : 'CN'}-${randomId.substring(0, 15)}';
@@ -170,6 +179,10 @@ class InventoryProductService {
   /// event atomically with all other product edits.
   Future<void> save(InventoryItem item, InventoryProductInput input) async {
     input.validate();
+    if(tenant!=null){
+      await tenant!.write('inventorySaveProduct',{'sku':item.id,'expectedStock':item.stockQty,'product':_payload(input)});
+      return;
+    }
     final editor = _uid;
     final ref = _db.collection('inventory_items').doc(item.id);
     final adjustment = _db.collection('inventory_adjustments').doc();
@@ -229,6 +242,7 @@ class InventoryProductService {
   /// Reversible delete for daily operations. Receipts and purchase records
   /// remain immutable, and the SKU is never reused.
   Future<void> archive(InventoryItem item) async {
+    if(tenant!=null){await tenant!.write('inventoryArchiveProduct',{'sku':item.id});return;}
     final editor = _uid;
     final ref = _db.collection('inventory_items').doc(item.id);
     await _db.runTransaction((tx) async {
@@ -246,6 +260,7 @@ class InventoryProductService {
   }
 
   Future<void> restore(InventoryItem item) async {
+    if(tenant!=null){await tenant!.write('inventoryRestoreProduct',{'sku':item.id});return;}
     final editor = _uid;
     final ref = _db.collection('inventory_items').doc(item.id);
     await _db.runTransaction((tx) async {
