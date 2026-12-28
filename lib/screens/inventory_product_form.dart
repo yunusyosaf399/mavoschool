@@ -94,7 +94,7 @@ class _InventoryProductFormState extends State<InventoryProductForm> {
 
   Future<void> _loadPreviousPurchaseCost(String id) async {
     try {
-      final cost = await InventoryRepository().loadCost(id);
+      final cost = await InventoryRepository(tenant:_service.tenant).loadCost(id);
       if (!mounted) return;
       if (cost != null && cost > 0) {
         _purchaseCost.text = (cost / 100).toStringAsFixed(2);
