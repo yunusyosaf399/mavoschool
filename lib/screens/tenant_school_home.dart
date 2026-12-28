@@ -4,6 +4,9 @@ import 'package:flutter/material.dart';
 import '../data/school_tenant_scope.dart';
 import 'owner_analytics.dart';
 import 'owner_dashboard.dart';
+import 'inventory_page.dart';
+import 'inventory_sections_page.dart';
+import '../data/tenant_inventory_client.dart';
 import '../data/school_repository.dart';
 import 'finance_page.dart';
 import 'role_portal_pages.dart';
@@ -61,6 +64,9 @@ class _TenantSchoolHomeState extends State<TenantSchoolHome> {
         if(active && widget.role=='owner' && widget.schoolId!=null && const bool.fromEnvironment('TENANT_DIRECTORY_UI')) {
           return _OwnerDirectoryPilot(key:ValueKey('${widget.user.uid}:${school.id}'),schoolId:school.id,schoolName:(data['name']??'My school').toString());
         }
+        if(active&&widget.schoolId!=null&&const bool.fromEnvironment('TENANT_INVENTORY_UI')&&['canteen_seller','inventory_manager'].contains(widget.role)) {
+          return _InventoryMemberGate(key:ValueKey('${widget.user.uid}:${school.id}:${widget.role}'),schoolId:school.id,user:widget.user,role:widget.role);
+        }
         if(active&&widget.role=='teacher'&&widget.schoolId!=null&&SchoolTenantScope.staffAttendanceEnabled&&SchoolTenantScope.teacherLeaveEnabled&&!(SchoolTenantScope.classworkEnabled&&SchoolTenantScope.classworkMemberEnabled)&&!(SchoolTenantScope.examsEnabled&&SchoolTenantScope.examMemberEnabled)&&!(SchoolTenantScope.financeEnabled&&SchoolTenantScope.financeMemberEnabled&&SchoolTenantScope.salaryEnabled)){
           return TeacherLeavePage(key:ValueKey('${widget.user.uid}:${school.id}'),tenantSchoolId:school.id,accountUid:widget.user.uid,embedded:true);
         }
@@ -97,12 +103,15 @@ class _OwnerDirectoryPilot extends StatefulWidget {
 }
 class _OwnerDirectoryPilotState extends State<_OwnerDirectoryPilot> {
   late Future<SchoolTenantScope> scope=SchoolTenantScope.verifyOwner(schoolId:widget.schoolId);
+  TenantInventoryClient? _inventory;
   @override
   Widget build(BuildContext context)=>FutureBuilder<SchoolTenantScope>(future:scope,builder:(context,snapshot){
     if(snapshot.hasError)return Center(child:TextButton(onPressed:()=>setState(()=>scope=SchoolTenantScope.verifyOwner(schoolId:widget.schoolId)),child:const Text('Verify school access again')));
     final tenant=snapshot.data;
     if(tenant==null)return const Center(child:CircularProgressIndicator());
+    final inventory=const bool.fromEnvironment('TENANT_INVENTORY_UI')?(_inventory??=TenantInventoryClient(schoolId:tenant.schoolId,accountUid:tenant.uid)):null;
     final modules=<int>{0,1,5,8,11,
+      if(inventory!=null)...[9,10],
       if(SchoolTenantScope.attendanceEnabled)2,
       if(SchoolTenantScope.financeEnabled)3,
       if(SchoolTenantScope.examsEnabled||SchoolTenantScope.classworkEnabled)4,
@@ -131,6 +140,7 @@ class _OwnerDirectoryPilotState extends State<_OwnerDirectoryPilot> {
           4=>ExaminationsPage(role:'owner',tenant:tenant,initialFilter:!SchoolTenantScope.examsEnabled?'assignment':filter,openCreate:action),
           5=>StaffPage(tenant:tenant,initialTab:tab,openAddStaff:action),
           8=>UsersPage(role:'owner',tenant:tenant,openCreate:action),
+          9||10=>InventoryPage(role:'owner',department:index==9?'canteen':'stationery',initialTab:tab,openAddProduct:action,tenant:inventory!),
           11=>StudentDocumentsPage(role:'owner',tenant:tenant,initialTab:tab,initialGenerator:filter),
           13=>SyllabusPage(role:'owner',tenant:tenant),
           _=>const Center(child:Text('Module unavailable')),
@@ -138,4 +148,37 @@ class _OwnerDirectoryPilotState extends State<_OwnerDirectoryPilot> {
       },
     );
   });
+}
+
+// Revoking the account permission removes the nested shop navigation stack.
+// Every inventory API operation separately verifies the same server-side grant.
+class _InventoryMemberGate extends StatefulWidget {
+  const _InventoryMemberGate({super.key,required this.schoolId,required this.user,required this.role});
+  final String schoolId,role;
+  final User user;
+  @override
+  State<_InventoryMemberGate> createState()=>_InventoryMemberGateState();
+}
+class _InventoryMemberGateState extends State<_InventoryMemberGate> {
+  late final _profile=FirebaseFirestore.instance.collection('schools').doc(widget.schoolId).collection('users').doc(widget.user.uid).snapshots(includeMetadataChanges:true);
+  late final _client=TenantInventoryClient(schoolId:widget.schoolId,accountUid:widget.user.uid,role:widget.role);
+  final _navigator=GlobalKey<NavigatorState>();
+  @override
+  Widget build(BuildContext context)=>StreamBuilder<DocumentSnapshot<Map<String,dynamic>>>(
+    stream:_profile,builder:(context,snapshot){
+      final doc=snapshot.data;
+      if(snapshot.hasError)return const Center(child:Text('Inventory access unavailable. Contact your school owner.'));
+      if(doc==null||doc.metadata.isFromCache||doc.metadata.hasPendingWrites)return const Center(child:Text('Verifying inventory access…'));
+      final data=doc.data();
+      final permissions=data?['permissions'];
+      if(data==null||data['role']!=widget.role||data['active']!=true||data['removed']==true||permissions is! Map||permissions['inventory_access']!=true||
+          FirebaseAuth.instance.currentUser?.uid!=widget.user.uid||FirebaseAuth.instance.currentUser?.emailVerified!=true||
+          (data['email'] as String?)?.toLowerCase()!=widget.user.email?.toLowerCase()){
+        return const Center(child:Text('Inventory access is not granted. Contact your school owner.'));
+      }
+      return NavigatorPopHandler<void>(
+        onPopWithResult:(_)=>_navigator.currentState?.maybePop(),
+        child:Navigator(key:_navigator,onGenerateRoute:(_)=>MaterialPageRoute<void>(builder:(_)=>InventorySectionsPage(role:widget.role,tenant:_client))),
+      );
+    });
 }
