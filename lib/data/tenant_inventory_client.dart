@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -18,6 +19,8 @@ class TenantInventoryClient {
   final InventoryTransport _transport;
   final String? Function() _currentUid;
   final _pending=<String,String>{};
+  final _changes=StreamController<void>.broadcast();
+  Stream<void> get changes=>_changes.stream;
   void _verify(){
     if(_currentUid()!=accountUid)throw StateError('Inventory session changed');
   }
@@ -38,6 +41,7 @@ class TenantInventoryClient {
     });
     final result=await request(action,{...values,'requestId':id});
     _pending.remove(key);
+    _changes.add(null);
     return result;
   }
   Future<List<Map<String,dynamic>>> rows(String action)async{
