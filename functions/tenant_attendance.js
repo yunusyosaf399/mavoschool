@@ -7,9 +7,37 @@ const statuses=['present','absent','late','leave','unmarked'];
 const actions=['attendanceSave','attendanceAssignClass','attendanceRemoveClass'];
 const today=()=>new Date(Date.now()+5*3600000).toISOString().slice(0,10);
 function dateOK(d){return typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&Number.isFinite(Date.parse(d))&&new Date(d).toISOString().slice(0,10)===d&&d>='2000-01-01'&&d<=today();}
-async function attendanceAction(scope,b){
- if(!actions.includes(b.action)||!id(b.classId))fail('Invalid class or attendance action');
- return scope.runTransaction(async(tx,school)=>{
+const teacherActions=['attendanceTeacherAssignment','attendanceTeacherRegister','attendanceTeacherSave'];
+async function assignedClass(tx,school,actor){
+ if(!actor||actor.role!=='teacher'||!id(actor.staffId))fail('Teacher access unavailable',403);
+ const link=(await tx.get(school.collection('attendance_teacher_links').doc(actor.staffId))).data();
+ if(!link||link.active!==true)return null;
+ if(link.staffId!==actor.staffId||!id(link.classId))fail('Invalid attendance assignment',403);
+ const [assignment,cls]=(await Promise.all([tx.get(school.collection('attendance_class_assignments').doc(link.classId)),tx.get(school.collection('classes').doc(link.classId))])).map(s=>s.data());
+ if(assignment?.active!==true||assignment.staffId!==actor.staffId||assignment.classId!==link.classId||cls?.active!==true)fail('Attendance assignment unavailable',403);
+ return {classId:link.classId,className:[cls.name,cls.section].filter(Boolean).join(' – '),staffId:actor.staffId,staffName:typeof link.staffName==='string'?link.staffName:'',active:true};
+}
+async function attendanceAction(scope,b,teacher=false){
+ if(teacher?!teacherActions.includes(b.action):!actions.includes(b.action)||!id(b.classId))fail('Invalid class or attendance action');
+ return scope.runTransaction(async(tx,school,actor)=>{
+  if(teacher){
+   if(actor?.uid!==scope.uid)fail('Teacher access unavailable',403);
+   const assignment=await assignedClass(tx,school,actor);
+   if(b.action==='attendanceTeacherAssignment')return {assignment};
+   if(!assignment||b.classId!==assignment.classId)fail('Assigned class required',403);
+   if(b.action==='attendanceTeacherRegister'){
+    if(!dateOK(b.date))fail('Invalid attendance date');
+    const dayId=b.classId+'_'+b.date.replaceAll('-',''),day=school.collection('attendance_days').doc(dayId);
+    const [daySnap,roster,marks]=await Promise.all([tx.get(day),tx.get(school.collection('students').where('classId','==',b.classId).where('status','==','admitted').where('active','==',true).limit(1001)),tx.get(day.collection('marks').limit(1001))]);
+    const stored=daySnap.data();
+    if(stored&&(stored.classId!==b.classId||stored.date!==b.date))fail('Inconsistent attendance day',409);
+    if(roster.docs.length>1000||marks.docs.length>1000)fail('Attendance register exceeds safe limit',409);
+    const students=roster.docs.map(d=>{const s=d.data();if(!id(d.id)||s.classId!==b.classId||s.status!=='admitted'||s.active!==true)fail('Invalid roster',409);return {id:d.id,name:typeof s.fullName==='string'?s.fullName:'',rollNo:typeof s.rollNo==='string'?s.rollNo:'',guardianName:typeof s.guardianName==='string'?s.guardianName:'',classId:b.classId};});
+    const ids=new Set(students.map(s=>s.id)),result={};
+    for(const d of marks.docs){if(!ids.has(d.id))continue;const m=d.data();if(m.studentId!==d.id||m.classId!==b.classId||m.date!==b.date||!statuses.includes(m.status))fail('Inconsistent attendance mark',409);result[d.id]=m.status;}
+    return {assignment,date:b.date,students,marks:result};
+   }
+  }
   const cls=school.collection('classes').doc(b.classId),classData=(await tx.get(cls)).data();
   if(!classData)fail('Class not found',404);
   const assignments=school.collection('attendance_class_assignments'),links=school.collection('attendance_teacher_links');
@@ -65,4 +93,4 @@ async function attendanceAction(scope,b){
   return {saved:changed.length};
  });
 }
-module.exports={attendanceActions:actions,attendanceAction};
+module.exports={attendanceActions:actions,attendanceTeacherActions:teacherActions,attendanceAction};
