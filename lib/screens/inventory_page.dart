@@ -7,6 +7,8 @@ import 'package:flutter/material.dart';
 import 'school_tab_motion.dart';
 
 import '../data/inventory_repository.dart';
+import '../data/tenant_inventory_client.dart';
+import '../data/inventory_department_analytics.dart';
 import '../data/inventory_checkout_service.dart';
 import 'inventory_checkout_page.dart';
 import 'inventory_quick_canteen_checkout_page.dart';
@@ -28,7 +30,8 @@ class InventoryPage extends StatefulWidget {
     this.repository,
     this.initialTab=0,
     this.openAddProduct=false,
-  });
+    this.tenant,
+  }) : assert(tenant == null || department == 'canteen' || department == 'stationery');
 
   final int initialTab;
   final bool openAddProduct;
@@ -40,6 +43,7 @@ class InventoryPage extends StatefulWidget {
   final Stream<List<Map<String, dynamic>>>? salesStream;
   final Stream<List<Map<String, dynamic>>>? purchasesStream;
   final InventoryRepository? repository;
+  final TenantInventoryClient? tenant;
 
   @override
   State<InventoryPage> createState() => _InventoryPageState();
@@ -47,7 +51,7 @@ class InventoryPage extends StatefulWidget {
 
 class _InventoryPageState extends State<InventoryPage> {
   late final InventoryRepository _repo =
-      widget.repository ?? InventoryRepository();
+      widget.tenant!=null?InventoryRepository(tenant:widget.tenant):widget.repository ?? InventoryRepository();
   late final Stream<List<InventoryItem>> _items =
       widget.itemsStream ?? _repo.watchItems();
   late final Stream<List<Map<String, dynamic>>> _sales =
@@ -62,8 +66,8 @@ class _InventoryPageState extends State<InventoryPage> {
   bool _showArchived = false;
   final Map<String, int> _cart = {};
   String _salesSearch = '';
-  late final InventoryCheckoutService _checkout = InventoryCheckoutService();
-  late final InventoryProductService _products = InventoryProductService();
+  late final InventoryCheckoutService _checkout = InventoryCheckoutService(tenant:widget.tenant);
+  late final InventoryProductService _products = InventoryProductService(tenant:widget.tenant);
   // A single live Firestore listener feeds both tabs. Cached values ensure
   // the off-screen Stock view is populated even when the database is empty.
   List<InventoryItem>? _currentItems;
@@ -182,9 +186,10 @@ class _InventoryPageState extends State<InventoryPage> {
       MaterialPageRoute(
         builder: (_) => widget.department == 'canteen'
             ? InventoryQuickCanteenCheckoutPage(
-                items: scopedItems, cart: _cart)
+                items: scopedItems, cart: _cart, service:widget.tenant==null?null:_checkout)
             : InventoryCheckoutPage(
                 items: scopedItems, cart: _cart,
+                service:widget.tenant==null?null:_checkout,
                 canSyncStudents: widget.role == 'owner',
                 title: widget.department == 'stationery'
                     ? 'Stationery checkout' : 'Canteen checkout',
@@ -203,7 +208,7 @@ class _InventoryPageState extends State<InventoryPage> {
     final receipt = await Navigator.of(context).push<String>(
       MaterialPageRoute(
         builder: (_) => InventoryQuickCanteenCheckoutPage(
-          items: [item], cart: {item.id: 1},
+          items: [item], cart: {item.id: 1}, service:widget.tenant==null?null:_checkout,
         ),
       ),
     );
@@ -251,7 +256,7 @@ class _InventoryPageState extends State<InventoryPage> {
   String _error(Object e) => schoolErrorMessage(e);
   String _date(dynamic value) {
     if (value is! Timestamp) return 'Pending timestamp';
-    final date = value.toDate().toLocal();
+    final date = widget.tenant==null?value.toDate().toLocal():value.toDate().toUtc().add(const Duration(hours:5));
     String two(int n) => n.toString().padLeft(2, '0');
     return '${two(date.day)}/${two(date.month)}/${date.year}  '
         '${two(date.hour)}:${two(date.minute)}';
@@ -327,7 +332,7 @@ class _InventoryPageState extends State<InventoryPage> {
             _salesHistory(),
             if (!fastCanteen) _salesHistory(onlyBorrowed: true),
             if (_canManage) InventoryDepartmentAnalyticsTab(
-              department: widget.department ?? 'canteen'),
+              department: widget.department ?? 'canteen',repository:widget.tenant==null?null:InventoryDepartmentAnalyticsRepository(tenant:widget.tenant)),
           ]),
         ),
       ),
@@ -650,7 +655,7 @@ class _InventoryPageState extends State<InventoryPage> {
     if (!_canManage) return;
     final saved = await Navigator.of(context).push<bool>(
       MaterialPageRoute(builder: (_) => InventoryProductForm(
-        item: item, initialDepartment: widget.department)),
+        item: item, initialDepartment: widget.department,service:widget.tenant==null?null:_products)),
     );
     if (saved == true) {
       _notice(item == null
@@ -662,7 +667,7 @@ class _InventoryPageState extends State<InventoryPage> {
   Future<void> _deleteItem(InventoryItem item) async {
     if (!_canManage) return;
     final confirmed = await showDialog<bool>(
-      context: context,
+      context: context,useRootNavigator:widget.tenant==null,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Delete product?'),
         content: Text('Remove "${item.name}" from stock and sales? '
@@ -705,7 +710,7 @@ class _InventoryPageState extends State<InventoryPage> {
     final invoice = TextEditingController();
     String? error;
     bool busy = false;
-    await showDialog<void>(context: context,
+    await showDialog<void>(context: context,useRootNavigator:widget.tenant==null,
       builder: (dialogContext) => StatefulBuilder(
         builder: (dialogContext, update) => AlertDialog(
           scrollable: true,
@@ -770,7 +775,7 @@ class _InventoryPageState extends State<InventoryPage> {
     String reason = 'correction';
     String? error;
     bool busy = false;
-    await showDialog<void>(context: context,
+    await showDialog<void>(context: context,useRootNavigator:widget.tenant==null,
       builder: (dialogContext) => StatefulBuilder(
         builder: (dialogContext, update) => AlertDialog(
           scrollable: true, title: Text('Stock adjustment — ${item.name}'),
@@ -897,7 +902,7 @@ class _InventoryPageState extends State<InventoryPage> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Row(children: [
-                          if(order.customerType=='student') ...[StudentAvatar(studentId:order.customerId,name:order.customerName),const SizedBox(width:8)],
+                          if(order.customerType=='student') ...[(widget.tenant==null?StudentAvatar(studentId:order.customerId,name:order.customerName):CircleAvatar(child:Text(order.customerName.trim().isEmpty?'?':order.customerName.trim().characters.first.toUpperCase()))),const SizedBox(width:8)],
                           Expanded(child: Text(order.customerName,
                             style: const TextStyle(
                                 fontWeight: FontWeight.w800, fontSize: 15))),
@@ -970,7 +975,7 @@ class _InventoryPageState extends State<InventoryPage> {
     String? error;
     var busy = false;
     await showDialog<void>(
-      context: context,
+      context: context,useRootNavigator:widget.tenant==null,
       builder: (dialogContext) => StatefulBuilder(
         builder: (dialogContext, update) => AlertDialog(
           scrollable: true,
@@ -1065,10 +1070,10 @@ class _InventoryPageState extends State<InventoryPage> {
       return ListView.builder(
         padding: const EdgeInsets.all(14), itemCount: purchases.length + 1,
         itemBuilder: (context, index) {
-          if (index == 0) return const Padding(
-            padding: EdgeInsets.only(bottom: 12),
-            child: Text('Recent purchases • last 60 records',
-              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)));
+          if (index == 0) return Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Text(widget.tenant==null?'Recent purchases • last 60 records':'Purchase records (Pakistan time)',
+              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)));
           final purchase = purchases[index - 1];
           final cost = (purchase['totalCostMinor'] as num?)?.toInt() ?? 0;
           return Card(child: ListTile(
