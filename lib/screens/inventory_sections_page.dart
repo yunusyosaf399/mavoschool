@@ -3,11 +3,13 @@ import 'package:flutter/material.dart';
 import 'school_settings_page.dart';
 
 import 'inventory_page.dart';
+import '../data/tenant_inventory_client.dart';
 
 /// Seller/manager home: the two products share inventory data and audit
 /// collections, but their checkout workflows are intentionally independent.
 class InventorySectionsPage extends StatelessWidget {
-  const InventorySectionsPage({super.key, required this.role});
+  const InventorySectionsPage({super.key, required this.role,this.tenant});
+  final TenantInventoryClient? tenant;
   final String role;
 
   @override
@@ -17,7 +19,7 @@ class InventorySectionsPage extends StatelessWidget {
       appBar: AppBar(
         title: const Text('School Shop'),
         actions: [
-          const SchoolSettingsButton(),
+          if(tenant==null)const SchoolSettingsButton(),
           if (role == 'canteen_seller' || role == 'inventory_manager')
             IconButton(
               tooltip: 'Sign out',
@@ -74,7 +76,7 @@ class InventorySectionsPage extends StatelessWidget {
         borderRadius: BorderRadius.circular(16),
         onTap: () => Navigator.of(context).push<void>(
           MaterialPageRoute(builder: (_) =>
-              InventoryPage(role: role, department: department)),
+              InventoryPage(role: role, department: department,tenant:tenant)),
         ),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 22),
