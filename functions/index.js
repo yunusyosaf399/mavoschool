@@ -115,6 +115,7 @@ const {classworkAction,classworkTeacherActions,classworkParentActions}=require('
 const {examAction,examTeacherActions,examParentActions}=require('./tenant_exams');
 const {financeMemberAction,financeMemberActions}=require('./tenant_finance_member');
 const {authorizeInventoryMember,inventoryMemberAction}=require('./tenant_inventory_member');
+const {attendanceAction,attendanceTeacherActions}=require('./tenant_attendance');
 exports.tenantDirectory=onRequest({region:'asia-south1',timeoutSeconds:60,maxInstances:5},async(req,res)=>{
  res.set('Cache-Control','private, no-store');
  if(req.method!=='POST')return res.status(405).json({error:'POST required'});
@@ -123,6 +124,13 @@ exports.tenantDirectory=onRequest({region:'asia-south1',timeoutSeconds:60,maxIns
  const body=req.body;
  if(!body||typeof body!=='object'||Array.isArray(body))return res.status(400).json({error:'Invalid request'});
  try{
+  if(body.action==='attendanceMember'){
+   if(process.env.TENANT_ATTENDANCE_ENABLED!=='true'||process.env.TENANT_TEACHER_ATTENDANCE_ENABLED!=='true')throw new TenantAccessError('Teacher attendance is not enabled yet',403);
+   const action=body.memberAction;
+   if(!attendanceTeacherActions.includes(action))throw new TenantAccessError('Invalid teacher attendance action',403);
+   const member=await authorizeClassworkMember({auth:getAuth(),db:getFirestore(),token:match[1],schoolId:body.schoolId,role:'teacher',attendance:true});
+   return res.json(await attendanceAction(member,{...body,action},true));
+  }
   if(body.action==='inventoryMember'){
    if(process.env.TENANT_INVENTORY_ENABLED!=='true')throw new TenantAccessError('Tenant inventory is not enabled yet',403);
    const action=body.memberAction,role=body.memberRole;
