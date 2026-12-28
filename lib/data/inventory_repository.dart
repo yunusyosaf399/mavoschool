@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'tenant_inventory_client.dart';
@@ -115,11 +116,38 @@ class InventoryRepository {
 
   // Poll slowly rather than rereading the whole catalog on every rebuild.
   // The endpoint revalidates membership on every refresh.
-  Stream<T> _watchTenant<T>(Future<T> Function() load) async* {
-    while(true){
-      yield await load();
-      await Future<void>.delayed(const Duration(seconds:60));
+  Stream<T> _watchTenant<T>(Future<T> Function() load) {
+    late StreamController<T> controller;
+    Timer? timer;
+    StreamSubscription<void>? changes;
+    var stopped=false,busy=false,pending=false;
+    Future<void> refresh() async {
+      if(stopped)return;
+      if(busy){pending=true;return;}
+      busy=true;
+      try{
+        final value=await load();
+        if(!stopped)controller.add(value);
+      }catch(error,stack){
+        if(!stopped)controller.addError(error,stack);
+      }finally{
+        busy=false;
+        if(pending&&!stopped){pending=false;unawaited(refresh());}
+      }
     }
+    controller=StreamController<T>(
+      onListen:(){
+        changes=tenant!.changes.listen((_)=>unawaited(refresh()));
+        timer=Timer.periodic(const Duration(seconds:60),(_)=>unawaited(refresh()));
+        unawaited(refresh());
+      },
+      onCancel:()async{
+        stopped=true;
+        timer?.cancel();
+        await changes?.cancel();
+      },
+    );
+    return controller.stream;
   }
   Future<Map<String,int>> _tenantCosts() async=>{
     for(final row in await tenant!.rows('inventoryListCosts'))
