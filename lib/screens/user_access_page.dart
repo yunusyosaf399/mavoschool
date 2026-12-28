@@ -81,7 +81,9 @@ class _UserAccessPageState extends State<UserAccessPage> {
   }
   @override
   Widget build(BuildContext context) {
-    final labels=schoolPermissionLabels[_account.role]??{};
+    final labels=<String,String>{...?schoolPermissionLabels[_account.role],
+      if(widget.tenant!=null&&['canteen_seller','inventory_manager'].contains(_account.role))'inventory_access':'Canteen and stationery inventory access',
+    };
     return Scaffold(appBar:AppBar(title:const Text('Account & permissions')),
       body:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:760),child:ListView(
         padding:const EdgeInsets.all(16),children:[
@@ -99,7 +101,7 @@ class _UserAccessPageState extends State<UserAccessPage> {
             if(_account.role=='it_admin') const Text('Development mode allows testing. Production mode permanently disables bulk reset and direct operational access; active IT accounts can browse permitted data and request approved corrections. Bulk reset is off unless explicitly granted.'),
             if(labels.isEmpty)const Text('This role has a fixed permission set.'),
             for(final entry in labels.entries) SwitchListTile(
-              title:Text(entry.value),value:entry.key=='it_reset'?_permissions[entry.key]==true:schoolPermission(_permissions,entry.key),
+              title:Text(entry.value),value:entry.key=='it_reset'||entry.key=='inventory_access'?_permissions[entry.key]==true:schoolPermission(_permissions,entry.key),
               onChanged:_busy?null:(v)=>setState(()=>_permissions[entry.key]=v)),
             if(_account.role=='parent')...[
               const Divider(),
