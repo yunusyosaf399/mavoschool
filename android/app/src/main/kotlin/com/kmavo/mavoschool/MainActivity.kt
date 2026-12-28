@@ -204,6 +204,24 @@ class MainActivity : FlutterActivity() {
                         AttendanceOffline.write(this, uid, name, JSONObject(call.argument<String>("data") ?: "{}"))
                         result.success(true)
                     }
+                    // Separate from cache_ and job_: never clear with read-cache cleanup
+                    // or send to the old root-collection WorkManager uploader.
+                    "readTenantAttendanceOutbox", "writeTenantAttendanceOutbox" -> {
+                        val schoolId = call.argument<String>("schoolId") ?: ""
+                        require(AttendanceOffline.validId(schoolId))
+                        val digest = java.security.MessageDigest.getInstance("SHA-256")
+                            .digest(schoolId.toByteArray(Charsets.UTF_8))
+                            .joinToString("") { "%02x".format(it.toInt() and 255) }
+                        val outbox = "tenant_attendance_" + digest
+                        if (call.method == "readTenantAttendanceOutbox") {
+                            result.success(AttendanceOffline.read(this, uid, outbox)?.toString())
+                        } else {
+                            val raw = call.argument<String>("data") ?: error("Missing outbox data")
+                            require(raw.toByteArray(Charsets.UTF_8).size <= 2000000)
+                            AttendanceOffline.write(this, uid, outbox, JSONObject(raw))
+                            result.success(true)
+                        }
+                    }
                     "enqueue" -> result.success(AttendanceOffline.enqueue(this, uid, JSONObject(call.argument<String>("data") ?: "{}")))
                     "pending" -> {
                         val jobs = org.json.JSONArray()
