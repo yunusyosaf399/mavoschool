@@ -61,6 +61,7 @@ class TenantTeacherAttendance {
   TenantTeacherAttendance({required this.schoolId,required this.accountUid,
     TenantAttendanceStorage? storage,TeacherAttendanceTransport? transport,String? Function()? currentUid})
     : _storage=storage??AndroidTenantAttendanceStorage(schoolId:schoolId,uid:accountUid),
+      _offlineAvailable=storage!=null||OfflineAttendance.supported,
       _transport=transport??_serverRequest,
       _currentUid=currentUid??(()=>FirebaseAuth.instance.currentUser?.uid){
     if(!_id(schoolId)||accountUid.isEmpty)throw ArgumentError('Invalid school session.');
@@ -68,6 +69,7 @@ class TenantTeacherAttendance {
 
   final String schoolId,accountUid;
   final TenantAttendanceStorage _storage;
+  final bool _offlineAvailable;
   final TeacherAttendanceTransport _transport;
   final String? Function() _currentUid;
   static const enabled=bool.fromEnvironment('TENANT_TEACHER_ATTENDANCE_UI');
@@ -145,7 +147,7 @@ class TenantTeacherAttendance {
   Future<Map<String,dynamic>?> loadAssignment()async{
     final result=await _request('attendanceTeacherAssignment',{});
     final assignment=_assignment(result['assignment']);
-    if(OfflineAttendance.supported){
+    if(_offlineAvailable){
       await _cache('assignment',{'assignment':assignment});
     }
     return assignment;
@@ -159,7 +161,7 @@ class TenantTeacherAttendance {
   Future<Map<String,dynamic>> loadRegister(String classId,String date)async{
     final key=_registerKey(classId,date);
     final data=_register(await _request('attendanceTeacherRegister',{'classId':classId,'date':date}),classId,date);
-    if(OfflineAttendance.supported){
+    if(_offlineAvailable){
       await _cache('assignment',{'assignment':data['assignment']});
       await _cache(key,data);
     }
@@ -172,7 +174,7 @@ class TenantTeacherAttendance {
     if(assignment?['classId']!=classId)return null;
     final value=await _storage.readCache(key);
     _verify();
-    if(value==null)return null;
+    if(value==null||value['invalid']==true)return null;
     final register=_register(value,classId,date);
     if((register['assignment'] as Map)['staffId']!=assignment?['staffId'])return null;
     return register;
@@ -227,6 +229,8 @@ class TenantTeacherAttendance {
       final result=await _request('attendanceTeacherSave',{'classId':classId,'date':date,'changes':changes,'expected':expected});
       final saved=result['saved'];
       if(saved is! int||saved<0||saved>changes.length)throw const FormatException('Invalid attendance save response.');
+      // A stale pre-upload register must not become the base of another edit.
+      await _cache(_registerKey(classId,date),{'invalid':true});
       jobs.removeAt(0);
       await _saveJobs(jobs);
       uploaded+=changes.length;
