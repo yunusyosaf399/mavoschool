@@ -46,14 +46,12 @@ void main(){
   });
   test('pending work survives restart and conflict; only confirmation acknowledges it',()async{
     final storage=MemoryAttendanceStorage();
-    var conflict=true;
     final service=TenantTeacherAttendance(schoolId:'school-a',accountUid:'uid-a',storage:storage,currentUid:()=>'uid-a',
       transport:(action,values,school)async{
         if(action=='attendanceTeacherRegister')return register();
         expect(action,'attendanceTeacherSave');
         expect(values['expected'],{'student-a':'present'});
-        if(conflict)throw StateError('Attendance conflict');
-        return {'saved':0};
+        throw StateError('Attendance conflict');
       });
     await service.loadRegister('class-a',date);
     await service.queue('class-a',date,{'student-a':'late'});
