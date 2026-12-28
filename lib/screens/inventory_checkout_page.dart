@@ -192,7 +192,7 @@ class _InventoryCheckoutPageState extends State<InventoryCheckoutPage> {
                       itemBuilder: (_, index) {
                         final student = matching[index];
                         return ListTile(
-                          leading: StudentAvatar(studentId:student.id,name:student.fullName),
+                          leading: _service.tenant==null?StudentAvatar(studentId:student.id,name:student.fullName):CircleAvatar(child:Text(student.fullName.trim().isEmpty?'?':student.fullName.trim().characters.first.toUpperCase())),
                           title: Text(studentListName(student.fullName,student.guardianName),maxLines:2,overflow:TextOverflow.ellipsis),
                           subtitle: Text(student.id+' · '+studentClassLabel(student.classId)),
                           onTap: () => Navigator.pop(sheetContext, student),
@@ -330,7 +330,7 @@ class _InventoryCheckoutPageState extends State<InventoryCheckoutPage> {
                   ),
                   if (_selectedStudent != null)
                     ListTile(
-                      leading: StudentAvatar(studentId:_selectedStudent!.id,name:_selectedStudent!.fullName),
+                      leading: _service.tenant==null?StudentAvatar(studentId:_selectedStudent!.id,name:_selectedStudent!.fullName):CircleAvatar(child:Text(_selectedStudent!.fullName.trim().isEmpty?'?':_selectedStudent!.fullName.trim().characters.first.toUpperCase())),
                       title: Text(studentListName(_selectedStudent!.fullName,_selectedStudent!.guardianName),maxLines:2,overflow:TextOverflow.ellipsis),
                       subtitle: Text(_selectedStudent!.id+' · '+studentClassLabel(_selectedStudent!.classId)),
                     ),
