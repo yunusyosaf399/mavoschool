@@ -43,7 +43,7 @@ async function complete(tx,ref,p,expectedScores){
  if(!same(marks.map(r=>r.id),expected)||marks.some(r=>{const m=r.data();return m.examId!==ref.id||m.studentId!==r.id||m.classId!==p.classId||!mark(m.score,p.maxMarks);}))fail('Incomplete or inconsistent marks',409);
  if(expectedScores!==undefined&&(!map(expectedScores)||!same(Object.keys(expectedScores),expected)||marks.some(r=>expectedScores[r.id]!==r.data().score)))fail('Marks changed since you opened the register. Refresh before submission.',409);
 }
-const teacherActions=['examTeacherList','examTeacherRegister','examTeacherAssignments','examTeacherTopics','examTeacherPolicies','examPublish','examSaveMarks','examSubmit'];
+const teacherActions=['examTeacherList','examTeacherRegister','examTeacherAssignments','examTeacherTopics','examTeacherPolicies','examPublish','examSaveMarks','examOfflineSaveMarks','examSubmit'];
 const parentActions=['examParentChildren','examParentResults','examParentDmc'];
 const publicPaper=p=>Object.fromEntries(['title','sessionTitle','kind','category','classId','className','subject','subjectId','paperType','examDate','startMinute','endMinute','maxMarks','resultStatus','cycleId','academicYear','syllabusCoverage','rescheduleReason'].filter(k=>p[k]!==undefined).map(k=>[k,p[k]]));
 async function activeSubject(tx,school,a){
@@ -51,6 +51,17 @@ async function activeSubject(tx,school,a){
  const ref=school.collection('classes').doc(a.classId);
  const [cls,subject]=(await Promise.all([tx.get(ref),tx.get(ref.collection('subjects').doc(a.subjectId))])).map(s=>s.data());
  return cls?.active===true&&subject?.active===true;
+}
+// Bind queued drafts to the exact paper definition, not to the changing
+// mark-write timestamp. Other students' successful uploads must not invalidate
+// the register. Every replay still checks current membership and paper state.
+function offlinePaperVersion(p,examId){
+ if(!list(p.expectedStudentIds,1000)||!map(p.rosterSnapshot)||typeof p.endAt?.toMillis!=='function'||!Number.isFinite(p.maxMarks)||p.maxMarks<=0)fail('Invalid offline paper definition',409);
+ return createHash('sha256').update(JSON.stringify([
+  examId,p.assignmentId,p.staffId,p.classId,p.subjectId,p.kind,p.cycleId??null,
+  p.examDate,p.startMinute,p.endMinute,p.endAt.toMillis(),p.maxMarks,p.paperType,
+  p.syllabusCoverage??'',p.expectedStudentIds.slice().sort(),p.rescheduleHistory?.length??0
+ ])).digest('hex');
 }
 async function assignedPaper(tx,school,p,actor){
  if(p.staffId!==actor.staffId||!id(p.assignmentId))fail('Paper access unavailable',403);
@@ -229,7 +240,7 @@ async function examAction(scope,b,role='owner'){
    const marks=await rows(tx,ref.collection('marks'),1000);
    if(marks.some(r=>{const m=r.data();return !p.expectedStudentIds.includes(r.id)||m.examId!==ref.id||m.studentId!==r.id||m.classId!==p.classId||!mark(m.score,p.maxMarks);}))fail('Inconsistent saved mark',409);
    const rosterSnapshot=Object.fromEntries(p.expectedStudentIds.map(i=>{const d=p.rosterSnapshot[i];return [i,{fullName:d.fullName??'Student',guardianName:d.guardianName??'',rollNo:d.rollNo??''}];}));
-   return {paper:{...publicPaper(p),expectedStudentIds:p.expectedStudentIds,rosterSnapshot,endAtMillis:p.endAt.toMillis(),schoolClosure:c?.excludedDates?.[p.examDate]??''},scores:Object.fromEntries(marks.map(r=>[r.id,{score:r.data().score}])),closed:!!cref&&c?.status!=='active'};
+   return {paper:{...publicPaper(p),expectedStudentIds:p.expectedStudentIds,rosterSnapshot,endAtMillis:p.endAt.toMillis(),offlineVersion:offlinePaperVersion(p,b.examId),schoolClosure:c?.excludedDates?.[p.examDate]??''},scores:Object.fromEntries(marks.map(r=>[r.id,{score:r.data().score}])),closed:!!cref&&c?.status!=='active'};
   }
   if(cref&&c?.status!=='active')fail('Examination closed',409);
   if(b.action==='examReschedule'){
@@ -251,7 +262,12 @@ async function examAction(scope,b,role='owner'){
    if(draft)tx.update(draftRef,{endDate,updatedBy:scope.uid,updatedAt:now});
    return {};
   }
-  if(b.action==='examSaveMarks'){
+  if(b.action==='examSaveMarks'||b.action==='examOfflineSaveMarks'){
+   if(b.action==='examOfflineSaveMarks'){
+    if(role!=='teacher'||typeof b.offlineVersion!=='string'||!/^[a-f0-9]{64}$/.test(b.offlineVersion))fail('Verified offline paper version required');
+    if(b.offlineVersion!==offlinePaperVersion(p,b.examId))fail('Paper definition changed. Review saved offline marks with the school.',409);
+    if(!map(b.expected)||Object.values(b.expected).some(v=>v!==null))fail('Offline marks may only create previously unmarked scores');
+   }
    if(c&&Object.hasOwn(c.excludedDates??{},p.examDate))fail('Reschedule the paper from the school closure date first',409);
    if(p.resultStatus!=='draft'||!map(b.scores)||!map(b.expected)||!list(p.expectedStudentIds,1000)||!list(p.markedStudentIds,1000))fail('Marks locked or register invalid',409);
    const entries=Object.entries(b.scores);
