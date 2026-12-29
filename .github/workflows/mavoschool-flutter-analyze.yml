@@ -27,3 +27,5 @@ jobs:
         run: flutter test test/inventory_department_analytics_test.dart test/inventory_checkout_analytics_test.dart test/inventory_catalog_test.dart test/inventory_student_directory_test.dart test/inventory_repository_test.dart
       - name: Verify tenant offline attendance queue
         run: flutter test test/tenant_teacher_attendance_test.dart
+      - name: Verify tenant offline examination marks
+        run: flutter test test/tenant_offline_exam_test.dart
