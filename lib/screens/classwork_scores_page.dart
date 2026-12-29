@@ -1,7 +1,10 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../data/school_tenant_scope.dart';
 import '../data/school_admin_client.dart';
 import '../data/tenant_teacher_classwork.dart';
+import '../data/tenant_offline_classwork.dart';
+import '../data/tenant_teacher_attendance.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../data/school_repository.dart';
@@ -15,27 +18,70 @@ import 'school_upload_queue_page.dart';
 import 'homework_submissions_page.dart';
 
 class ClassworkScoresPage extends StatefulWidget{
-  const ClassworkScoresPage({super.key,required this.workId,required this.work,required this.role,this.tenant,this.member});
+  const ClassworkScoresPage({super.key,required this.workId,required this.work,required this.role,this.tenant,this.member,this.offline});
+  final TenantOfflineClasswork? offline;
   final TenantTeacherClasswork? member;
   final SchoolTenantScope? tenant;
   final String workId,role;final Map<String,dynamic> work;
   @override State<ClassworkScoresPage> createState()=>_ClassworkScoresPageState();
 }
-class _ClassworkScoresPageState extends State<ClassworkScoresPage>{
+class _ClassworkScoresPageState extends State<ClassworkScoresPage> with WidgetsBindingObserver {
   final _db=FirebaseFirestore.instance;
   final _maximum=TextEditingController(text:'100');
   final _fields=<String,TextEditingController>{};
   final _saved=<String,Map<String,dynamic>>{};
   final _queued=<String,Map<String,dynamic>>{};
   int _blocked=0;
+  late final TenantOfflineClasswork? _tenantOffline=widget.offline??(widget.member!=null&&widget.role=='teacher'&&TenantOfflineClasswork.enabled&&OfflineAttendance.supported?TenantOfflineClasswork(member:widget.member!):null);
+  bool _downloaded=false,_syncing=false,_syncBlocked=false,_ready=false,_archived=false;
+  String? _version;
+  Map<String,dynamic>? _verifiedWork;
+  Map<String,dynamic> get _work=>_verifiedWork??widget.work;
+  Timer? _timer;
+  bool get _hasUnsaved=>_fields.entries.any((e){
+    final known=(_queued[e.key]??_saved[e.key])?['score'];
+    final text=e.value.text.trim();
+    return text.isEmpty?known!=null:double.tryParse(text)==null||double.tryParse(text)!=known;
+  });
+  bool get _memberEditingBlocked=>_tenantOffline!=null&&(!_ready||_archived||_queued.isNotEmpty);
+  void _refresh(){
+    if(_saving||_syncing||_loading||(_tenantOffline!=null&&_hasUnsaved))return;
+    setState(()=>_loading=true);
+    unawaited(_load());
+  }
+  Future<void> _sync({bool manual=false})async{
+    final service=_tenantOffline;
+    if(service==null||!mounted||_saving||_syncing||_loading||_hasUnsaved||(_syncBlocked&&!manual)||(!manual&&_queued.isEmpty))return;
+    setState((){_syncing=true;_error=null;});
+    try{
+      final count=await service.syncPending(workId:widget.workId);
+      if(!mounted)return;
+      setState((){_syncBlocked=false;_loading=true;});
+      await _load();
+      if(mounted&&_ready)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$count queued mark(s) confirmed.')));
+    }catch(error){
+      if(mounted)setState((){_syncBlocked=!TenantTeacherAttendance.connectivityFailure(error);_error='Unsent marks retained. ${schoolErrorMessage(error)}';});
+    }finally{if(mounted)setState(()=>_syncing=false);}
+  }
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state){
+    if(state==AppLifecycleState.resumed)unawaited(_sync());
+  }
   bool get _offlineTeacher=>widget.member==null&&widget.tenant==null&&widget.role=='teacher'&&OfflineAttendance.supported;
   List<StudentRecord> _roster=[];
   bool _loading=true,_saving=false,_configured=false;
   String? _error;
-  String get _classId=>gradeText(widget.work['classId']);
+  String get _classId=>gradeText(_work['classId']);
   CollectionReference<Map<String,dynamic>> _collection(String name){if(widget.member!=null)throw StateError('Member reads require the verified service.');return widget.tenant?.collection(name)??_db.collection(name);}
   CollectionReference<Map<String,dynamic>> get _scores=>_collection('classwork').doc(widget.workId).collection('grade_scores');
-  @override void initState(){super.initState();_load();}
+  @override void initState(){
+    super.initState();
+    unawaited(_load());
+    if(_tenantOffline!=null){
+      WidgetsBinding.instance.addObserver(this);
+      _timer=Timer.periodic(const Duration(seconds:30),(_)=>unawaited(_sync()));
+    }
+  }
   Future<void> _load()async{
     try{
       const server=GetOptions(source:Source.server);
@@ -44,8 +90,18 @@ class _ClassworkScoresPageState extends State<ClassworkScoresPage>{
       final List<StudentRecord> roster;
       final Map<String,dynamic> register;
       final jobs=<Map<String,dynamic>>[];
+      Map<String,Map<String,dynamic>> tenantPending={};
       if(widget.member!=null){
-        final data=await widget.member!.request('classworkTeacherRegister',{'workId':widget.workId});
+        final service=_tenantOffline;
+        final loaded=service==null?null:await service.registerForDisplay(widget.workId);
+        final data=loaded?.register??await widget.member!.request('classworkTeacherRegister',{'workId':widget.workId});
+        if(!mounted)return;
+        final work=Map<String,dynamic>.from(data['work'] as Map);
+        _verifiedWork=work;
+        _version=work['offlineVersion'] as String?;
+        _archived=work['active']!=true;
+        _downloaded=loaded?.offline??false;
+        tenantPending=loaded?.pending??{};
         roster=(data['roster'] as List).map((s)=>StudentRecord(id:s['id'] as String,admissionNo:s['admissionNo'] as String,fullName:s['fullName'] as String,classId:_classId,guardianName:s['guardianName'] as String,guardianPhone:'',gender:'',rollNo:s['rollNo'] as String,active:true)).toList();
         register=data;
       }else if(_offlineTeacher){
@@ -63,7 +119,10 @@ class _ClassworkScoresPageState extends State<ClassworkScoresPage>{
       }
       if(!mounted)return;
       if(FirebaseAuth.instance.currentUser?.uid!=account)throw StateError('School account changed.');
-      for(final c in _fields.values)c.dispose();_fields.clear();_saved.clear();_queued.clear();_blocked=0;
+      final old=_fields.values.toList();
+      _fields.clear();_saved.clear();_queued.clear();_blocked=0;
+      WidgetsBinding.instance.addPostFrameCallback((_){for(final c in old){c.dispose();}});
+      _queued.addAll(tenantPending);
       for(final e in (register['scores'] as Map).entries){
         _saved[e.key as String]=Map<String,dynamic>.from(e.value as Map);
       }
@@ -76,10 +135,17 @@ class _ClassworkScoresPageState extends State<ClassworkScoresPage>{
       _roster=roster..sort((a,b)=>a.fullName.compareTo(b.fullName));
       for(final s in _roster)_fields[s.id]=TextEditingController(text:gradeText((_queued[s.id]??_saved[s.id])?['score']));
       _configured=register['configured']==true||_queued.isNotEmpty;
-      final max=register['maximum']??_saved.values.firstOrNull?['maximum']??_queued.values.firstOrNull?['maximum'];
-      if(max!=null)_maximum.text=gradeText(max);
-      setState((){_loading=false;_error=null;});
-    }catch(e){if(mounted)setState((){_loading=false;_error=schoolErrorMessage(e);});}
+      final max=_queued.values.firstOrNull?['maximum']??register['maximum']??_saved.values.firstOrNull?['maximum'];
+      if(max!=null){_maximum.text=gradeText(max);}else if(_tenantOffline!=null){_maximum.text='100';}
+      setState((){_loading=false;_error=null;_ready=true;});
+    }catch(e){if(mounted)setState((){
+      _loading=false;_error=schoolErrorMessage(e);_ready=false;
+      if(widget.member!=null){
+        final old=_fields.values.toList();
+        _fields.clear();_roster=[];_saved.clear();_queued.clear();
+        WidgetsBinding.instance.addPostFrameCallback((_){for(final c in old){c.dispose();}});
+      }
+    });}
   }
   Future<void> _requestScore(String id)async{
     if(_saving||widget.member!=null||widget.role!='teacher')return;
@@ -91,6 +157,7 @@ class _ClassworkScoresPageState extends State<ClassworkScoresPage>{
     }finally{if(mounted)setState(()=>_saving=false);}
   }
   Future<void> _save()async{
+    if(_saving||_syncing||_loading||_memberEditingBlocked||widget.member!=null&&(!_ready||_archived))return;
     final max=double.tryParse(_maximum.text);
     if(max==null||!max.isFinite||max<=0||max>1000){setState(()=>_error='Enter a maximum between 0 and 1000.');return;}
     final pending=<String,double>{};
@@ -103,8 +170,23 @@ class _ClassworkScoresPageState extends State<ClassworkScoresPage>{
     }
     if(pending.isEmpty)return;
     setState((){_saving=true;_error=null;});
+    var queuedNow=false;
     try{
       final uid=FirebaseAuth.instance.currentUser!.uid;
+      final service=_tenantOffline;
+      if(service!=null){
+        final count=await service.queue(widget.workId,_version!,max,pending);
+        if(!mounted)return;
+        if(count>0){
+          setState((){
+            for(final e in pending.entries){_queued[e.key]={'score':e.value,'maximum':max};}
+            _configured=true;_syncBlocked=false;
+          });
+          queuedNow=true;
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('New marks saved on this device. Waiting for server confirmation.')));
+        }
+        return;
+      }
       if(widget.member!=null){
         final entries=pending.entries.toList();
         for(var i=0;i<entries.length;i+=200){await widget.member!.request('classworkSaveScores',{'workId':widget.workId,'maximum':max,'scores':Map<String,double>.fromEntries(entries.skip(i).take(200))});}
@@ -141,23 +223,35 @@ class _ClassworkScoresPageState extends State<ClassworkScoresPage>{
         });
       }
       await _load();
-    }catch(e){if(mounted){await _load();if(mounted)setState(()=>_error=schoolErrorMessage(e));}}
-    finally{if(mounted)setState(()=>_saving=false);}
+    }catch(e){if(mounted){
+      if(_tenantOffline==null)await _load();
+      if(mounted)setState(()=>_error=schoolErrorMessage(e));
+    }}
+    finally{if(mounted){setState(()=>_saving=false);if(queuedNow)unawaited(_sync());}}
   }
-  @override void dispose(){_maximum.dispose();for(final c in _fields.values)c.dispose();super.dispose();}
+  @override void dispose(){_timer?.cancel();WidgetsBinding.instance.removeObserver(this);_maximum.dispose();for(final c in _fields.values)c.dispose();super.dispose();}
   @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Activity marks'),actions:[
-      if(['homework','assignment'].contains(widget.work['kind']))IconButton(tooltip:'Homework submissions',icon:const Icon(Icons.assignment_turned_in_outlined),
-        onPressed:_saving?null:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>TeacherHomeworkSubmissionsPage(workId:widget.workId,work:widget.work,tenant:widget.tenant,member:widget.member)))),
+      if(['homework','assignment'].contains(_work['kind']))IconButton(tooltip:'Homework submissions',icon:const Icon(Icons.assignment_turned_in_outlined),
+        onPressed:_saving||_syncing||_downloaded?null:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>TeacherHomeworkSubmissionsPage(workId:widget.workId,work:widget.work,tenant:widget.tenant,member:widget.member)))),
       if(widget.member==null&&widget.role=='teacher')IconButton(tooltip:'Change requests',icon:const Icon(Icons.fact_check_outlined),onPressed:_saving?null:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>const ChangeRequestsPage(role:'teacher')))),
-      IconButton(onPressed:_saving?null:(){setState(()=>_loading=true);_load();},icon:const Icon(Icons.refresh),tooltip:'Refresh')]),
-    body:_loading?const Center(child:CircularProgressIndicator()):Column(children:[
+      IconButton(onPressed:_saving||_syncing||_loading||(_tenantOffline!=null&&_hasUnsaved)?null:_refresh,icon:const Icon(Icons.refresh),tooltip:'Refresh')]),
+    body:_loading?const Center(child:CircularProgressIndicator()):widget.member!=null&&!_ready?Center(child:Padding(padding:const EdgeInsets.all(20),child:Column(mainAxisSize:MainAxisSize.min,children:[
+      Text(_error??'Register unavailable.',textAlign:TextAlign.center),
+      TextButton(onPressed:_refresh,child:const Text('Retry')),
+      if(_tenantOffline!=null)TextButton.icon(onPressed:_syncing?null:()=>unawaited(_sync(manual:true)),icon:const Icon(Icons.cloud_sync_outlined),label:const Text('Sync queued marks')),
+    ]))):Column(children:[
       Expanded(child:ListView(padding:const EdgeInsets.all(14),children:[
-        Text(gradeText(widget.work['title']),style:Theme.of(context).textTheme.titleLarge),
-        Text(gradeText(widget.work['className'])+' · '+gradeText(widget.work['subject'])),
+        Text(gradeText(_work['title']),style:Theme.of(context).textTheme.titleLarge),
+        Text(gradeText(_work['className'])+' · '+gradeText(_work['subject'])),
+        if(_downloaded)const Text('Downloaded register · offline. Submission review requires internet.'),
+        if(_archived)const Text('Archived classwork · marks are locked.'),
         const Text('Enter actual obtained marks. Blank is not assessed; enter 0 for an earned zero. Saved marks are locked for teachers; request a correction instead.'),
-        TextField(controller:_maximum,enabled:!_saving&&!_configured&&_saved.isEmpty,keyboardType:const TextInputType.numberWithOptions(decimal:true),decoration:const InputDecoration(labelText:'Maximum marks for this activity')),
+        TextField(controller:_maximum,enabled:!_saving&&!_syncing&&!_archived&&!_memberEditingBlocked&&!_configured&&_saved.isEmpty,keyboardType:const TextInputType.numberWithOptions(decimal:true),decoration:const InputDecoration(labelText:'Maximum marks for this activity')),
         if(_error!=null)Text(_error!,style:TextStyle(color:Theme.of(context).colorScheme.error)),
-        if(_queued.isNotEmpty)...[
+        if(_tenantOffline!=null&&_queued.isNotEmpty)...[
+          Text(_syncing?'Synchronizing marks…':_syncBlocked?'Queued marks require school review. Unsent marks are retained.':'${_queued.length} mark(s) saved locally, awaiting confirmation.'),
+          TextButton.icon(onPressed:_saving||_syncing?null:()=>unawaited(_sync(manual:true)),icon:const Icon(Icons.cloud_sync_outlined),label:const Text('Sync marks')),
+        ]else if(_queued.isNotEmpty)...[
           Text(_blocked>0?'$_blocked mark(s) need school review. Refresh to check upload status.':'${_queued.length} mark(s) saved locally, awaiting confirmation. Refresh to check status.'),
           TextButton.icon(onPressed:_saving?null:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>const SchoolUploadQueuePage())),icon:const Icon(Icons.cloud_sync_outlined),label:const Text('Review offline uploads')),
         ],
@@ -167,9 +261,9 @@ class _ClassworkScoresPageState extends State<ClassworkScoresPage>{
             TextButton.icon(onPressed:_saving?null:()=>_requestScore(s.id),icon:const Icon(Icons.edit_note,size:18),
               label:const Text('Request correction',style:TextStyle(fontSize:11)),style:TextButton.styleFrom(padding:EdgeInsets.zero,visualDensity:VisualDensity.compact)),
         ]),trailing:SizedBox(width:88,child:Row(children:[
-          Expanded(child:TextField(controller:_fields[s.id],enabled:!_saving&&!_saved.containsKey(s.id)&&!_queued.containsKey(s.id),keyboardType:const TextInputType.numberWithOptions(decimal:true),decoration:const InputDecoration(isDense:true,labelText:'Marks'))),
+          Expanded(child:TextField(controller:_fields[s.id],enabled:!_saving&&!_syncing&&!_archived&&!_memberEditingBlocked&&!_saved.containsKey(s.id)&&!_queued.containsKey(s.id),keyboardType:const TextInputType.numberWithOptions(decimal:true),decoration:const InputDecoration(isDense:true,labelText:'Marks'))),
         ]))),
       ])),
-      SafeArea(top:false,child:Padding(padding:const EdgeInsets.all(12),child:FilledButton.icon(onPressed:_saving||_roster.isEmpty?null:_save,icon:const Icon(Icons.save_outlined),label:Text(_saving?'Saving…':'Save new marks')))),
+      SafeArea(top:false,child:Padding(padding:const EdgeInsets.all(12),child:FilledButton.icon(onPressed:_saving||_syncing||_archived||_memberEditingBlocked||_roster.isEmpty?null:_save,icon:const Icon(Icons.save_outlined),label:Text(_saving?'Saving…':'Save new marks')))),
     ]));
 }
