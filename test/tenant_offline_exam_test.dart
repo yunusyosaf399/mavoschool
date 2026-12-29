@@ -33,6 +33,57 @@ Map<String,dynamic> register({int count=2,String status='draft',String kind='ter
 Map<String,dynamic> listing()=>{'items':[{'id':'paper-a','classId':'class-a','kind':'term'}]};
 
 void main(){
+  test('submission requires no queued scores and a fresh matching online register',()async{
+    final storage=ExamStorage();
+    var offline=false,confirmed=false,submissions=0;
+    final scores={'student-0':0.0,'student-1':25.0};
+    final service=TenantOfflineExam(member:member,storage:storage,currentUid:()=>'teacher-a',
+      transport:(action,values)async{
+        if(offline)throw SchoolAdminNetworkError('Offline');
+        if(action=='examTeacherRegister')return register(scores:confirmed?{
+          'student-0':{'score':0},'student-1':{'score':25}}:{'student-1':{'score':25}});
+        if(action=='examOfflineSaveMarks'){confirmed=true;return {'saved':1};}
+        expect(action,'examSubmit');
+        expect(values['expectedScores'],scores);
+        submissions++;
+        return {};
+      });
+    await service.registerForDisplay('paper-a');
+    await service.queue('paper-a',version,scores);
+    await expectLater(service.submitConfirmed('paper-a',version,scores),throwsStateError);
+    expect(submissions,0);
+    expect(await service.syncPending(examId:'paper-a'),1);
+    offline=true;
+    await expectLater(service.submitConfirmed('paper-a',version,scores),throwsA(isA<SchoolAdminNetworkError>()));
+    offline=false;
+    await expectLater(service.submitConfirmed('paper-a',version,{'student-0':1,'student-1':25}),throwsStateError);
+    await expectLater(service.submitConfirmed('paper-a','changed',scores),throwsStateError);
+    await service.submitConfirmed('paper-a',version,scores);
+    expect(submissions,1);
+  });
+
+  test('per-paper synchronization does not replay another paper blocked by a conflict',()async{
+    final storage=ExamStorage();
+    final sent=<String>[];
+    final service=TenantOfflineExam(member:member,storage:storage,currentUid:()=>'teacher-a',
+      transport:(action,values)async{
+        if(action=='examTeacherRegister')return register();
+        expect(action,'examOfflineSaveMarks');
+        sent.add(values['examId'] as String);
+        if(values['examId']=='paper-a')throw StateError('Paper changed');
+        return {'saved':1};
+      });
+    await service.registerForDisplay('paper-a');
+    await service.queue('paper-a',version,{'student-0':10});
+    await service.registerForDisplay('paper-b');
+    await service.queue('paper-b',version,{'student-0':20});
+    expect(await service.syncPending(examId:'paper-b'),1);
+    expect(sent,['paper-b']);
+    expect(await service.pendingForExam('paper-a'),{'student-0':10.0});
+    expect(await service.pendingForExam('paper-b'),isEmpty);
+    expect(await service.pendingCount(),1);
+  });
+
   test('downloaded exam list and register retain pending zero marks offline',()async{
     final storage=ExamStorage();
     var offline=false;
