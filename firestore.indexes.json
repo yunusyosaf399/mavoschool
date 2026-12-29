@@ -1,6 +1,14 @@
 {
   "indexes": [
     {
+      "collectionGroup": "attendance_days",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "classId", "order": "ASCENDING"},
+        {"fieldPath": "date", "order": "ASCENDING"}
+      ]
+    },
+    {
       "collectionGroup": "inventory_sales",
       "queryScope": "COLLECTION",
       "fields": [
