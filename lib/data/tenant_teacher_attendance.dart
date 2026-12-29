@@ -70,6 +70,8 @@ class TenantTeacherAttendance {
   final String schoolId,accountUid;
   final TenantAttendanceStorage _storage;
   final bool _offlineAvailable;
+  bool get offlineAvailable=>_offlineAvailable;
+  static bool connectivityFailure(Object error)=>error is SchoolAdminNetworkError||error is TimeoutException||error is FirebaseAuthException&&error.code=='network-request-failed';
   final TeacherAttendanceTransport _transport;
   final String? Function() _currentUid;
   static const enabled=bool.fromEnvironment('TENANT_TEACHER_ATTENDANCE_UI');
@@ -152,6 +154,10 @@ class TenantTeacherAttendance {
     }
     return assignment;
   }
+  Future<Map<String,dynamic>?> assignmentForDisplay()async{
+    try{return await loadAssignment();}
+    catch(error){if(!_offlineAvailable||!connectivityFailure(error))rethrow;return cachedAssignment();}
+  }
   Future<Map<String,dynamic>?> cachedAssignment()async{
     _verify();
     final cache=await _storage.readCache('assignment');
@@ -194,15 +200,44 @@ class TenantTeacherAttendance {
     await _storage.writeOutbox({'schoolId':schoolId,'uid':accountUid,'jobs':jobs});
     _verify();
   }
-  Future<int> pendingCount()=>_serial(()async=>(await _jobs()).length);
+  Future<int> pendingCount()=>_offlineAvailable?_serial(()async=>(await _jobs()).length):Future.value(0);
+  Future<Map<String,String>> pendingMarks(String classId,String date)=>_offlineAvailable?_serial(()async{
+    final jobs=await _jobs();
+    return {for(final job in jobs)if(job['classId']==classId&&job['date']==date)..._marks(job['changes'])};
+  }):Future.value(<String,String>{});
+  Future<({Map<String,dynamic> register,bool offline,Map<String,String> pending})> registerForDisplay(String classId,String date)async{
+    Map<String,dynamic> data;
+    var offline=false;
+    try{data=await loadRegister(classId,date);}
+    catch(error){
+      if(!_offlineAvailable||!connectivityFailure(error))rethrow;
+      final cached=await cachedRegister(classId,date);
+      if(cached==null)throw StateError('Connect once to download this attendance register.');
+      data=cached;offline=true;
+    }
+    final pending=await pendingMarks(classId,date);
+    return (register:data,offline:offline,pending:pending);
+  }
+  Future<void> saveOnline(String classId,String date,Map<String,String> changes,Map<String,String> expected)async{
+    _registerKey(classId,date);
+    final proposed=_marks(changes),before=_marks(expected);
+    if(proposed.isEmpty||proposed.length>240||before.length!=proposed.length||!before.keys.toSet().containsAll(proposed.keys))throw ArgumentError('Invalid attendance changes.');
+    final result=await _request('attendanceTeacherSave',{'classId':classId,'date':date,'changes':proposed,'expected':before});
+    final saved=result['saved'];
+    if(saved is! int||saved<0||saved>proposed.length)throw const FormatException('Invalid attendance save response.');
+  }
   /// Persist only changed marks and the original verified server values.
   /// A pending register cannot be overwritten by a second local edit.
-  Future<int> queue(String classId,String date,Map<String,String> changes)=>_serial(()async{
+  Future<int> queue(String classId,String date,Map<String,String> changes,{Map<String,String>? expected})=>_serial(()async{
     final register=await cachedRegister(classId,date);
     if(register==null)throw StateError('Download this attendance register before working offline.');
     final original=_marks(register['marks']);
     final roster=(register['students'] as List).map((row)=>(row as Map)['id']).toSet();
     final requested=_marks(changes);
+    if(expected!=null){
+      final before=_marks(expected);
+      if(before.length!=requested.length||requested.keys.any((id)=>before[id]!=(original[id]??'unmarked')))throw StateError('The downloaded register changed. Reload attendance before saving.');
+    }
     if(!roster.containsAll(requested.keys))throw StateError('Student is not in the saved class roster.');
     final diff={for(final e in requested.entries)if((original[e.key]??'unmarked')!=e.value)e.key:e.value};
     if(diff.isEmpty)return 0;
