@@ -7,7 +7,73 @@ const statuses=['present','absent','late','leave','unmarked'];
 const actions=['attendanceSave','attendanceAssignClass','attendanceRemoveClass'];
 const today=()=>new Date(Date.now()+5*3600000).toISOString().slice(0,10);
 function dateOK(d){return typeof d==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(d)&&Number.isFinite(Date.parse(d))&&new Date(d).toISOString().slice(0,10)===d&&d>='2000-01-01'&&d<=today();}
-const teacherActions=['attendanceTeacherAssignment','attendanceTeacherRegister','attendanceTeacherSave'];
+const teacherActions=['attendanceTeacherAssignment','attendanceTeacherRegister','attendanceTeacherSave','attendanceTeacherReport'];
+const emptyCounts=()=>Object.fromEntries(statuses.map(s=>[s,0]));
+const totalCounts=c=>statuses.reduce((n,k)=>n+c[k],0);
+function validatedCounts(day){
+ if(day.reportCounts===undefined)return null;
+ const c=day.reportCounts;
+ if(!c||Object.keys(c).length!==statuses.length||statuses.some(k=>!Number.isSafeInteger(c[k])||c[k]<0)||totalCounts(c)>1000||day.reportRevision!==day.revision)fail('Attendance totals need verification',409);
+ return {...c};
+}
+async function scanCounts(tx,day,classId,date,{roster=null,budget=null}={}){
+ const limit=Math.min(1000,budget?budget.remaining:1000);
+ const docs=(await tx.get(day.collection('marks').limit(limit+1))).docs;
+ if(docs.length>limit)fail('Attendance report exceeds safe read limit. Choose a smaller period.',409);
+ if(budget)budget.remaining-=docs.length;
+ const counts=emptyCounts();
+ for(const d of docs){
+  const m=d.data();
+  if(!id(d.id)||m.studentId!==d.id||m.classId!==classId||m.date!==date||!statuses.includes(m.status))fail('Inconsistent attendance mark',409);
+  if(!roster||roster.has(d.id))counts[m.status]++;
+ }
+ return counts;
+}
+function reportRow(date,c,total=totalCounts(c)){
+ return {date,total,present:c.present,absent:c.absent,late:c.late,leave:c.leave};
+}
+function dayKey(classId,date){return classId+'_'+date.replaceAll('-','');}
+function periodBounds(b){
+ if(!['recent','month','year','all'].includes(b.period)||!dateOK(b.referenceDate))fail('Invalid attendance report period');
+ if(b.period==='recent'){
+  const last=Date.parse(b.referenceDate);
+  const dates=Array.from({length:7},(_,i)=>new Date(last-(6-i)*86400000).toISOString().slice(0,10));
+  return {dates};
+ }
+ if(b.period==='all')return {};
+ if(!Number.isInteger(b.year)||b.year<2000||b.year>2100||!Number.isInteger(b.month)||b.month<1||b.month>12)fail('Invalid report year or month');
+ const month=b.period==='year'?1:b.month;
+ const from=new Date(Date.UTC(b.year,month-1,1)).toISOString().slice(0,10);
+ const to=new Date(Date.UTC(b.year,b.period==='year'?12:month,0)).toISOString().slice(0,10);
+ return {from,to};
+}
+async function teacherReport(tx,school,b,assignment){
+ const bounds=periodBounds(b),days=school.collection('attendance_days'),rows=[],budget={remaining:10000};
+ if(bounds.dates){
+  const students=(await tx.get(school.collection('students').where('classId','==',b.classId).where('status','==','admitted').where('active','==',true).limit(1001))).docs;
+  if(students.length>1000)fail('Attendance roster exceeds safe limit',409);
+  const roster=new Set(students.map(d=>d.id));
+  for(const date of bounds.dates){
+   const ref=days.doc(dayKey(b.classId,date)),data=(await tx.get(ref)).data();
+   if(data&&(data.classId!==b.classId||data.date!==date))fail('Inconsistent attendance day',409);
+   const counts=data?await scanCounts(tx,ref,b.classId,date,{roster,budget}):emptyCounts();
+   rows.push(reportRow(date,counts,roster.size));
+  }
+ }else{
+  let query=days.where('classId','==',b.classId);
+  if(bounds.from)query=query.where('date','>=',bounds.from).where('date','<=',bounds.to);
+  const docs=(await tx.get(query.limit(401))).docs;
+  if(docs.length>400)fail('Attendance report exceeds 400 registers. Select a smaller period.',409);
+  for(const d of docs){
+   const data=d.data(),date=data.date;
+   if(data.classId!==b.classId||!dateOK(date)||d.id!==dayKey(b.classId,date))fail('Inconsistent attendance day',409);
+   const counts=validatedCounts(data)??await scanCounts(tx,days.doc(d.id),b.classId,date,{budget});
+   rows.push(reportRow(date,counts));
+  }
+  rows.sort((a,b)=>a.date.localeCompare(b.date));
+ }
+ return {assignment,rows};
+}
 async function assignedClass(tx,school,actor){
  if(!actor||actor.role!=='teacher'||!id(actor.staffId))fail('Teacher access unavailable',403);
  const link=(await tx.get(school.collection('attendance_teacher_links').doc(actor.staffId))).data();
@@ -25,6 +91,7 @@ async function attendanceAction(scope,b,teacher=false){
    const assignment=await assignedClass(tx,school,actor);
    if(b.action==='attendanceTeacherAssignment')return {assignment};
    if(!assignment||b.classId!==assignment.classId)fail('Assigned class required',403);
+   if(b.action==='attendanceTeacherReport')return teacherReport(tx,school,b,assignment);
    if(b.action==='attendanceTeacherRegister'){
     if(!dateOK(b.date))fail('Invalid attendance date');
     const dayId=b.classId+'_'+b.date.replaceAll('-',''),day=school.collection('attendance_days').doc(dayId);
@@ -80,11 +147,17 @@ async function attendanceAction(scope,b,teacher=false){
    const current=old?.status??'unmarked';
    if(current===status)continue;
    if(current!==b.expected[sid])fail('Attendance changed. Refresh the register before saving.',409);
-   changed.push({sid,status,ref});
+   changed.push({sid,status,ref,previousStatus:old?old.status:null});
   }
   if(!changed.length)return {saved:0};
-  const now=Timestamp.now();
-  tx.set(day,{classId:b.classId,date:b.date,lastEditedAt:now,lastEditedBy:scope.uid,revision:(Number.isSafeInteger(previousDay?.revision)?previousDay.revision:0)+1},{merge:true});
+  const counts=previousDay?(validatedCounts(previousDay)??await scanCounts(tx,day,b.classId,b.date)):emptyCounts();
+  for(const {status,previousStatus} of changed){
+   if(previousStatus!==null)counts[previousStatus]--;
+   counts[status]++;
+  }
+  if(statuses.some(k=>counts[k]<0)||totalCounts(counts)>1000)fail('Attendance totals need verification',409);
+  const now=Timestamp.now(),revision=(Number.isSafeInteger(previousDay?.revision)?previousDay.revision:0)+1;
+  tx.set(day,{classId:b.classId,date:b.date,lastEditedAt:now,lastEditedBy:scope.uid,revision,reportCounts:counts,reportRevision:revision},{merge:true});
   for(const {sid,status,ref} of changed){
    const data={studentId:sid,classId:b.classId,date:b.date,status};
    tx.set(ref,{...data,updatedBy:scope.uid,updatedAt:now},{merge:true});
