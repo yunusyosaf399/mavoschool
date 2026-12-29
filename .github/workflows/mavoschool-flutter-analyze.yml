@@ -29,3 +29,5 @@ jobs:
         run: flutter test test/tenant_teacher_attendance_test.dart
       - name: Verify tenant offline examination marks
         run: flutter test test/tenant_offline_exam_test.dart
+      - name: Verify tenant offline classwork marks
+        run: flutter test test/tenant_offline_classwork_test.dart
