@@ -20,6 +20,7 @@ import 'authorization_settings_page.dart';
 import 'tenant_branding_page.dart';
 import 'attendance_page.dart';
 import 'teacher_attendance_page.dart';
+import 'teacher_offline_fallback.dart';
 import '../data/tenant_teacher_attendance.dart';
 import 'staff_attendance_page.dart';
 import 'teacher_leave_page.dart';
@@ -57,7 +58,7 @@ class _TenantSchoolHomeState extends State<TenantSchoolHome> {
         final doc = snap.data;
         if (snap.hasError) return const Center(child: Text('School access unavailable. Contact support.'));
         if (doc == null || doc.metadata.isFromCache || doc.metadata.hasPendingWrites) {
-          return const Center(child: Text('Waiting for server verification'));
+          return widget.role=='teacher'&&widget.schoolId!=null?TeacherOfflineFallback(key:ValueKey('offline-school-${widget.user.uid}:${school.id}'),user:widget.user,schoolId:school.id,waiting:const Center(child:Text('Waiting for server verification'))):const Center(child: Text('Waiting for server verification'));
         }
         final data = doc.data();
         if (data == null || (widget.schoolId == null && data['applicantUid'] != widget.user.uid)) {
