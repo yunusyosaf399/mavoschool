@@ -50,7 +50,7 @@ class _TeacherExaminationsPageState extends State<TeacherExaminationsPage>{
     if(_syncingList||_offline==null)return;
     setState(()=>_syncingList=true);
     try{
-      final count=await _offline!.syncPending();
+      final count=await _offline.syncPending();
       if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$count queued mark(s) confirmed.')));
     }catch(error){
       if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(schoolErrorMessage(error))));
