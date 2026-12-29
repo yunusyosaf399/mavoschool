@@ -21,6 +21,7 @@ import 'school_data_admin_page.dart';
 import 'grade_policy_page.dart';
 import 'classwork_scores_page.dart';
 import '../data/tenant_teacher_classwork.dart';
+import '../data/tenant_exam_member.dart';
 import '../data/tenant_offline_classwork.dart';
 import '../data/examination_repository.dart';
 import '../data/offline_attendance.dart';
@@ -71,7 +72,9 @@ List<TeacherModule> tenantTeacherModulesFor(Map<String,bool> permissions,Set<Str
 class TeacherDashboard extends StatefulWidget {
   const TeacherDashboard({super.key,required this.displayName,required this.staffId,this.permissions=const {},
     this.assignmentStream,this.analyticsLoader,this.moduleBuilder,this.searchRecordsLoader,this.testMode=false,
-    this.tenantSchoolName,this.tenantModuleIds});
+    this.tenantSchoolName,this.tenantModuleIds,this.tenantExamMember,this.tenantClassworkMember});
+  final TenantExamMember? tenantExamMember;
+  final TenantTeacherClasswork? tenantClassworkMember;
   final String? tenantSchoolName;
   final Set<String>? tenantModuleIds;
   final Map<String,bool> permissions;
@@ -145,7 +148,7 @@ class _TeacherDashboardState extends State<TeacherDashboard>{
   ];
   Future<List<SchoolNavigationTarget>> _records()async{
     if(widget.searchRecordsLoader!=null)return widget.searchRecordsLoader!();
-    if(_tenant)return [];
+    if(_tenant)return _tenantRecords();
     final db=FirebaseFirestore.instance;
     const server=GetOptions(source:Source.server);
     final uid=FirebaseAuth.instance.currentUser?.uid;
@@ -191,6 +194,32 @@ class _TeacherDashboardState extends State<TeacherDashboard>{
         targets.add(SchoolNavigationTarget('teacher.work.'+d.id,(p['title']??module.title).toString(),module.title,'Actions',
           ()=>_show(kind,detail:()=>ClassworkScoresPage(workId:d.id,work:p,role:'teacher')),
           detail:detail,keywords:kind+' '+detail,icon:module.icon));
+      }
+    }
+    return targets;
+  }
+  Future<List<SchoolNavigationTarget>> _tenantRecords()async{
+    final targets=<SchoolNavigationTarget>[];
+    final exam=widget.tenantExamMember,work=widget.tenantClassworkMember;
+    if(exam!=null&&(_has('exams')||_has('tests'))){
+      final rows=await exam.list('examTeacherList');
+      for(final p in rows.take(100)){
+        final module=p['kind']=='test'?'tests':'exams',id=p['id'];
+        if(!_has(module)||id is! String)continue;
+        final detail=[p['className']??p['classId'],p['subject'],p['examDate'],p['resultStatus']].whereType<Object>().join(' · ');
+        targets.add(SchoolNavigationTarget('teacher.exam.$id',(p['title']??'Examination').toString(),module=='tests'?'Class tests':'Examinations & marks','Actions',
+          ()=>_show(module,detail:()=>TeacherExamMarksPage(examId:id,exam:p,member:exam)),detail:detail,keywords:'marks $detail',icon:Icons.fact_check_outlined));
+      }
+    }
+    if(work!=null&&['assignment','homework','activity'].any(_has)){
+      final rows=await work.items();
+      for(final row in rows.take(100)){
+        final p=row.data,kind=p['kind'];
+        if(kind is! String||!_has(kind)||!['assignment','homework','activity'].contains(kind)||p['active']!=true)continue;
+        final module=_modules.firstWhere((m)=>m.id==kind);
+        final detail=[p['className']??p['classId'],p['subject'],p['dueDate']].whereType<Object>().join(' · ');
+        targets.add(SchoolNavigationTarget('teacher.work.${row.id}',(p['title']??module.title).toString(),module.title,'Actions',
+          ()=>_show(kind,detail:()=>ClassworkScoresPage(workId:row.id,work:p,role:'teacher',member:work)),detail:detail,keywords:'$kind $detail',icon:module.icon));
       }
     }
     return targets;
