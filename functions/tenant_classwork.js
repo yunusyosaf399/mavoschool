@@ -9,12 +9,23 @@ const date=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinit
 const text=(x,max,required=false)=>{if(typeof x!=='string'||x.length>max||required&&!x.trim())fail('Invalid classwork text');return x.trim();};
 const kinds=['homework','assignment','activity'];
 const ownerActions=['classworkCreate','classworkSaveScores','classworkReview'];
-const teacherActions=['classworkCreate','classworkSaveScores','classworkReview','classworkTeacherList','classworkTeacherRegister','classworkTeacherSubmissions','classworkTeacherAssignments','classworkTeacherTopics'];
+const teacherActions=['classworkCreate','classworkSaveScores','classworkOfflineSaveScores','classworkReview','classworkTeacherList','classworkTeacherRegister','classworkTeacherSubmissions','classworkTeacherAssignments','classworkTeacherTopics'];
 const parentActions=['classworkParentChildren','classworkParentList','classworkParentDetail','classworkParentSubmit'];
 async function rows(tx,q,n){const result=await tx.get(q.limit(n+1));if(result.docs.length>n)fail('Too many records; choose a smaller class or period.',409);return result.docs;}
 const samePlacement=(d,w)=>d?.status==='admitted'&&d.active===true&&d.classId===w.classId;
 const enrolled=(d,w)=>samePlacement(d,w)&&typeof d.enrollmentStartedAt?.toMillis==='function'&&typeof w.createdAt?.toMillis==='function'&&d.enrollmentStartedAt.toMillis()<=w.createdAt.toMillis();
 const publicWork=w=>Object.fromEntries(['title','kind','instructions','subject','subjectId','classId','className','dueDate','syllabusCoverage','active'].filter(k=>w[k]!==undefined).map(k=>[k,w[k]]));
+// The version binds an offline score to the downloaded work definition,
+ // not to grade_settings or individual scores. Other valid score batches
+ // can therefore be committed without invalidating the remaining queue.
+function offlineWorkVersion(w,workId){
+ if(typeof w.createdAt?.toMillis!=='function'||!Number.isFinite(w.createdAt.toMillis()))fail('Classwork definition cannot be verified',409);
+ return createHash('sha256').update(JSON.stringify([
+  workId,w.assignmentId,w.staffId,w.classId,w.subjectId,w.kind,w.title,
+  w.instructions??'',w.dueDate,w.syllabusCoverage??'',w.active,
+  w.createdAt.toMillis(),typeof w.updatedAt?.toMillis==='function'?w.updatedAt.toMillis():null
+ ])).digest('hex');
+}
 async function assignment(tx,school,aid,actor){
  if(!id(aid))fail('Choose a teacher assignment');
  const a=(await tx.get(school.collection('teacher_assignments').doc(aid))).data();
@@ -62,7 +73,12 @@ async function classworkAction(scope,b,role='owner'){
   if(b.action==='classworkTeacherList'){
    const found=await rows(tx,work.where('staffId','==',actor.staffId),1000);
    const activeAssignments=await rows(tx,school.collection('teacher_assignments').where('staffId','==',actor.staffId),1000);
-   const allowed=new Map(activeAssignments.filter(r=>r.data().active===true).map(r=>[r.id,r.data()]));
+   const allowed=new Map();
+   for(const r of activeAssignments){
+    if(r.data().active!==true)continue;
+    try{allowed.set(r.id,await assignment(tx,school,r.id,actor));}
+    catch(e){if(!(e instanceof TenantAccessError))throw e;}
+   }
    return {items:found.filter(r=>{const w=r.data(),a=allowed.get(w.assignmentId);return w.active===true&&a?.classId===w.classId&&a?.subjectId===w.subjectId;}).map(r=>({id:r.id,...publicWork(r.data())}))};
   }
   let child;
@@ -104,7 +120,11 @@ async function classworkAction(scope,b,role='owner'){
   }
   if(b.action==='classworkTeacherRegister'){
    const [roster,marks,settings]=await Promise.all([rows(tx,students.where('classId','==',w.classId),1000),rows(tx,scores,1000),tx.get(config)]);
-   return {work:publicWork(w),roster:roster.filter(r=>samePlacement(r.data(),w)).map(r=>({id:r.id,fullName:r.data().fullName??'',rollNo:r.data().rollNo??'',admissionNo:r.data().admissionNo??r.id,guardianName:r.data().guardianName??''})),scores:Object.fromEntries(marks.map(r=>[r.id,{score:r.data().score,maximum:r.data().maximum}])),configured:!!settings.data(),maximum:settings.data()?.maximum??null};
+   const current=roster.filter(r=>samePlacement(r.data(),w)),ids=new Set(current.map(r=>r.id));
+   const grading=settings.data(),visible=marks.filter(r=>ids.has(r.id));
+   if(grading&&(!Number.isFinite(grading.maximum)||grading.maximum<=0||grading.maximum>1000))fail('Invalid classwork grading settings',409);
+   if(visible.some(r=>{const m=r.data();return !grading||m.studentId!==r.id||m.classId!==w.classId||!Number.isFinite(m.score)||m.score<0||m.score>grading.maximum||m.maximum!==grading.maximum;}))fail('Inconsistent saved classwork marks',409);
+   return {work:{...publicWork(w),offlineVersion:offlineWorkVersion(w,b.workId)},roster:current.map(r=>({id:r.id,fullName:r.data().fullName??'',rollNo:r.data().rollNo??'',admissionNo:r.data().admissionNo??r.id,guardianName:r.data().guardianName??''})),scores:Object.fromEntries(visible.map(r=>[r.id,{score:r.data().score,maximum:r.data().maximum}])),configured:!!grading,maximum:grading?.maximum??null};
   }
   if(b.action==='classworkTeacherSubmissions'){
    if(!['homework','assignment'].includes(w.kind))fail('No submission register for this activity',400);
@@ -117,6 +137,10 @@ async function classworkAction(scope,b,role='owner'){
    const target=submissions.doc(b.studentId),old=(await tx.get(target)).data();
    if(!old||old.studentId!==b.studentId||old.classId!==w.classId||old.status!=='submitted')fail('Submission changed. Refresh.',409);
    tx.update(target,{status:'reviewed',feedback:text(b.feedback,3000,true),reviewedBy:scope.uid,reviewedAt:now});return {};
+  }
+  if(b.action==='classworkOfflineSaveScores'){
+   if(role!=='teacher'||typeof b.offlineVersion!=='string'||!/^[a-f0-9]{64}$/.test(b.offlineVersion))fail('Verified offline classwork version required');
+   if(b.offlineVersion!==offlineWorkVersion(w,b.workId))fail('Classwork definition changed. Review saved offline marks with the school.',409);
   }
   if(typeof b.maximum!=='number'||!Number.isFinite(b.maximum)||b.maximum<=0||b.maximum>1000||!b.scores||typeof b.scores!=='object'||Array.isArray(b.scores))fail('Invalid maximum or marks');
   const entries=Object.entries(b.scores);
