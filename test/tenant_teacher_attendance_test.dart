@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:suffah_high_school/data/school_admin_client.dart';
+import 'package:suffah_high_school/data/teacher_offline_grant.dart';
 import 'package:suffah_high_school/data/tenant_teacher_attendance.dart';
 
 Map<String,dynamic> copy(Map<String,dynamic> data)=>
@@ -28,6 +29,36 @@ Map<String,dynamic> register()=>{'assignment':assignment,'date':date,
   'marks':{'student-a':'present'}};
 
 void main(){
+  group('attendance-only offline entry grant',(){
+    final verified=DateTime.utc(2026,12,29,6);
+    final grant=<String,dynamic>{'uid':'uid-a','email':'teacher@example.test','schoolId':'school-a',
+      'staffId':'teacher-a','classId':'class-a','role':'teacher','purpose':'attendance',
+      'verifiedAt':verified.millisecondsSinceEpoch};
+    TeacherOfflineGrant? decode(Map<String,dynamic> value,{String uid='uid-a',String email='teacher@example.test',
+      bool emailVerified=true,DateTime? now})=>TeacherOfflineGrant.decode(value,uid:uid,email:email,
+        emailVerified:emailVerified,now:now??verified.add(const Duration(hours:1)));
+    test('valid grant binds identity and assigned school and class',(){
+      final result=decode(grant,email:'Teacher@example.test');
+      expect(result?.schoolId,'school-a');
+      expect(result?.staffId,'teacher-a');
+      expect(result?.classId,'class-a');
+      expect(result?.expiresAt,verified.add(const Duration(hours:24)));
+    });
+    test('rejects expired, future-dated, unverified and mismatched identity',(){
+      expect(decode(grant,now:verified.add(const Duration(hours:24))),isNull);
+      expect(decode(grant,now:verified.subtract(const Duration(seconds:1))),isNull);
+      expect(decode(grant,emailVerified:false),isNull);
+      expect(decode(grant,uid:'uid-b'),isNull);
+      expect(decode(grant,email:'other@example.test'),isNull);
+    });
+    test('rejects other roles, capabilities, invalid school paths and revoked records',(){
+      expect(decode({...grant,'role':'owner'}),isNull);
+      expect(decode({...grant,'purpose':'finance'}),isNull);
+      expect(decode({...grant,'schoolId':'other/school'}),isNull);
+      expect(decode({'invalid':true}),isNull);
+    });
+  });
+
   test('confirmed attendance reports can be downloaded but permission denial never falls back to cache',()async{
     final storage=MemoryAttendanceStorage();
     var mode='online';
