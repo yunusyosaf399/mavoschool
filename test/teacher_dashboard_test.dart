@@ -7,6 +7,49 @@ import 'package:suffah_high_school/screens/global_search_page.dart';
 import 'package:suffah_high_school/screens/school_automation_page.dart';
 
 void main(){
+  test('tenant teacher navigation requires explicit grants and a scoped module implementation',(){
+    const available={'attendance','leave','exams','tests','policy','assignment','homework','activity','salary','analytics'};
+    expect(tenantTeacherModulesFor({},available).map((m)=>m.id),['leave']);
+    final ids=tenantTeacherModulesFor({
+      'teacher_attendance':true,'teacher_academics':true,'teacher_classwork':false,
+      'teacher_payroll':true,'teacher_analytics':false,'messages':true,'teacher_profile':true,
+    },available).map((m)=>m.id).toSet();
+    expect(ids,{'attendance','leave','exams','tests','policy','salary'});
+    expect(tenantTeacherModulesFor({'teacher_analytics':true},{'analytics'}),isEmpty);
+    expect(tenantTeacherModulesFor({'teacher_analytics':true,'teacher_academics':true},{'analytics'}).map((m)=>m.id),['analytics']);
+  });
+
+  testWidgets('tenant shell retains school identity and does not expose legacy search or modules',(tester)async{
+    tester.view.physicalSize=const Size(1440,900);
+    tester.view.devicePixelRatio=1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(MaterialApp(home:TeacherDashboard(
+      displayName:'Teacher',staffId:'EMP-2026-0001',testMode:true,
+      tenantSchoolName:'Example Academy',tenantModuleIds:const {'attendance','leave','exams','salary'},
+      permissions:const {'teacher_attendance':true,'teacher_academics':false,'teacher_payroll':false},
+      assignmentStream:Stream.value(const <TeacherAssignment>[]),
+      moduleBuilder:(id)=>Scaffold(appBar:AppBar(title:Text('Scoped $id')),body:const Text('Scoped module')),
+    )));
+    await tester.pumpAndSettle();
+    final sidebar=find.byKey(const Key('teacher_sidebar'));
+    expect(find.text('Example Academy'),findsOneWidget);
+    expect(find.text('Example Academy · Teacher'),findsOneWidget);
+    expect(find.text('My salary'),findsNothing);
+    expect(find.text('Examinations & marks'),findsNothing);
+    expect(find.text('My class attendance'),findsWidgets);
+    await tester.tap(find.descendant(of:sidebar,matching:find.text('My class attendance')));
+    await tester.pumpAndSettle();
+    expect(find.text('Scoped attendance'),findsOneWidget);
+    await tester.tap(find.byTooltip('Global search (Ctrl+F)'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField),'attendance');
+    await tester.pumpAndSettle();
+    final targets=tester.widget<GlobalSearchPage>(find.byType(GlobalSearchPage)).targets;
+    expect(targets.map((t)=>t.id).toSet(),{'teacher.dashboard','teacher.attendance','teacher.leave'});
+    expect(tester.takeException(),isNull);
+  });
+
   test('teacher navigation and search share the permission-filtered catalog',(){
     final limited=teacherModulesFor({'teacher_academics':false,'teacher_payroll':false,'teacher_classwork':false});
     final ids=limited.map((m)=>m.id).toSet();
