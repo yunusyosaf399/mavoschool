@@ -31,3 +31,5 @@ jobs:
         run: flutter test test/tenant_offline_exam_test.dart
       - name: Verify tenant offline classwork marks
         run: flutter test test/tenant_offline_classwork_test.dart
+      - name: Verify original teacher dashboard and tenant navigation
+        run: flutter test test/teacher_dashboard_test.dart
