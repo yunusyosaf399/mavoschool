@@ -1,6 +1,7 @@
 import 'dart:async';
 import '../data/school_tenant_scope.dart';
 import '../data/offline_attendance.dart';
+import '../data/tenant_teacher_attendance.dart';
 import 'student_avatar.dart';
 import 'school_upload_queue_page.dart';
 import 'school_data_admin_page.dart';
@@ -38,7 +39,9 @@ class AttendancePage extends StatefulWidget {
     this.marksLoader,
     this.saveOverride,
     this.tenant,
+    this.teacherMember,
   });
+  final TenantTeacherAttendance? teacherMember;
   final SchoolTenantScope? tenant;
 
   final int initialTab;
@@ -56,7 +59,7 @@ class AttendancePage extends StatefulWidget {
 }
 
 class _AttendancePageState extends State<AttendancePage>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final TabController _tabs = TabController(length: 2, vsync: this,initialIndex:widget.initialTab.clamp(0,1).toInt(), animationDuration: schoolTabDuration);
   late final SchoolRepository _school = SchoolRepository(tenant:widget.tenant);
   late final AttendanceRepository _attendance = AttendanceRepository(tenant:widget.tenant);
@@ -65,7 +68,7 @@ class _AttendancePageState extends State<AttendancePage>
   List<StudentRecord> _roster = const [];
   Map<String, String> _marks = {};
   Map<String, String> _savedMarks = {};
-  DateTime _date = DateTime.now();
+  late DateTime _date = _tenantTeacher?DateTime.now().toUtc().add(const Duration(hours:5)):DateTime.now();
   String? _classId;
   String _search = '';
   bool _unmarkedOnly = false;
@@ -83,7 +86,35 @@ class _AttendancePageState extends State<AttendancePage>
   int _queuedMarks=0,_blockedMarks=0;
   String _blockedReason='';
   bool _uploadStatusUnavailable=false;
-  bool get _offlineTeacher=>_teacherClass&&widget.saveOverride==null&&OfflineAttendance.supported;
+  bool get _tenantTeacher=>widget.teacherMember!=null;
+  bool _tenantSyncing=false,_tenantSyncBlocked=false,_tenantRegisterPending=false;
+  int _tenantPending=0;
+  String? _tenantSyncError;
+  Future<void> _syncTenant({bool manual=false})async{
+    final member=widget.teacherMember;
+    if(member==null||!member.offlineAvailable||!mounted||_tenantSyncing||_saving||_loadingRegister||_pending.isNotEmpty||(_tenantSyncBlocked&&!manual))return;
+    setState((){_tenantSyncing=true;_tenantSyncError=null;});
+    try{
+      final count=await member.pendingCount();
+      if(!mounted)return;
+      setState(()=>_tenantPending=count);
+      if(count==0){setState(()=>_tenantSyncBlocked=false);return;}
+      final uploaded=await member.syncPending();
+      if(!mounted)return;
+      setState((){_tenantPending=0;_tenantSyncBlocked=false;});
+      if(uploaded>0&&_classId!=null)await _loadRegister(force:true);
+    }catch(error){
+      if(!mounted)return;
+      final blocked=!TenantTeacherAttendance.connectivityFailure(error);
+      setState((){_tenantSyncBlocked=blocked;_tenantSyncError=schoolErrorMessage(error);});
+      try{final count=await member.pendingCount();if(mounted)setState(()=>_tenantPending=count);}catch(_){}
+    }finally{if(mounted)setState(()=>_tenantSyncing=false);}
+  }
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state){
+    if(state==AppLifecycleState.resumed&&_tenantTeacher)unawaited(_syncTenant());
+  }
+  bool get _offlineTeacher=>!_tenantTeacher&&_teacherClass&&widget.saveOverride==null&&OfflineAttendance.supported;
   Future<void> _openUploadReview()async{
     if(!_offlineTeacher||!mounted)return;
     await Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>const SchoolUploadQueuePage()));
@@ -113,7 +144,7 @@ class _AttendancePageState extends State<AttendancePage>
   }
 
   bool get _teacherClass => widget.tenant==null&&widget.role == 'teacher' && widget.assignedClass != null;
-  bool get _canEdit => (widget.tenant==null||SchoolTenantScope.attendanceEnabled)&&!_readOnlyRegister&&(canManageAttendance(widget.role) || _teacherClass);
+  bool get _canEdit => (widget.tenant==null||SchoolTenantScope.attendanceEnabled)&&!_readOnlyRegister&&!_tenantSyncing&&!_tenantRegisterPending&&(canManageAttendance(widget.role) || _teacherClass);
 
   AttendanceSummary get _summary =>
       AttendanceSummary.fromMarks(_roster, _marks);
@@ -135,7 +166,13 @@ class _AttendancePageState extends State<AttendancePage>
       if (mounted) setState(() {});
     });
     _loadClasses();
-    if(_offlineTeacher){
+    if(_tenantTeacher){
+      WidgetsBinding.instance.addObserver(this);
+      if(widget.teacherMember!.offlineAvailable){
+        _uploadStatusTimer=Timer.periodic(const Duration(seconds:30),(_)=>unawaited(_syncTenant()));
+      }
+    }
+    if(_offlineTeacher&&!_tenantTeacher){
       unawaited(_refreshUploadStatus());
       _uploadStatusTimer=Timer.periodic(const Duration(seconds:5),(_)=>unawaited(_refreshUploadStatus()));
     }
@@ -143,6 +180,7 @@ class _AttendancePageState extends State<AttendancePage>
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _uploadStatusTimer?.cancel();
     _tabs.dispose();
     super.dispose();
@@ -221,8 +259,8 @@ class _AttendancePageState extends State<AttendancePage>
   }
 
   Future<void> _changeDate() async {
-    if (_saving) return;
-    final today = DateTime.now();
+    if (_saving||_tenantSyncing) return;
+    final today = _tenantTeacher?DateTime.now().toUtc().add(const Duration(hours:5)):DateTime.now();
     final picked = await showDatePicker(
       context: context,
       initialDate: _date,
@@ -240,7 +278,7 @@ class _AttendancePageState extends State<AttendancePage>
   }
 
   Future<void> _refresh() async {
-    if (_saving || !await _discardIfNeeded() || !mounted) return;
+    if (_saving || _tenantSyncing || !await _discardIfNeeded() || !mounted) return;
     if (_classes.isEmpty) {
       await _loadClasses();
     } else {
@@ -265,14 +303,29 @@ class _AttendancePageState extends State<AttendancePage>
       _loadingRegister = true;
       _registerLoaded = false;
       _registerError = null;
-      _readOnlyRegister=false;_registerWarning=null;
+      _readOnlyRegister=false;_registerWarning=null;_tenantRegisterPending=false;
       _roster = const [];
       _marks = {};
       _savedMarks = {};
     });
     try {
       final DailyAttendanceRegister result;
-      if(!_teacherClass&&widget.rosterLoader==null&&widget.marksLoader==null){
+      var tenantPending=false;
+      var tenantCount=0;
+      if(_tenantTeacher){
+        final member=widget.teacherMember!;
+        final loaded=await member.registerForDisplay(classId,attendanceDateKey(selectedDate));
+        final roster=(loaded.register['students'] as List).map((raw){
+          final row=raw as Map;
+          return StudentRecord(id:row['id'] as String,admissionNo:row['id'] as String,fullName:(row['name']??'').toString(),classId:classId,guardianName:(row['guardianName']??'').toString(),guardianPhone:'',gender:'Not specified',rollNo:(row['rollNo']??'').toString(),active:true);
+        }).toList()..sort((a,b)=>a.listName.compareTo(b.listName));
+        final ids=roster.map((s)=>s.id).toSet();
+        final marks=Map<String,String>.from(loaded.register['marks'] as Map);
+        marks.addAll({for(final e in loaded.pending.entries)if(ids.contains(e.key))e.key:e.value});
+        tenantPending=loaded.pending.isNotEmpty;
+        tenantCount=await member.pendingCount();
+        result=(roster:roster,marks:marks,readOnly:false,warning:tenantPending?'This register has unsent attendance. Sync before editing again.':loaded.offline?'Using downloaded attendance. Changes are saved on this device until synchronized.':null);
+      }else if(!_teacherClass&&widget.rosterLoader==null&&widget.marksLoader==null){
         result=await _attendance.loadDailyRegister(classId,selectedDate,force:force);
       }else{
         final values=await Future.wait<Object>([
@@ -287,6 +340,7 @@ class _AttendancePageState extends State<AttendancePage>
         _marks = Map<String, String>.from(result.marks);
         _savedMarks = Map<String, String>.from(result.marks);
         _readOnlyRegister=result.readOnly;_registerWarning=result.warning;
+        if(_tenantTeacher){_tenantRegisterPending=tenantPending;_tenantPending=tenantCount;}
         _registerLoaded = true;
         _loadingRegister = false;
         _reportRevision++;
@@ -324,6 +378,22 @@ class _AttendancePageState extends State<AttendancePage>
     if (!_canEdit || _saving || classId == null || changes.isEmpty) return;
     setState(() => _saving = true);
     try {
+      if(_tenantTeacher){
+        final member=widget.teacherMember!;
+        final expected={for(final id in changes.keys)id:_savedMarks[id]??'unmarked'};
+        if(member.offlineAvailable){
+          await member.queue(classId,attendanceDateKey(_date),changes,expected:expected);
+          if(!mounted)return;
+          setState((){_savedMarks.addAll(changes);_tenantRegisterPending=true;_tenantPending++;_reportRevision++;});
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Attendance saved on this device; waiting for server confirmation.')));
+        }else{
+          await member.saveOnline(classId,attendanceDateKey(_date),changes,expected);
+          if(!mounted)return;
+          setState((){_savedMarks.addAll(changes);_reportRevision++;});
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Attendance saved to server.')));
+        }
+        return;
+      }
       int correctionCount=0;
       // New daily marks are durably queued before acknowledging Save.
       // Existing marks still use the original online correction workflow.
@@ -396,7 +466,7 @@ class _AttendancePageState extends State<AttendancePage>
         ),
       );
     } finally {
-      if (mounted) setState(() => _saving = false);
+      if (mounted){setState(() => _saving = false);if(_tenantTeacher&&_tenantRegisterPending)unawaited(_syncTenant());}
     }
   }
 
@@ -428,7 +498,7 @@ class _AttendancePageState extends State<AttendancePage>
           children: [
             Row(
               children: [
-                StudentAvatar(studentId:student.id,name:name,photoPath:student.photoPath,radius:19,tenant:widget.tenant),
+                if(_tenantTeacher)CircleAvatar(radius:19,child:Text(name.isEmpty?'?':name.characters.first.toUpperCase()))else StudentAvatar(studentId:student.id,name:name,photoPath:student.photoPath,radius:19,tenant:widget.tenant),
                 const SizedBox(width: 11),
                 Expanded(
                   child: Column(
@@ -578,7 +648,7 @@ class _AttendancePageState extends State<AttendancePage>
                       ? 'Saving attendance…'
                       : changes > 0
                           ? 'Save attendance (${changes} changes)'
-                          : !_registerLoaded?'Attendance not loaded':_readOnlyRegister?'Saved register · read-only':_offlineTeacher&&_blockedMarks>0?'Attendance needs review':_offlineTeacher&&_queuedMarks>0?'Saved on device · awaiting sync':'Attendance saved'),
+                          : !_registerLoaded?'Attendance not loaded':_tenantRegisterPending?'Saved on device · awaiting sync':_readOnlyRegister?'Saved register · read-only':_offlineTeacher&&_blockedMarks>0?'Attendance needs review':_offlineTeacher&&_queuedMarks>0?'Saved on device · awaiting sync':'Attendance saved'),
                 ),
               ),
             ),
@@ -613,6 +683,12 @@ class _AttendancePageState extends State<AttendancePage>
                           style: TextStyle(
                             fontSize: 11, color: color.onSurfaceVariant)),
                         const SizedBox(height: 12),
+                        if(_tenantTeacher&&widget.teacherMember!.offlineAvailable)Card(child:ListTile(
+                          leading:Icon(_tenantSyncBlocked?Icons.warning_amber_outlined:_tenantPending>0?Icons.cloud_upload_outlined:Icons.cloud_done_outlined),
+                          title:Text(_tenantSyncing?'Synchronizing attendance…':_tenantSyncBlocked?'Attendance needs review':_tenantPending>0?'$_tenantPending register(s) awaiting sync':'Offline attendance ready after download'),
+                          subtitle:Text(_tenantSyncError??'Only changed marks are uploaded. Conflicting or rejected records remain encrypted on this device.'),
+                          trailing:IconButton(tooltip:'Sync attendance',onPressed:_saving||_tenantSyncing||_loadingRegister||_pending.isNotEmpty?null:()=>unawaited(_syncTenant(manual:true)),icon:const Icon(Icons.cloud_sync_outlined)),
+                        )),
                         if(_offlineTeacher)Card(child:ListTile(
                           leading:Icon(_blockedMarks>0?Icons.warning_amber_outlined:_queuedMarks>0?Icons.cloud_upload_outlined:Icons.cloud_done_outlined),
                           title:Text(_uploadStatusUnavailable?'Local sync status unavailable':_blockedMarks>0?'Attendance needs review':_queuedMarks>0?'Saved on device · awaiting sync':'Offline attendance ready after roster download'),
@@ -781,7 +857,7 @@ class _AttendancePageState extends State<AttendancePage>
             ),
           ),
           SafeArea(
-            child: _tabs.index!=1?const SizedBox.shrink():_classId == null || !_registerLoaded||_readOnlyRegister
+            child: _tabs.index!=1?const SizedBox.shrink():_tenantTeacher?const Center(child:Padding(padding:EdgeInsets.all(24),child:Text('Teacher attendance reports are not yet enabled for isolated school accounts.'))):_classId == null || !_registerLoaded||_readOnlyRegister
                 ? Center(child: Text(_classesLoading
                     ? 'Loading class attendance…'
                     : _registerError ?? 'Choose a class in Daily Register first.'))
