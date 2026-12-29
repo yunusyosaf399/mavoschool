@@ -63,9 +63,17 @@ const _teacherModules=[
 List<TeacherModule> teacherModulesFor(Map<String,bool> permissions)=>_teacherModules.where((m)=>
   (m.permission.isEmpty||schoolPermission(permissions,m.permission))&&(m.extraPermission==null||schoolPermission(permissions,m.extraPermission!))).toList();
 
+/// Tenant permissions are explicit grants, unlike the legacy account defaults.
+List<TeacherModule> tenantTeacherModulesFor(Map<String,bool> permissions,Set<String> available)=>_teacherModules.where((m)=>
+  available.contains(m.id)&&(m.permission.isEmpty||permissions[m.permission]==true)&&
+  (m.extraPermission==null||permissions[m.extraPermission]==true)).toList();
+
 class TeacherDashboard extends StatefulWidget {
   const TeacherDashboard({super.key,required this.displayName,required this.staffId,this.permissions=const {},
-    this.assignmentStream,this.analyticsLoader,this.moduleBuilder,this.searchRecordsLoader,this.testMode=false});
+    this.assignmentStream,this.analyticsLoader,this.moduleBuilder,this.searchRecordsLoader,this.testMode=false,
+    this.tenantSchoolName,this.tenantModuleIds});
+  final String? tenantSchoolName;
+  final Set<String>? tenantModuleIds;
   final Map<String,bool> permissions;
   final String displayName,staffId;
   final Stream<List<TeacherAssignment>>? assignmentStream;
@@ -80,11 +88,12 @@ class _TeacherDashboardState extends State<TeacherDashboard>{
   final _navigator=GlobalKey<NavigatorState>();
   final _scaffold=GlobalKey<ScaffoldState>();
   final _refresh=ValueNotifier<int>(0);
-  late final _assignments=widget.assignmentStream??StaffRepository().watchAssignmentsForStaff(widget.staffId);
+  bool get _tenant=>widget.tenantModuleIds!=null;
+  late final _assignments=widget.assignmentStream??(_tenant?Stream.value(<TeacherAssignment>[]):StaffRepository().watchAssignmentsForStaff(widget.staffId));
   bool _expanded=true,_searchOpen=false;
   String _selected='dashboard';
   int _revision=0;
-  List<TeacherModule> get _modules=>teacherModulesFor(widget.permissions);
+  List<TeacherModule> get _modules=>_tenant?tenantTeacherModulesFor(widget.permissions,widget.tenantModuleIds!):teacherModulesFor(widget.permissions);
   bool _has(String id)=>_modules.any((m)=>m.id==id);
   @override void initState(){super.initState();HardwareKeyboard.instance.addHandler(_keyboard);}
   @override void dispose(){HardwareKeyboard.instance.removeHandler(_keyboard);_refresh.dispose();super.dispose();}
@@ -95,7 +104,7 @@ class _TeacherDashboardState extends State<TeacherDashboard>{
     }
     return false;
   }
-  Widget _page(String id)=>widget.moduleBuilder?.call(id)??switch(id){
+  Widget _page(String id)=>widget.moduleBuilder?.call(id)??(_tenant?const Center(child:Text('Module unavailable')):switch(id){
     'notices'=>SchoolAutomationNoticesPage(role:'teacher',availableSections:_modules.map((m)=>m.id).toSet(),onOpenSection:(id)=>_show(id)),
     'profile'=>const TeacherPersonalPage(section:'profile'),
     'employment_docs'=>const EmployeeDocumentsPage(),
@@ -112,7 +121,7 @@ class _TeacherDashboardState extends State<TeacherDashboard>{
     'syllabus'=>SyllabusPage(role:'teacher',staffId:widget.staffId),
     'attendance'=>TeacherAttendancePage(staffId:widget.staffId),
     _=>const SizedBox.shrink(),
-  };
+  });
   Future<void> _show(String id,{Widget Function()? detail})async{
     if(!mounted||!_has(id))return;
     final nav=_navigator.currentState;
@@ -136,6 +145,7 @@ class _TeacherDashboardState extends State<TeacherDashboard>{
   ];
   Future<List<SchoolNavigationTarget>> _records()async{
     if(widget.searchRecordsLoader!=null)return widget.searchRecordsLoader!();
+    if(_tenant)return [];
     final db=FirebaseFirestore.instance;
     const server=GetOptions(source:Source.server);
     final uid=FirebaseAuth.instance.currentUser?.uid;
@@ -210,7 +220,7 @@ class _TeacherDashboardState extends State<TeacherDashboard>{
               style:TextStyle(fontWeight:_selected==id?FontWeight.w700:FontWeight.normal)))]])))));
     return Material(color:c.surface,child:Column(children:[
       Padding(padding:const EdgeInsets.all(8),child:Row(children:[
-        if(expanded)const Expanded(child:Text('Suffah High School',style:TextStyle(fontWeight:FontWeight.w800))),
+        if(expanded)Expanded(child:Text(widget.tenantSchoolName??'Suffah High School',maxLines:2,overflow:TextOverflow.ellipsis,style:const TextStyle(fontWeight:FontWeight.w800))),
         IconButton(tooltip:drawer?'Close menu':expanded?'Collapse menu':'Expand menu',icon:Icon(drawer?Icons.close:expanded?Icons.keyboard_double_arrow_left:Icons.keyboard_double_arrow_right),
           onPressed:drawer?()=>_scaffold.currentState?.closeDrawer():()=>setState(()=>_expanded=!_expanded)),
       ])),
@@ -224,8 +234,8 @@ class _TeacherDashboardState extends State<TeacherDashboard>{
       ])),
       const Divider(),
       if(!widget.testMode)Padding(padding:const EdgeInsets.all(6),child:expanded
-        ?TextButton.icon(onPressed:()=>signOutSchool(),icon:const Icon(Icons.logout),label:const Text('Logout'))
-        :IconButton(tooltip:'Logout',onPressed:()=>signOutSchool(),icon:const Icon(Icons.logout))),
+        ?TextButton.icon(onPressed:()=>_tenant?FirebaseAuth.instance.signOut():signOutSchool(),icon:const Icon(Icons.logout),label:const Text('Logout'))
+        :IconButton(tooltip:'Logout',onPressed:()=>_tenant?FirebaseAuth.instance.signOut():signOutSchool(),icon:const Icon(Icons.logout))),
     ]));
   }
   @override Widget build(BuildContext context){
@@ -233,11 +243,11 @@ class _TeacherDashboardState extends State<TeacherDashboard>{
     final toolbar=desktop||_selected=='dashboard';
     return SafeArea(top:!toolbar,bottom:false,left:false,right:false,child:Scaffold(key:_scaffold,
       appBar:PreferredSize(preferredSize:Size.fromHeight(toolbar?kToolbarHeight:0),child:Offstage(offstage:!toolbar,child:AppBar(
-        title:Text(desktop?'Suffah High School · Teacher':'Teacher',maxLines:1,overflow:TextOverflow.ellipsis),actions:[
+        title:Text(desktop?'${widget.tenantSchoolName??'Suffah High School'} · Teacher':'Teacher',maxLines:1,overflow:TextOverflow.ellipsis),actions:[
           IconButton(tooltip:'Global search (Ctrl+F)',onPressed:_search,icon:const Icon(Icons.search)),
-          if(!widget.testMode)SchoolNoticeBell(onPressed:()=>_show('notices')),
-          if(!widget.testMode&&_has('messages'))MessageNotificationBell(messageIcon:Icons.mark_chat_unread_outlined,onOpenNotices:()=>_show('notices'),onOpenChat:(_) => _show('messages')),
-          if(!widget.testMode)const SchoolSettingsButton(),
+          if(!widget.testMode&&!_tenant)SchoolNoticeBell(onPressed:()=>_show('notices')),
+          if(!widget.testMode&&!_tenant&&_has('messages'))MessageNotificationBell(messageIcon:Icons.mark_chat_unread_outlined,onOpenNotices:()=>_show('notices'),onOpenChat:(_) => _show('messages')),
+          if(!widget.testMode&&!_tenant)const SchoolSettingsButton(),
           IconButton(tooltip:'Refresh overview',onPressed:()=>_refresh.value++,icon:const Icon(Icons.refresh)),
         ],
       ))),
@@ -250,7 +260,7 @@ class _TeacherDashboardState extends State<TeacherDashboard>{
           child:Navigator(key:_navigator,onGenerateRoute:(_)=>MaterialPageRoute<void>(builder:(_)=>ValueListenableBuilder<int>(
             valueListenable:_refresh,builder:(_,revision,__)=>_TeacherHome(key:ValueKey(revision),displayName:widget.displayName,
               assignments:_assignments,modules:_modules,onOpen:(id)=>_show(id),analyticsLoader:widget.analyticsLoader,
-              testMode:widget.testMode,force:revision>0),
+              testMode:widget.testMode,tenantMode:_tenant,force:revision>0),
           ))))),
       ]))));
   }
@@ -276,13 +286,13 @@ class _TeacherSearchState extends State<_TeacherSearch>{
 
 class _TeacherHome extends StatefulWidget{
   const _TeacherHome({super.key,required this.displayName,required this.assignments,required this.modules,required this.onOpen,
-    this.analyticsLoader,required this.testMode,required this.force});
+    this.analyticsLoader,required this.testMode,required this.force,this.tenantMode=false});
   final String displayName;
   final Stream<List<TeacherAssignment>> assignments;
   final List<TeacherModule> modules;
   final ValueChanged<String> onOpen;
   final Future<Map<String,dynamic>> Function(String,AnalyticsPeriod)? analyticsLoader;
-  final bool testMode,force;
+  final bool testMode,force,tenantMode;
   @override State<_TeacherHome> createState()=>_TeacherHomeState();
 }
 class _TeacherHomeState extends State<_TeacherHome>{
@@ -291,6 +301,7 @@ class _TeacherHomeState extends State<_TeacherHome>{
   bool _has(String id)=>widget.modules.any((m)=>m.id==id);
   Future<Map<String,dynamic>> _load(String section,{bool force=false}){
     final period=_period;
+    if(widget.tenantMode&&widget.analyticsLoader==null)return Future.error(StateError('School overview unavailable.'));
     return (widget.analyticsLoader?.call(section,period)??SchoolDownloads.instance.portalOverview('teacher',
       '$section/${period.scope.name}/${period.year}/${period.month}',
       ()=>TeacherPortalRepository().loadForPeriod(section,period),
@@ -324,7 +335,7 @@ class _TeacherHomeState extends State<_TeacherHome>{
     return ListView(key:const Key('teacher_dashboard_scroll'),padding:const EdgeInsets.all(20),children:[
       Text('Welcome, '+widget.displayName,style:Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight:FontWeight.bold)),
       Text('Your teaching assignments, academic progress and personal records.',style:TextStyle(color:c.onSurfaceVariant)),
-      if(!widget.testMode)const ChangeRequestCard(role:'teacher'),
+      if(!widget.testMode&&!widget.tenantMode)const ChangeRequestCard(role:'teacher'),
       _heading('Teaching overview'),
       StreamBuilder<List<TeacherAssignment>>(stream:widget.assignments,builder:(context,s){
         if(s.hasError)return _TeacherMessage(message:schoolErrorMessage(s.error!),icon:Icons.cloud_off_outlined);
