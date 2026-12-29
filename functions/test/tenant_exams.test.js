@@ -182,3 +182,42 @@ test('inactive class or subject revokes teacher register and listing even with s
  await assert.rejects(self('examSaveMarks',{scores:{[f.student]:8},expected:{[f.student]:null}}),{status:403});
  assert.equal(f.get('examinations/'+examId+'/marks/'+f.student),undefined);
 });
+
+test('offline exam replay is bound to the paper definition and cannot replace saved marks',async()=>{
+ const f=await setupExam();
+ const {paperIds:[examId]}=await f.req('examPublish',f.publish);
+ const actor={uid:'teacher',role:'teacher',staffId:'EMP-2026-0001'};
+ const teacher={...f.scope,uid:actor.uid,runTransaction:fn=>f.scope.runTransaction((tx,s)=>fn(tx,s,actor))};
+ const self=(action,v={})=>examAction(teacher,{action,examId,...v},'teacher');
+ const register=await self('examTeacherRegister'),offlineVersion=register.paper.offlineVersion;
+ assert.match(offlineVersion,/^[a-f0-9]{64}$/);
+ const save=(scores,expected,ver=offlineVersion)=>self('examOfflineSaveMarks',{scores,expected,offlineVersion:ver});
+ await assert.rejects(save({[f.student]:8},{[f.student]:null},'0'.repeat(64)),{status:409});
+ await assert.rejects(save({[f.student]:8},{[f.student]:0}),{status:400});
+ assert.equal((await save({[f.student]:0},{[f.student]:null})).saved,1);
+ assert.equal((await save({[f.student]:0},{[f.student]:null})).saved,0);
+ assert.equal((await self('examTeacherRegister')).paper.offlineVersion,offlineVersion);
+ await assert.rejects(save({[f.student]:1},{[f.student]:null}),{status:409});
+ const path='examinations/'+examId;
+ f.seed(path,{...f.get(path),maxMarks:90});
+ await assert.rejects(save({[f.other]:5},{[f.other]:null}),{status:409});
+ f.seed(path,{...f.get(path),maxMarks:100});
+ await save({[f.other]:5},{[f.other]:null});
+ await self('examSubmit',{expectedScores:{[f.student]:0,[f.other]:5}});
+ await assert.rejects(save({[f.other]:5},{[f.other]:null}),{status:409});
+ assert.equal(f.get(path+'/marks/'+f.student).score,0);
+});
+test('offline class test uploads require current teacher assignment and cannot be invoked by owners',async()=>{
+ const f=await setupExam();
+ const {paperIds:[examId]}=await f.req('examPublish',{...f.publish,kind:'test',category:'Monthly Test'});
+ const actor={uid:'teacher',role:'teacher',staffId:'EMP-2026-0001'};
+ const teacher={...f.scope,uid:actor.uid,runTransaction:fn=>f.scope.runTransaction((tx,s)=>fn(tx,s,actor))};
+ const self=(action,v={})=>examAction(teacher,{action,examId,...v},'teacher');
+ const {paper}=await self('examTeacherRegister');
+ const payload={examId,offlineVersion:paper.offlineVersion,scores:{[f.student]:7},expected:{[f.student]:null}};
+ await assert.rejects(f.req('examOfflineSaveMarks',payload),{status:403});
+ f.seed('teacher_assignments/a',{...f.get('teacher_assignments/a'),active:false});
+ await assert.rejects(self('examOfflineSaveMarks',payload),{status:403});
+ f.seed('teacher_assignments/a',{...f.get('teacher_assignments/a'),active:true});
+ assert.equal((await self('examOfflineSaveMarks',payload)).saved,1);
+});
