@@ -252,15 +252,38 @@ class TenantOfflineExam {
     await _saveJobs(jobs);
     return fresh.length;
   });
+  Future<Map<String,double>> pendingForExam(String examId)=>offlineAvailable?_serial(()async{
+    _key(examId);
+    return _pending(await _jobs(),examId);
+  }):Future.value(<String,double>{});
+
+  /// Submission is deliberately online-only. Never submit locally queued
+  /// marks, or rely on a stale paper definition or stale displayed scores.
+  Future<void> submitConfirmed(String examId,String displayedVersion,Map<String,double> scores)=>_serial(()async{
+    final key=_key(examId);
+    if(offlineAvailable&&(await _jobs()).any((j)=>j['examId']==examId))throw StateError('Synchronize queued marks before submitting results.');
+    final register=_decodeRegister(examId,await _request('examTeacherRegister',{'examId':examId}));
+    final paper=_map(register['paper']),confirmed=_map(register['scores']),max=_maximum(paper['maxMarks']);
+    final ids=(paper['expectedStudentIds'] as List).toSet();
+    if(register['closed']==true||paper['resultStatus']!='draft'||(paper['schoolClosure']??'').toString().isNotEmpty||paper['offlineVersion']!=displayedVersion||
+       scores.length!=ids.length||confirmed.length!=ids.length||!ids.containsAll(scores.keys)||
+       scores.entries.any((e)=>!confirmed.containsKey(e.key)||_map(confirmed[e.key])['score']!=_score(e.value,max)))throw StateError('Paper or confirmed marks changed. Reload the register before submitting.');
+    // Invalidate before the request because the outcome may be uncertain.
+    if(offlineAvailable)await _cache(key,{'invalid':true});
+    await _request('examSubmit',{'examId':examId,'expectedScores':scores});
+  });
+
   /// Confirm each chunk before acknowledging it. If the process ends after
   /// the server commits, identical replays are safe. Conflicts preserve work.
-  Future<int> syncPending() => _serial(()async{
+  Future<int> syncPending({String? examId}) => _serial(()async{
     if(!offlineAvailable)return 0;
     final jobs=await _jobs();
     var uploaded=0;
     while(jobs.isNotEmpty){
-      final job=jobs.first,examId=job['examId'],ver=job['offlineVersion'];
-      if(examId is! String||!_id(examId)||!_id(job['classId'])||!_version(ver))throw const FormatException('Invalid queued examination.');
+      final index=examId==null?0:jobs.indexWhere((j)=>j['examId']==examId);
+      if(index<0)break;
+      final job=jobs[index],paperId=job['examId'],ver=job['offlineVersion'];
+      if(paperId is! String||!_id(paperId)||!_id(job['classId'])||!_version(ver))throw const FormatException('Invalid queued examination.');
       final all=_map(job['scores']),max=_maximum(job['maximum']);
       if(all.isEmpty||all.length>1000)throw const FormatException('Invalid queued scores.');
       final validated=<String,double>{};
@@ -269,12 +292,12 @@ class TenantOfflineExam {
         validated[e.key]=_score(e.value,max);
       }
       final chunk=Map<String,double>.fromEntries(validated.entries.take(200));
-      final result=await _request('examOfflineSaveMarks',{'examId':examId,'offlineVersion':ver,'scores':chunk,'expected':{for(final id in chunk.keys)id:null}});
+      final result=await _request('examOfflineSaveMarks',{'examId':paperId,'offlineVersion':ver,'scores':chunk,'expected':{for(final id in chunk.keys)id:null}});
       final saved=result['saved'];
       if(saved is! int||saved<0||saved>chunk.length)throw const FormatException('Invalid examination save response.');
-      await _cache(_key(examId),{'invalid':true});
+      await _cache(_key(paperId),{'invalid':true});
       validated.removeWhere((id,_)=>chunk.containsKey(id));
-      if(validated.isEmpty)jobs.removeAt(0);else{job['scores']=validated;}
+      if(validated.isEmpty)jobs.removeAt(index);else{job['scores']=validated;}
       await _saveJobs(jobs);
       uploaded+=chunk.length;
     }
