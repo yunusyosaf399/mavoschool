@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'offline_attendance.dart';
 import 'school_admin_client.dart';
 import 'school_tenant_scope.dart';
+import 'teacher_offline_grant.dart';
 
 typedef TeacherAttendanceTransport = Future<Map<String,dynamic>> Function(
   String action,Map<String,dynamic> values,String schoolId);
@@ -62,6 +63,7 @@ class TenantTeacherAttendance {
     TenantAttendanceStorage? storage,TeacherAttendanceTransport? transport,String? Function()? currentUid})
     : _storage=storage??AndroidTenantAttendanceStorage(schoolId:schoolId,uid:accountUid),
       _offlineAvailable=storage!=null||OfflineAttendance.supported,
+      _realSession=storage==null&&transport==null&&currentUid==null,
       _transport=transport??_serverRequest,
       _currentUid=currentUid??(()=>FirebaseAuth.instance.currentUser?.uid){
     if(!_id(schoolId)||accountUid.isEmpty)throw ArgumentError('Invalid school session.');
@@ -69,7 +71,7 @@ class TenantTeacherAttendance {
 
   final String schoolId,accountUid;
   final TenantAttendanceStorage _storage;
-  final bool _offlineAvailable;
+  final bool _offlineAvailable,_realSession;
   bool get offlineAvailable=>_offlineAvailable;
   static bool connectivityFailure(Object error)=>error is SchoolAdminNetworkError||error is TimeoutException||error is FirebaseAuthException&&error.code=='network-request-failed';
   final TeacherAttendanceTransport _transport;
@@ -147,12 +149,21 @@ class TenantTeacherAttendance {
   /// Online authorization is always explicit. Only the server may replace
   /// the verified assignment. No automatic fallback on permission errors.
   Future<Map<String,dynamic>?> loadAssignment()async{
-    final result=await _request('attendanceTeacherAssignment',{});
-    final assignment=_assignment(result['assignment']);
-    if(_offlineAvailable){
-      await _cache('assignment',{'assignment':assignment});
+    try{
+      final result=await _request('attendanceTeacherAssignment',{});
+      final assignment=_assignment(result['assignment']);
+      if(_offlineAvailable)await _cache('assignment',{'assignment':assignment});
+      if(_realSession&&_offlineAvailable){
+        if(assignment==null)await TeacherOfflineGrant.invalidate(accountUid);
+        else await TeacherOfflineGrant.remember(accountUid,schoolId,assignment);
+      }
+      return assignment;
+    }catch(error){
+      if(_realSession&&_offlineAvailable&&!connectivityFailure(error)){
+        try{await TeacherOfflineGrant.invalidate(accountUid);}catch(_){}
+      }
+      rethrow;
     }
-    return assignment;
   }
   Future<Map<String,dynamic>?> assignmentForDisplay()async{
     try{return await loadAssignment();}
