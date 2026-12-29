@@ -207,15 +207,21 @@ class MainActivity : FlutterActivity() {
                     // Separate from cache_ and job_: never clear with read-cache cleanup
                     // or send to the old root-collection WorkManager uploader.
                     "readTenantAttendanceOutbox", "writeTenantAttendanceOutbox",
-                    "readTenantExamOutbox", "writeTenantExamOutbox" -> {
+                    "readTenantExamOutbox", "writeTenantExamOutbox",
+                    "readTenantClassworkOutbox", "writeTenantClassworkOutbox" -> {
                         val schoolId = call.argument<String>("schoolId") ?: ""
                         require(AttendanceOffline.validId(schoolId))
                         val digest = java.security.MessageDigest.getInstance("SHA-256")
                             .digest(schoolId.toByteArray(Charsets.UTF_8))
                             .joinToString("") { "%02x".format(it.toInt() and 255) }
                         val examJournal = call.method == "readTenantExamOutbox" || call.method == "writeTenantExamOutbox"
-                        val outbox = (if (examJournal) "tenant_exam_" else "tenant_attendance_") + digest
-                        if (call.method == "readTenantAttendanceOutbox" || call.method == "readTenantExamOutbox") {
+                        val classworkJournal = call.method == "readTenantClassworkOutbox" || call.method == "writeTenantClassworkOutbox"
+                        val outbox = (when {
+                            classworkJournal -> "tenant_classwork_"
+                            examJournal -> "tenant_exam_"
+                            else -> "tenant_attendance_"
+                        }) + digest
+                        if (call.method == "readTenantAttendanceOutbox" || call.method == "readTenantExamOutbox" || call.method == "readTenantClassworkOutbox") {
                             result.success(AttendanceOffline.read(this, uid, outbox)?.toString())
                         } else {
                             val raw = call.argument<String>("data") ?: error("Missing outbox data")
