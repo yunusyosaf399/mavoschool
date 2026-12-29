@@ -24,6 +24,49 @@ Map<String,dynamic> register({String kind='homework',int count=2,bool active=tru
    'scores':scores,'configured':maximum!=null,'maximum':maximum};
 
 void main(){
+ test('independent register synchronization preserves other conflicting work and its maximum',()async{
+   final storage=WorkStorage();
+   final sent=<String>[];
+   final service=TenantOfflineClasswork(member:member,storage:storage,currentUid:()=>'teacher-a',
+     transport:(action,values)async{
+       if(action=='classworkTeacherRegister')return register();
+       expect(action,'classworkOfflineSaveScores');
+       sent.add(values['workId'] as String);
+       if(values['workId']=='work-a')throw StateError('Maximum marks changed');
+       expect(values['maximum'],30);
+       expect(values['scores'],{student(1):12.0});
+       return {'saved':1};
+     });
+   await service.registerForDisplay('work-a');
+   await service.queue('work-a',version,20,{student(1):0});
+   await service.registerForDisplay('work-b');
+   await service.queue('work-b',version,30,{student(1):12});
+   await expectLater(service.syncPending(),throwsStateError);
+   expect(await service.syncPending(workId:'work-b'),1);
+   expect(sent,['work-a','work-b']);
+   expect(await service.pendingForWork('work-a'),{student(1):{'score':0.0,'maximum':20.0}});
+   expect(await service.pendingForWork('work-b'),isEmpty);
+   expect(await service.pendingCount(),1);
+ });
+ test('an online list that revokes the activity prevents reopening its cached roster',()async{
+   final storage=WorkStorage();
+   var mode='online';
+   final service=TenantOfflineClasswork(member:member,storage:storage,currentUid:()=>'teacher-a',
+     transport:(action,values)async{
+       if(mode=='offline')throw SchoolAdminNetworkError('Offline');
+       if(action=='classworkTeacherList')return mode=='revoked'?{'items':[]}:listing('homework');
+       return register();
+     });
+   await service.listForDisplay();
+   await service.registerForDisplay('work-a');
+   await service.queue('work-a',version,10,{student(1):4});
+   mode='revoked';
+   expect((await service.listForDisplay()).items,isEmpty);
+   mode='offline';
+   await expectLater(service.registerForDisplay('work-a'),throwsStateError);
+   expect(await service.pendingCount(),1);
+ });
+
  for(final kind in ['homework','assignment','activity']){
   test('$kind downloads and queues zero marks with the selected maximum',()async{
     final storage=WorkStorage();
