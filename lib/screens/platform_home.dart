@@ -3,6 +3,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'platform_school_management.dart';
 import 'tenant_school_home.dart';
+import 'teacher_offline_fallback.dart';
 
 class PlatformHome extends StatefulWidget {
   const PlatformHome({super.key, required this.user});
@@ -36,7 +37,7 @@ class _PlatformHomeState extends State<PlatformHome> {
       if (snapshot.hasError) return _status('Platform access could not be verified. Contact support or retry.', retry: true);
       final doc = snapshot.data;
       if (doc == null || doc.metadata.isFromCache || doc.metadata.hasPendingWrites) {
-        return _status('Connecting to verify platform access…', retry: true);
+        return TeacherOfflineFallback(key:ValueKey('offline-platform-${widget.user.uid}'),user:widget.user,waiting:_status('Connecting to verify platform access…', retry: true));
       }
       final data = doc.data();
       if (data == null) return _LinkedSchoolGate(user: widget.user);
@@ -198,11 +199,12 @@ class _LinkedSchoolGateState extends State<_LinkedSchoolGate> {
     stream: stream,
     builder: (context, snap) {
       final doc = snap.data;
-      if (snap.hasError || doc == null || doc.metadata.isFromCache || doc.metadata.hasPendingWrites) {
-        return Scaffold(body: Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+      if (snap.hasError)return const Scaffold(body:Center(child:Text('School link access unavailable. Reconnect and retry.')));
+      if (doc == null || doc.metadata.isFromCache || doc.metadata.hasPendingWrites) {
+        return TeacherOfflineFallback(key:ValueKey('offline-link-${widget.user.uid}'),user:widget.user,waiting:Scaffold(body: Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
           const Text('Waiting for school account verification'),
           TextButton(onPressed: () => FirebaseAuth.instance.signOut(), child: const Text('Sign out')),
-        ])));
+        ]))));
       }
       final id = doc.data()?['schoolId'];
       if (id is String && id.isNotEmpty) return _LinkedMembershipGate(key: ValueKey('${widget.user.uid}:$id'), user:widget.user, schoolId:id);
@@ -240,7 +242,7 @@ class _LinkedMembershipGateState extends State<_LinkedMembershipGate> {
     stream:membership,builder:(context,snapshot){
       final d=snapshot.data;
       if(snapshot.hasError)return status('School membership unavailable.');
-      if(d==null||d.metadata.isFromCache||d.metadata.hasPendingWrites)return status('Verifying school membership…');
+      if(d==null||d.metadata.isFromCache||d.metadata.hasPendingWrites)return TeacherOfflineFallback(key:ValueKey('offline-membership-${widget.user.uid}:${widget.schoolId}'),user:widget.user,schoolId:widget.schoolId,waiting:status('Verifying school membership…'));
       final data=d.data(),role=d.data()?['role'];
       if(data==null||data['active']!=true||role is! String||!roles.contains(role))return status('School account is inactive. Contact your school owner.');
       if(FirebaseAuth.instance.currentUser?.emailVerified!=true)return Scaffold(
