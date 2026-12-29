@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../data/attendance_class_repository.dart';
+import '../data/tenant_teacher_attendance.dart';
 import '../data/school_errors.dart';
 import '../data/school_repository.dart';
 import 'attendance_page.dart';
@@ -14,7 +15,9 @@ class TeacherAttendancePage extends StatefulWidget {
     this.rosterLoader,
     this.marksLoader,
     this.saveOverride,
+    this.member,
   });
+  final TenantTeacherAttendance? member;
 
   final String staffId;
   final Stream<AttendanceClassAssignment?>? assignmentStream;
@@ -28,9 +31,12 @@ class TeacherAttendancePage extends StatefulWidget {
 }
 
 class _TeacherAttendancePageState extends State<TeacherAttendancePage> {
-  late final Stream<AttendanceClassAssignment?> _assignment =
-      widget.assignmentStream ??
-          AttendanceClassRepository().watchForTeacher(widget.staffId);
+  late Stream<AttendanceClassAssignment?> _assignment = _loadAssignment();
+  Stream<AttendanceClassAssignment?> _loadAssignment(){
+    final member=widget.member;
+    if(member!=null)return member.assignmentForDisplay().then((row)=>row==null?null:AttendanceClassAssignment.fromMap(row)).asStream();
+    return widget.assignmentStream??AttendanceClassRepository().watchForTeacher(widget.staffId);
+  }
 
   @override
   Widget build(BuildContext context) =>
@@ -41,14 +47,14 @@ class _TeacherAttendancePageState extends State<TeacherAttendancePage> {
             appBar: AppBar(title: const Text('My class attendance')),
             body: Center(child: Padding(
               padding: const EdgeInsets.all(20),
-              child: Text(schoolErrorMessage(snapshot.error!)))));
+              child: Column(mainAxisSize:MainAxisSize.min,children:[Text(schoolErrorMessage(snapshot.error!)),if(widget.member!=null)TextButton(onPressed:()=>setState(()=>_assignment=_loadAssignment()),child:const Text('Retry'))]))));
           if (snapshot.connectionState == ConnectionState.waiting) {
             return const Scaffold(body: Center(
               child: CircularProgressIndicator()));
           }
           final assigned = snapshot.data;
           if (assigned == null || !assigned.active ||
-              assigned.staffId != widget.staffId) {
+              (widget.member==null&&assigned.staffId != widget.staffId)) {
             return Scaffold(
               appBar: AppBar(title: const Text('My class attendance')),
               body: const Center(child: Padding(
@@ -72,6 +78,7 @@ class _TeacherAttendancePageState extends State<TeacherAttendancePage> {
             rosterLoader: widget.rosterLoader,
             marksLoader: widget.marksLoader,
             saveOverride: widget.saveOverride,
+            teacherMember:widget.member,
           );
         },
       );
