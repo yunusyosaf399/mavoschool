@@ -1,6 +1,9 @@
+import 'dart:async';
 import 'dart:ui' show PointerDeviceKind;
 import '../data/school_tenant_scope.dart';
 import '../data/tenant_exam_member.dart';
+import '../data/tenant_offline_exam.dart';
+import '../data/tenant_teacher_attendance.dart';
 import '../data/school_repository.dart';
 import 'student_avatar.dart';
 import 'school_data_admin_page.dart';
@@ -30,8 +33,32 @@ class TeacherExaminationsPage extends StatefulWidget {
   State<TeacherExaminationsPage> createState()=>_TeacherExaminationsPageState();
 }
 class _TeacherExaminationsPageState extends State<TeacherExaminationsPage>{
+  late final TenantOfflineExam? _offline=widget.member!=null&&widget.member!.role=='teacher'&&TenantOfflineExam.enabled&&OfflineAttendance.supported?TenantOfflineExam(member:widget.member!):null;
+  bool _downloadedList=false,_syncingList=false;
+  int _pendingRegisters=0;
   late Stream<List<({String id,Map<String,dynamic> data})>> _stream=_records();
-  Stream<List<({String id,Map<String,dynamic> data})>> _records()=>widget.member==null?OfflineAttendance.watchTeacherAssessments(widget.staffId,'exam').map((rows)=>rows.map((r)=>(id:r.id,data:r.data)).toList()):widget.member!.list('examTeacherList').then((rows)=>rows.map((r)=>(id:r['id'] as String,data:r)).toList()).asStream();
+  Future<List<Map<String,dynamic>>> _memberRecords()async{
+    final offline=_offline;
+    if(offline==null)return widget.member!.list('examTeacherList');
+    final result=await offline.listForDisplay();
+    final pending=await offline.pendingCount();
+    _downloadedList=result.offline;
+    _pendingRegisters=pending;
+    return result.items;
+  }
+  Future<void> _syncList()async{
+    if(_syncingList||_offline==null)return;
+    setState(()=>_syncingList=true);
+    try{
+      final count=await _offline!.syncPending();
+      if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$count queued mark(s) confirmed.')));
+    }catch(error){
+      if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(schoolErrorMessage(error))));
+    }finally{
+      if(mounted){setState(()=>_syncingList=false);_refresh();}
+    }
+  }
+  Stream<List<({String id,Map<String,dynamic> data})>> _records()=>widget.member==null?OfflineAttendance.watchTeacherAssessments(widget.staffId,'exam').map((rows)=>rows.map((r)=>(id:r.id,data:r.data)).toList()):_memberRecords().then((rows)=>rows.map((r)=>(id:r['id'] as String,data:r)).toList()).asStream();
   void _refresh(){if(mounted&&widget.member!=null)setState(()=>_stream=_records());}
   String get staffId=>widget.staffId;
   bool get testsOnly=>widget.testsOnly;
@@ -43,7 +70,7 @@ class _TeacherExaminationsPageState extends State<TeacherExaminationsPage>{
     return DefaultTabController(length:single?1:2,initialIndex:!single&&initialCreatePaper?1:0,animationDuration:schoolTabDuration,child:Scaffold(
       appBar: AppBar(title: const Text('Examinations & marks',
         style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-        actions:[if(widget.member!=null)IconButton(onPressed:_refresh,icon:const Icon(Icons.refresh),tooltip:'Refresh examinations')],
+        actions:[if(_offline!=null)IconButton(onPressed:_syncingList?null:_syncList,icon:const Icon(Icons.cloud_sync_outlined),tooltip:'Synchronize queued marks'),if(widget.member!=null)IconButton(onPressed:_syncingList?null:_refresh,icon:const Icon(Icons.refresh),tooltip:'Refresh examinations')],
         bottom:single?null:const TabBar(isScrollable:true,tabAlignment:TabAlignment.start,tabs:[Tab(text:'Examinations'),Tab(text:'Create Paper')])),
       floatingActionButton: testsOnly ? Builder(builder:(context)=>AnimatedBuilder(animation:DefaultTabController.of(context),builder:(context,_)=>DefaultTabController.of(context).index!=0?const SizedBox.shrink():FloatingActionButton.extended(
         onPressed: () async {
@@ -68,19 +95,25 @@ class _TeacherExaminationsPageState extends State<TeacherExaminationsPage>{
           if (snapshot.hasError) return _ExamMessage(
             message: schoolErrorMessage(snapshot.error!),
             icon: Icons.cloud_off_outlined);
-          if (!snapshot.hasData) return const _ExamMessage(
+          if (snapshot.connectionState==ConnectionState.waiting||!snapshot.hasData) return const _ExamMessage(
             message: 'Loading examinations…',
             icon: Icons.hourglass_top_rounded);
           final exams = snapshot.data!.where((doc) => testsOnly ? doc.data['kind'] == 'test' : doc.data['kind'] != 'test').toList();
           exams.sort((a,b) => (b.data['examDate'] ?? '').toString().compareTo((a.data['examDate'] ?? '').toString()));
-          if (exams.isEmpty) return const _ExamMessage(
+          if (exams.isEmpty&&_offline==null) return const _ExamMessage(
             message: 'No examinations have been published for your assigned subjects yet.',
             icon: Icons.fact_check_outlined);
           return ListView.builder(
             padding: const EdgeInsets.all(14),
-            itemCount: exams.length,
+            itemCount: exams.length+(_offline==null?0:1),
             itemBuilder: (context, index) {
-              final doc = exams[index];
+              if(_offline!=null&&index==0)return Card(child:ListTile(
+                leading:Icon(_downloadedList?Icons.cloud_off_outlined:Icons.download_done),
+                title:Text(_downloadedList?'Downloaded examinations · offline':'Examinations available for download'),
+                subtitle:Text('$_pendingRegisters register(s) awaiting upload. Open a paper online once to download its student register.'),
+                trailing:IconButton(tooltip:'Sync saved marks',onPressed:_syncingList?null:_syncList,icon:const Icon(Icons.cloud_sync_outlined)),
+              ));
+              final doc = exams[index-(_offline==null?0:1)];
               final data = doc.data;
               return Card(
                 margin: const EdgeInsets.only(bottom: 9),
@@ -95,7 +128,7 @@ class _TeacherExaminationsPageState extends State<TeacherExaminationsPage>{
                   isThreeLine: true,
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () async {if(widget.member!=null&&FirebaseAuth.instance.currentUser?.uid!=widget.member!.accountUid)return;
-                    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => TeacherExamMarksPage(examId:doc.id,exam:data,teacherRequests:widget.member==null,member:widget.member)));
+                    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => TeacherExamMarksPage(examId:doc.id,exam:data,teacherRequests:widget.member==null,member:widget.member,offline: _offline)));
                     _refresh();
                   },
                 ),
@@ -110,8 +143,9 @@ class _TeacherExaminationsPageState extends State<TeacherExaminationsPage>{
 
 class TeacherExamMarksPage extends StatefulWidget {
   const TeacherExamMarksPage({
-    super.key, required this.examId, required this.exam, this.readOnly = false,this.teacherRequests=false,this.tenant,this.member,
+    super.key, required this.examId, required this.exam, this.readOnly = false,this.teacherRequests=false,this.tenant,this.member,this.offline,
   });
+  final TenantOfflineExam? offline;
   final TenantExamMember? member;
   final SchoolTenantScope? tenant;
   final String examId;
@@ -122,13 +156,16 @@ class TeacherExamMarksPage extends StatefulWidget {
   State<TeacherExamMarksPage> createState() => _TeacherExamMarksPageState();
 }
 
-class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
+class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> with WidgetsBindingObserver {
   final _db = FirebaseFirestore.instance;
   final _controllers = <String, TextEditingController>{};
   final _loadedScores=<String,double>{};
   final _queuedScores=<String,double>{};
   int _blockedScores=0;
   bool _closedTerm=false;
+  late final TenantOfflineExam? _tenantOffline=widget.offline??(widget.member!=null&&widget.member!.role=='teacher'&&TenantOfflineExam.enabled&&OfflineAttendance.supported?TenantOfflineExam(member:widget.member!):null);
+  bool _offlineRegister=false,_syncing=false,_syncBlocked=false,_registerReady=false;
+  Timer? _syncTimer;
   bool get _offlineTeacher=>widget.member==null&&widget.teacherRequests&&OfflineAttendance.supported;
   late Future<List<_ExamStudent>> _rosterFuture;
   Stream<List<QueryDocumentSnapshot<Map<String,dynamic>>>>? _readOnlyMarks;
@@ -151,18 +188,37 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
       _readOnlyMarks=widget.tenant==null?SchoolSyncSession.instance.watchExamMarks(ref):ref.snapshots(includeMetadataChanges:true).where((s)=>!s.metadata.isFromCache&&!s.metadata.hasPendingWrites).map((s)=>s.docs);
     }
     _rosterFuture = _loadRoster();
+    if(_tenantOffline!=null){
+      WidgetsBinding.instance.addObserver(this);
+      _syncTimer=Timer.periodic(const Duration(seconds:30),(_)=>unawaited(_syncCurrent()));
+    }
   }
 
   Future<List<_ExamStudent>> _loadRoster() async {
     final students=<_ExamStudent>[];
     if(widget.member!=null){
-      final data=await widget.member!.request('examTeacherRegister',{'examId':widget.examId});
+      final service=_tenantOffline;
+      final loaded=service==null?null:await service.registerForDisplay(widget.examId);
+      final data=loaded?.register??await widget.member!.request('examTeacherRegister',{'examId':widget.examId});
       final paper=Map<String,dynamic>.from(data['paper'] as Map);
       paper['endAt']=Timestamp.fromMillisecondsSinceEpoch(paper['endAtMillis'] as int);
       _verifiedExam=paper;_closedTerm=data['closed']==true;_locked=widget.readOnly||_closedTerm||paper['resultStatus']!='draft'||(paper['schoolClosure']??'').toString().isNotEmpty;
       final roster=paper['rosterSnapshot'] as Map,scores=data['scores'] as Map;
       if(!mounted)return students;
-      for(final id in examStrings(paper['expectedStudentIds'])){final r=roster[id] as Map;students.add(_ExamStudent(id,(r['fullName']??'Student').toString(),(r['rollNo']??'').toString(),(r['guardianName']??'').toString()));final value=(scores[id] as Map?)?['score'];if(value is num)_loadedScores[id]=value.toDouble();_controllers[id]=TextEditingController(text:value?.toString()??'');}
+      _offlineRegister=loaded?.offline??false;
+      _loadedScores.clear();
+      _queuedScores..clear()..addAll(loaded?.pending??const <String,double>{});
+      final old=_controllers.values.toList();
+      _controllers.clear();
+      WidgetsBinding.instance.addPostFrameCallback((_){for(final c in old)c.dispose();});
+      for(final id in examStrings(paper['expectedStudentIds'])){
+        final r=roster[id] as Map;
+        students.add(_ExamStudent(id,(r['fullName']??'Student').toString(),(r['rollNo']??'').toString(),(r['guardianName']??'').toString()));
+        final value=(scores[id] as Map?)?['score'];
+        if(value is num)_loadedScores[id]=value.toDouble();
+        _controllers[id]=TextEditingController(text:(_queuedScores[id]??value)?.toString()??'');
+      }
+      _registerReady=true;
       return students;
     }
     if(_managed) {
@@ -233,8 +289,39 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
     return students;
   }
 
+  bool get _hasUnsaved=>_controllers.entries.any((e){
+    final text=e.value.text.trim();
+    final known=_queuedScores[e.key]??_loadedScores[e.key];
+    return text.isEmpty?known!=null:double.tryParse(text)!=known||double.tryParse(text)==null;
+  });
+  void _reloadRegister(){
+    if(!mounted)return;
+    setState((){_registerReady=false;_rosterFuture=_loadRoster();});
+  }
+  Future<void> _syncCurrent({bool manual=false})async{
+    final service=_tenantOffline;
+    if(service==null||!mounted||_saving||_syncing||!_registerReady||_hasUnsaved||(_syncBlocked&&!manual)||_queuedScores.isEmpty)return;
+    setState((){_syncing=true;_error=null;});
+    try{
+      final count=await service.syncPending(examId:widget.examId);
+      if(!mounted)return;
+      setState(()=>_syncBlocked=false);
+      _reloadRegister();
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$count queued mark(s) confirmed.')));
+    }catch(error){
+      if(!mounted)return;
+      setState((){_syncBlocked=!TenantTeacherAttendance.connectivityFailure(error);_error='Unsent marks retained. '+schoolErrorMessage(error);});
+    }finally{if(mounted)setState(()=>_syncing=false);}
+  }
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state){
+    if(state==AppLifecycleState.resumed)unawaited(_syncCurrent());
+  }
+
   @override
   void dispose() {
+    _syncTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
     for (final controller in _controllers.values) {
       controller.dispose();
     }
@@ -261,7 +348,7 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
   Future<void> _save(
     List<_ExamStudent> roster, {bool submit = false}
   ) async {
-    if (_saving || _locked) return;
+    if (_saving || _syncing || _locked || (_tenantOffline!=null&&(!_registerReady||_queuedScores.isNotEmpty))) return;
     if(submit&&_queuedScores.isNotEmpty){
       setState(()=>_error='Reopen this register after all queued marks synchronize before submitting results.');
       return;
@@ -291,7 +378,28 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
       return;
     }
     setState(() { _saving = true; _error = null; });
+    var queuedNow=false;
     try {
+      final offline=_tenantOffline;
+      if(offline!=null){
+        final version=_exam['offlineVersion'] as String;
+        final entries={for(final e in scores.entries)if(_loadedScores[e.key]!=e.value)e.key:e.value};
+        if(submit){
+          if(entries.isNotEmpty)throw StateError('Save and synchronize draft marks before submitting results.');
+          if(_offlineRegister)throw StateError('Reconnect and refresh the register before submitting results.');
+          await offline.submitConfirmed(widget.examId,version,scores);
+          if(mounted){setState(()=>_locked=true);ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Results submitted for review.')));}
+        }else{
+          final count=await offline.queue(widget.examId,version,scores);
+          if(!mounted)return;
+          if(count>0){
+            setState((){_queuedScores.addAll(entries);_syncBlocked=false;});
+            queuedNow=true;
+            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Marks saved on this device. Waiting for server confirmation.')));
+          }
+        }
+        return;
+      }
       if(widget.member!=null){
         final entries=scores.entries.where((e)=>_loadedScores[e.key]!=e.value).toList();
         if(entries.any((e)=>_loadedScores.containsKey(e.key)))throw StateError('Saved marks require school-approved correction.');
@@ -389,7 +497,7 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
     } catch (error) {
       if (mounted) setState(() => _error = schoolErrorMessage(error));
     } finally {
-      if (mounted) setState(() => _saving = false);
+      if (mounted){setState(() => _saving = false);if(queuedNow)unawaited(_syncCurrent());}
     }
   }
 
@@ -441,6 +549,7 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
     appBar: AppBar(title: Text(
       (widget.exam['title'] as String?) ?? 'Examination marks',
       style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),actions:[
+        if(_tenantOffline!=null)IconButton(tooltip:'Refresh examination register',icon:const Icon(Icons.refresh),onPressed:_saving||_syncing||_hasUnsaved?null:_reloadRegister),
         if(widget.teacherRequests)IconButton(tooltip:'Change requests',icon:const Icon(Icons.fact_check_outlined),
           onPressed:_saving?null:()=>Navigator.of(context).push<void>(MaterialPageRoute(builder:(_)=>const ChangeRequestsPage(role:'teacher')))),
       ]),
@@ -450,7 +559,7 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
         if (snapshot.hasError) return _ExamMessage(
           message: schoolErrorMessage(snapshot.error!),
           icon: Icons.cloud_off_outlined);
-        if (!snapshot.hasData) return const _ExamMessage(
+        if (snapshot.connectionState==ConnectionState.waiting||!snapshot.hasData) return const _ExamMessage(
           message: 'Loading student roll…',
           icon: Icons.hourglass_top_rounded);
         final roster = snapshot.data!;
@@ -466,7 +575,11 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
               child: Text(_locked ? 'Recorded marks out of $_maxMarks' : 'Enter marks out of $_maxMarks',
                 style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700))),
           ),
-          if(_queuedScores.isNotEmpty)Padding(padding:const EdgeInsets.symmetric(horizontal:16,vertical:4),
+          if(_tenantOffline!=null)Padding(padding:const EdgeInsets.symmetric(horizontal:16,vertical:4),child:Column(children:[
+            if(_offlineRegister)const Text('Downloaded register · offline. Result submission requires internet.'),
+            if(_queuedScores.isNotEmpty)Text(_syncing?'Synchronizing marks…':_syncBlocked?'Queued marks require school review.':'${_queuedScores.length} mark(s) saved locally, awaiting server confirmation.'),
+            if(_queuedScores.isNotEmpty)TextButton.icon(onPressed:_saving||_syncing?null:()=>unawaited(_syncCurrent(manual:true)),icon:const Icon(Icons.cloud_sync_outlined),label:const Text('Sync marks')),
+          ])) else if(_queuedScores.isNotEmpty)Padding(padding:const EdgeInsets.symmetric(horizontal:16,vertical:4),
             child:Column(children:[
               Text(_blockedScores>0?'$_blockedScores mark(s) need school review. Other queued marks are not yet confirmed.':
                 '${_queuedScores.length} mark(s) saved locally. Reopen after synchronization to submit results.'),
@@ -498,7 +611,7 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
                     width: 88,
                     child: TextField(
                       controller: _controllers[roster[index].id],
-                      enabled: !_saving && !_locked && !_queuedScores.containsKey(student.id)&&(widget.member==null||!_loadedScores.containsKey(student.id)),
+                      enabled: !_saving && !_syncing && !_locked && (_tenantOffline==null||_queuedScores.isEmpty) && !_queuedScores.containsKey(student.id)&&(widget.member==null||!_loadedScores.containsKey(student.id)),
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
                       textAlign: TextAlign.center,
                       decoration: const InputDecoration(labelText: 'Marks', isDense: true),
@@ -517,10 +630,10 @@ class _TeacherExamMarksPageState extends State<TeacherExamMarksPage> {
             child: Padding(
               padding: const EdgeInsets.fromLTRB(14, 5, 14, 12),
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                OutlinedButton.icon(onPressed: _saving ? null : () => _save(roster),
+                OutlinedButton.icon(onPressed: _saving||_syncing||(_tenantOffline!=null&&_queuedScores.isNotEmpty) ? null : () => _save(roster),
                   icon: const Icon(Icons.save_outlined), label: const Text('Save draft marks')),
                 const SizedBox(height: 8),
-                FilledButton(onPressed: _saving ? null : () => _save(roster, submit: true),
+                FilledButton(onPressed: _saving||_syncing||(_tenantOffline!=null&&(_queuedScores.isNotEmpty||_offlineRegister)) ? null : () => _save(roster, submit: true),
                   child: Text(_saving ? 'Saving…' : 'Submit subject results')),
               ]),
             ),
