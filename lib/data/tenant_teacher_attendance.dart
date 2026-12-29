@@ -218,6 +218,48 @@ class TenantTeacherAttendance {
     final pending=await pendingMarks(classId,date);
     return (register:data,offline:offline,pending:pending);
   }
+  /// Reports contain only confirmed server marks, never queued edits.
+  Future<({List<Map<String,dynamic>> rows,bool offline})> reportForDisplay(
+    String classId,String referenceDate,{required String period,required int year,required int month})async{
+    if(!_id(classId)||!_date(referenceDate)||!['recent','month','year','all'].contains(period)||year<2000||year>2100||month<1||month>12)throw ArgumentError('Invalid attendance report period.');
+    final key='report_${classId}_${period}_${referenceDate}_${year}_$month';
+    List<Map<String,dynamic>> decode(Map<String,dynamic> data){
+      final assignment=_assignment(data['assignment']);
+      final raw=data['rows'];
+      if(assignment?['classId']!=classId||raw is! List||raw.length>400)throw const FormatException('Invalid attendance report.');
+      final dates=<String>{};
+      final rows=<Map<String,dynamic>>[];
+      for(final item in raw){
+        final row=_map(item),date=row['date'];
+        if(date is! String||!_date(date)||!dates.add(date))throw const FormatException('Invalid report date.');
+        final numbers=<String,int>{};
+        for(final name in ['total','present','absent','late','leave']){
+          final value=row[name];
+          if(value is! int||value<0||value>1000)throw const FormatException('Invalid attendance report total.');
+          numbers[name]=value;
+        }
+        if(numbers['present']!+numbers['absent']!+numbers['late']!+numbers['leave']!>numbers['total']!)throw const FormatException('Inconsistent report totals.');
+        rows.add({'date':date,...numbers});
+      }
+      return rows..sort((a,b)=>(a['date'] as String).compareTo(b['date'] as String));
+    }
+    try{
+      final data=await _request('attendanceTeacherReport',{'classId':classId,'referenceDate':referenceDate,'period':period,'year':year,'month':month});
+      final rows=decode(data);
+      if(_offlineAvailable){
+        await _cache('assignment',{'assignment':data['assignment']});
+        await _cache(key,{'assignment':data['assignment'],'rows':rows});
+      }
+      return (rows:rows,offline:false);
+    }catch(error){
+      if(!_offlineAvailable||!connectivityFailure(error))rethrow;
+      final assignment=await cachedAssignment();
+      final data=await _storage.readCache(key);
+      _verify();
+      if(data==null||assignment?['classId']!=classId||_assignment(data['assignment'])?['staffId']!=assignment?['staffId'])throw StateError('Connect once to download this attendance report.');
+      return (rows:decode(data),offline:true);
+    }
+  }
   Future<void> saveOnline(String classId,String date,Map<String,String> changes,Map<String,String> expected)async{
     _registerKey(classId,date);
     final proposed=_marks(changes),before=_marks(expected);
