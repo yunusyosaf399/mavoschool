@@ -857,7 +857,7 @@ class _AttendancePageState extends State<AttendancePage>
             ),
           ),
           SafeArea(
-            child: _tabs.index!=1?const SizedBox.shrink():_tenantTeacher?const Center(child:Padding(padding:EdgeInsets.all(24),child:Text('Teacher attendance reports are not yet enabled for isolated school accounts.'))):_classId == null || !_registerLoaded||_readOnlyRegister
+            child: _tabs.index!=1?const SizedBox.shrink():_classId == null || !_registerLoaded||_readOnlyRegister
                 ? Center(child: Text(_classesLoading
                     ? 'Loading class attendance…'
                     : _registerError ?? 'Choose a class in Daily Register first.'))
@@ -875,7 +875,7 @@ class _AttendancePageState extends State<AttendancePage>
                         roster: _roster,
                         referenceDate: _date,
                         forTeacher: _teacherClass,
-                        marksLoader: widget.marksLoader,tenant:widget.tenant,
+                        marksLoader: widget.marksLoader,tenant:widget.tenant,teacherMember:widget.teacherMember,
                       ),
                     ),
                   ),
