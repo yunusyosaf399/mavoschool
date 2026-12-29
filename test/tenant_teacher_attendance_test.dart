@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:suffah_high_school/data/school_admin_client.dart';
 import 'package:suffah_high_school/data/tenant_teacher_attendance.dart';
 
 Map<String,dynamic> copy(Map<String,dynamic> data)=>
@@ -27,6 +28,36 @@ Map<String,dynamic> register()=>{'assignment':assignment,'date':date,
   'marks':{'student-a':'present'}};
 
 void main(){
+  test('offline fallback overlays pending marks but rejects permission failures',()async{
+    final storage=MemoryAttendanceStorage();
+    var mode='online';
+    final service=TenantTeacherAttendance(schoolId:'school-a',accountUid:'uid-a',storage:storage,currentUid:()=>'uid-a',
+      transport:(action,values,school)async{
+        if(mode=='offline')throw SchoolAdminNetworkError('Offline');
+        if(mode=='denied')throw StateError('Permission denied');
+        return register();
+      });
+    await service.loadRegister('class-a',date);
+    await service.queue('class-a',date,{'student-a':'late'},expected:{'student-a':'present'});
+    mode='offline';
+    final display=await service.registerForDisplay('class-a',date);
+    expect(display.offline,isTrue);
+    expect(display.pending,{'student-a':'late'});
+    expect(display.register['marks'],{'student-a':'present'});
+    mode='denied';
+    await expectLater(service.registerForDisplay('class-a',date),throwsStateError);
+    expect(await service.pendingCount(),1);
+  });
+
+  test('a changed downloaded register cannot replace the original displayed expected values',()async{
+    final storage=MemoryAttendanceStorage();
+    final service=TenantTeacherAttendance(schoolId:'school-a',accountUid:'uid-a',storage:storage,currentUid:()=>'uid-a',
+      transport:(action,values,school)async=>register());
+    await service.loadRegister('class-a',date);
+    await expectLater(service.queue('class-a',date,{'student-a':'late'},expected:{'student-a':'absent'}),throwsStateError);
+    expect(await service.pendingCount(),0);
+  });
+
   test('queue stores only changed roster marks and verified expected values',()async{
     final storage=MemoryAttendanceStorage();
     final service=TenantTeacherAttendance(schoolId:'school-a',accountUid:'uid-a',storage:storage,currentUid:()=>'uid-a',
