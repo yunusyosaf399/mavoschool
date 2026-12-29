@@ -21,6 +21,7 @@ import 'school_data_admin_page.dart';
 import 'grade_policy_page.dart';
 import 'classwork_scores_page.dart';
 import '../data/tenant_teacher_classwork.dart';
+import '../data/tenant_offline_classwork.dart';
 import '../data/examination_repository.dart';
 import '../data/offline_attendance.dart';
 import '../data/school_sync_session.dart';
@@ -422,9 +423,41 @@ class TeacherClassworkPage extends StatefulWidget {
 
 class _TeacherClassworkPageState extends State<TeacherClassworkPage> {
   late Stream<List<TeacherAssignment>> _assignments = widget.member?.assignments().asStream()??StaffRepository().watchAssignmentsForStaff(widget.staffId);
-  late Stream<List<({String id,Map<String,dynamic> data})>> _offlineWork=widget.member?.items().asStream()??OfflineAttendance.watchTeacherAssessments(widget.staffId,'classwork').map((rows)=>rows.map((r)=>(id:r.id,data:r.data)).toList());
-  void _refreshMember(){if(widget.member!=null&&mounted)setState((){_assignments=widget.member!.assignments().asStream();_offlineWork=widget.member!.items().asStream();});}
-  void _openScores(String id,Map<String,dynamic> data)=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>ClassworkScoresPage(workId:id,work:data,role:'teacher',member:widget.member)));
+  late final TenantOfflineClasswork? _offline=widget.member!=null&&TenantOfflineClasswork.enabled&&OfflineAttendance.supported?TenantOfflineClasswork(member:widget.member!):null;
+  bool _downloaded=false,_syncing=false;
+  int _pendingRegisters=0;
+  late Stream<List<({String id,Map<String,dynamic> data})>> _offlineWork=_records();
+  Stream<List<({String id,Map<String,dynamic> data})>> _records(){
+    if(widget.member==null)return OfflineAttendance.watchTeacherAssessments(widget.staffId,'classwork').map((rows)=>rows.map((r)=>(id:r.id,data:r.data)).toList());
+    return _loadMember().asStream();
+  }
+  Future<List<({String id,Map<String,dynamic> data})>> _loadMember()async{
+    final service=_offline;
+    if(service==null)return widget.member!.items();
+    final list=await service.listForDisplay();
+    final pending=await service.pendingCount();
+    _downloaded=list.offline;_pendingRegisters=pending;
+    return list.items.map((row)=>(id:row['id'] as String,data:row)).toList();
+  }
+  void _refreshMember(){if(widget.member!=null&&mounted)setState((){_assignments=widget.member!.assignments().asStream();_offlineWork=_records();});}
+  Future<void> _syncList()async{
+    final service=_offline;
+    if(service==null||_syncing)return;
+    setState(()=>_syncing=true);
+    try{
+      final count=await service.syncPending();
+      if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$count queued mark(s) confirmed.')));
+    }catch(error){
+      if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Unsent marks retained. ${schoolErrorMessage(error)}')));
+    }finally{
+      if(mounted){setState(()=>_syncing=false);_refreshMember();}
+    }
+  }
+  Future<void> _openScores(String id,Map<String,dynamic> data)async{
+    if(_syncing||widget.member!=null&&FirebaseAuth.instance.currentUser?.uid!=widget.member!.accountUid)return;
+    await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>ClassworkScoresPage(workId:id,work:data,role:'teacher',member:widget.member,offline:_offline)));
+    _refreshMember();
+  }
   String get _title => widget.kind == 'homework' ? 'Homework' : widget.kind=='activity'?'Other activities':'Assignments';
 
   Future<void> _create(List<TeacherAssignment> assignments) async {
@@ -457,14 +490,14 @@ class _TeacherClassworkPageState extends State<TeacherClassworkPage> {
   @override
   Widget build(BuildContext context) {
     final user = FirebaseAuth.instance.currentUser;
-    if (user == null) return const Scaffold(body: Center(child: Text('Sign in again.')));
+    if (user == null||widget.member!=null&&user.uid!=widget.member!.accountUid) return const Scaffold(body: Center(child: Text('Sign in again.')));
     return Scaffold(
       appBar: AppBar(title: Text(_title,
-        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),actions:[if(widget.member!=null)IconButton(onPressed:_refreshMember,icon:const Icon(Icons.refresh),tooltip:'Refresh classwork')]),
+        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),actions:[if(_offline!=null)IconButton(onPressed:_syncing?null:_syncList,icon:const Icon(Icons.cloud_sync_outlined),tooltip:'Synchronize queued marks'),if(widget.member!=null)IconButton(onPressed:_syncing?null:_refreshMember,icon:const Icon(Icons.refresh),tooltip:'Refresh classwork')]),
       floatingActionButton: StreamBuilder<List<TeacherAssignment>>(
         stream: _assignments,
         builder: (context, snapshot) => FloatingActionButton.extended(
-          onPressed: snapshot.hasData ? () => _create(snapshot.data!) : null,
+          onPressed: snapshot.hasData&&snapshot.connectionState!=ConnectionState.waiting&&!_syncing ? () => _create(snapshot.data!) : null,
           icon: const Icon(Icons.add),
           label: Text('New ${widget.kind}'),
         ),
@@ -474,7 +507,7 @@ class _TeacherClassworkPageState extends State<TeacherClassworkPage> {
         builder: (context, snapshot) {
           if (snapshot.hasError) return _TeacherMessage(
             message: schoolErrorMessage(snapshot.error!), icon: Icons.cloud_off_outlined);
-          if (!snapshot.hasData) return const _TeacherMessage(
+          if (snapshot.connectionState==ConnectionState.waiting||!snapshot.hasData) return const _TeacherMessage(
             message: 'Loading your classwork…', icon: Icons.hourglass_top_rounded);
           final docs = snapshot.data!
               .where((doc) => doc.data['kind'] == widget.kind &&
@@ -486,14 +519,21 @@ class _TeacherClassworkPageState extends State<TeacherClassworkPage> {
               if (at is Timestamp && bt is Timestamp) return bt.compareTo(at);
               return 0;
             });
-          if (docs.isEmpty) return _TeacherMessage(
+          if (docs.isEmpty&&_offline==null) return _TeacherMessage(
             message: 'No ${widget.kind} created yet. Use the button to add one for an assigned class.',
             icon: Icons.assignment_outlined);
           return ListView.builder(
             padding: const EdgeInsets.fromLTRB(14, 14, 14, 88),
-            itemCount: docs.length,
+            itemCount: docs.length+(_offline==null?0:1),
             itemBuilder: (context, index) {
-              final data = docs[index].data;
+              if(_offline!=null&&index==0)return Card(child:ListTile(
+                leading:Icon(_downloaded?Icons.cloud_off_outlined:Icons.download_done),
+                title:Text(_downloaded?'Downloaded classwork · offline':'Classwork available for download'),
+                subtitle:Text('$_pendingRegisters register(s) awaiting upload across classwork. Open a marks register online once before working offline.'),
+                trailing:IconButton(tooltip:'Sync saved marks',onPressed:_syncing?null:_syncList,icon:const Icon(Icons.cloud_sync_outlined)),
+              ));
+              final doc=docs[index-(_offline==null?0:1)];
+              final data = doc.data;
               return Card(
                 margin: const EdgeInsets.only(bottom: 9),
                 child: ListTile(
@@ -505,7 +545,7 @@ class _TeacherClassworkPageState extends State<TeacherClassworkPage> {
                     '${data['className'] ?? data['classId']} • ${data['subject']}\nDue: ${data['dueDate'] ?? 'Not set'}',
                     style: const TextStyle(fontSize: 11)),
                   isThreeLine: true,
-                  trailing:Wrap(spacing:0,children:[IconButton(tooltip:'Record student marks',icon:const Icon(Icons.fact_check_outlined),onPressed:()=>_openScores(docs[index].id,data)),if(widget.member==null)IconButton(tooltip:'Request edit or archive',icon:const Icon(Icons.edit_note),onPressed:()=>requestSchoolCorrection(context,path:'classwork/'+docs[index].id,data:data))]),
+                  trailing:Wrap(spacing:0,children:[IconButton(tooltip:'Record student marks',icon:const Icon(Icons.fact_check_outlined),onPressed:_syncing?null:()=>_openScores(doc.id,data)),if(widget.member==null)IconButton(tooltip:'Request edit or archive',icon:const Icon(Icons.edit_note),onPressed:()=>requestSchoolCorrection(context,path:'classwork/'+doc.id,data:data))]),
                   onTap: () => showModalBottomSheet<void>(
                     context: context,
                     showDragHandle: true,
