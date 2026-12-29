@@ -9,9 +9,10 @@ import 'teacher_attendance_page.dart';
 /// Mounted only while the normal platform verification gate is waiting.
 /// A cached Firestore snapshot alone never permits offline entry.
 class TeacherOfflineFallback extends StatefulWidget {
-  const TeacherOfflineFallback({super.key,required this.user,required this.waiting});
+  const TeacherOfflineFallback({super.key,required this.user,required this.waiting,this.schoolId});
   final User user;
   final Widget waiting;
+  final String? schoolId;
   @override
   State<TeacherOfflineFallback> createState()=>_TeacherOfflineFallbackState();
 }
@@ -31,7 +32,7 @@ class _TeacherOfflineFallbackState extends State<TeacherOfflineFallback> with Wi
   Future<void> _read()async{
     try{
       final grant=await TeacherOfflineGrant.read(widget.user.uid);
-      if(mounted)setState(()=>_grant=grant);
+      if(mounted)setState(()=>_grant=widget.schoolId==null||grant?.schoolId==widget.schoolId?grant:null);
     }catch(_){}
   }
   bool _valid(TeacherOfflineGrant grant){
