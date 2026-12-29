@@ -1,5 +1,6 @@
 import '../data/analytics_period.dart';
 import '../data/school_tenant_scope.dart';
+import '../data/tenant_teacher_attendance.dart';
 import 'analytics_period_selector.dart';
 import 'dart:math' as math;
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -63,7 +64,9 @@ class AttendanceReportsTab extends StatefulWidget {
     this.forTeacher = false,
     this.marksLoader,
     this.tenant,
+    this.teacherMember,
   });
+  final TenantTeacherAttendance? teacherMember;
   final SchoolTenantScope? tenant;
 
   final String classId;
@@ -79,7 +82,7 @@ class AttendanceReportsTab extends StatefulWidget {
 }
 
 class _AttendanceReportsTabState extends State<AttendanceReportsTab> {
-  Future<List<AttendanceDayStats>>? _report;
+  Future<({List<AttendanceDayStats> days,bool offline})>? _report;
   late AnalyticsPeriod _period=AnalyticsPeriod(AnalyticsScope.recent,widget.referenceDate.year,widget.referenceDate.month);
   String get _periodLabel=>_period.scope==AnalyticsScope.recent?'7 days ending '+attendanceDateKey(widget.referenceDate):_period.label;
 
@@ -92,7 +95,7 @@ class _AttendanceReportsTabState extends State<AttendanceReportsTab> {
   @override
   void didUpdateWidget(covariant AttendanceReportsTab oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.classId != widget.classId ||
+    if (oldWidget.teacherMember != widget.teacherMember || oldWidget.classId != widget.classId ||
         attendanceDateKey(oldWidget.referenceDate) !=
             attendanceDateKey(widget.referenceDate) ||
         oldWidget.roster.length != widget.roster.length) {
@@ -102,10 +105,20 @@ class _AttendanceReportsTabState extends State<AttendanceReportsTab> {
 
   void _refresh() {
     setState(() {
-      _report = _period.scope==AnalyticsScope.recent?_fetchWeek():_fetchPeriod();
+      _report = _loadReport();
     });
   }
 
+  Future<({List<AttendanceDayStats> days,bool offline})> _loadReport()async{
+    final member=widget.teacherMember,period=_period;
+    if(member!=null){
+      final report=await member.reportForDisplay(widget.classId,attendanceDateKey(widget.referenceDate),period:period.scope.name,year:period.year,month:period.month);
+      final days=report.rows.map((row)=>AttendanceDayStats(date:DateTime.parse(row['date'] as String),
+        total:row['total'] as int,present:row['present'] as int,absent:row['absent'] as int,late:row['late'] as int,leave:row['leave'] as int)).toList();
+      return (days:days,offline:report.offline);
+    }
+    return (days:await (period.scope==AnalyticsScope.recent?_fetchWeek():_fetchPeriod()),offline:false);
+  }
   Future<List<AttendanceDayStats>> _fetchWeek() async {
     final reference = widget.referenceDate;
     final roster = widget.roster;
@@ -146,7 +159,7 @@ class _AttendanceReportsTabState extends State<AttendanceReportsTab> {
   @override
   Widget build(BuildContext context) {
     final color = Theme.of(context).colorScheme;
-    return Column(children:[Padding(padding:const EdgeInsets.symmetric(horizontal:12),child:AnalyticsPeriodSelector(value:_period,recentLabel:'Last 7 days',onChanged:(p){setState(()=>_period=p);_refresh();})),Expanded(child:FutureBuilder<List<AttendanceDayStats>>(
+    return Column(children:[Padding(padding:const EdgeInsets.symmetric(horizontal:12),child:AnalyticsPeriodSelector(value:_period,recentLabel:'Last 7 days',onChanged:(p){setState(()=>_period=p);_refresh();})),Expanded(child:FutureBuilder<({List<AttendanceDayStats> days,bool offline})>(
       future: _report,
       builder: (context, snapshot) {
         if (snapshot.hasError) {
@@ -173,7 +186,8 @@ class _AttendanceReportsTabState extends State<AttendanceReportsTab> {
             ],
           ));
         }
-        final days = snapshot.data!;
+        final report = snapshot.data!;
+        final days = report.days;
         if(days.isEmpty)return const Center(child:Text('No saved attendance registers in this period.'));
         final recent=_period.scope==AnalyticsScope.recent;
         int sum(int Function(AttendanceDayStats) read)=>days.fold(0,(n,d)=>n+read(d));
@@ -210,6 +224,8 @@ class _AttendanceReportsTabState extends State<AttendanceReportsTab> {
                   onPressed: _refresh,
                   icon: const Icon(Icons.refresh_rounded)),
               ]),
+              if(report.offline)const ListTile(leading:Icon(Icons.cloud_off_outlined),title:Text('Downloaded report · offline'),subtitle:Text('This is a previously verified report. Pending attendance changes are excluded.')),
+              if(widget.teacherMember!=null&&!report.offline)const Text('Confirmed server attendance only; unsent changes are excluded.',style:TextStyle(fontSize:11)),
               const SizedBox(height: 14),
               Wrap(spacing: 8, runSpacing: 8, children: [
                 _SummaryTile(label: recent?'Students':'Recorded student-days', value: '${selected.total}',
