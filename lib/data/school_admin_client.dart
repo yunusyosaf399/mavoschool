@@ -2,6 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:http/http.dart' as http;
+/// Transport failures are distinct from server authorization or conflict errors.
+class SchoolAdminNetworkError extends StateError {
+  SchoolAdminNetworkError(super.message);
+}
 class SchoolAdminClient {
   // Keep existing clients operational until every trusted path is verified.
   // Never fall back to direct writes after a request has been attempted.
@@ -25,9 +29,9 @@ class SchoolAdminClient {
     try {
       response=await http.Response.fromStream(await request.send().timeout(const Duration(seconds:60))).timeout(const Duration(seconds:60));
     } on TimeoutException {
-      throw StateError('The school service timed out. Refresh saved records before retrying.');
+      throw SchoolAdminNetworkError('The school service timed out. Refresh saved records before retrying.');
     } on http.ClientException {
-      throw StateError('Cannot connect to the school service. Check your internet connection and retry.');
+      throw SchoolAdminNetworkError('Cannot connect to the school service. Check your internet connection and retry.');
     }
     Map<String,dynamic> data;
     try{data=Map<String,dynamic>.from(jsonDecode(response.body) as Map);}
