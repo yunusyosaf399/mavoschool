@@ -28,6 +28,48 @@ Map<String,dynamic> register()=>{'assignment':assignment,'date':date,
   'marks':{'student-a':'present'}};
 
 void main(){
+  test('confirmed attendance reports can be downloaded but permission denial never falls back to cache',()async{
+    final storage=MemoryAttendanceStorage();
+    var mode='online';
+    final rows=[{'date':date,'total':2,'present':1,'absent':0,'late':0,'leave':0}];
+    final service=TenantTeacherAttendance(schoolId:'school-a',accountUid:'uid-a',storage:storage,currentUid:()=>'uid-a',
+      transport:(action,values,school)async{
+        expect(school,'school-a');
+        if(action=='attendanceTeacherRegister')return register();
+        expect(action,'attendanceTeacherReport');
+        expect(values,{'classId':'class-a','referenceDate':date,'period':'month','year':2026,'month':12});
+        if(mode=='offline')throw SchoolAdminNetworkError('Offline');
+        if(mode=='denied')throw StateError('Permission denied');
+        return {'assignment':assignment,'rows':rows};
+      });
+    await service.loadRegister('class-a',date);
+    await service.queue('class-a',date,{'student-a':'late'});
+    Future<({List<Map<String,dynamic>> rows,bool offline})> report()=>service.reportForDisplay('class-a',date,period:'month',year:2026,month:12);
+    final online=await report();
+    expect(online.offline,isFalse);
+    expect(online.rows,rows);
+    mode='offline';
+    final saved=await report();
+    expect(saved.offline,isTrue);
+    expect(saved.rows,rows);
+    mode='denied';
+    await expectLater(report(),throwsStateError);
+    expect(await service.pendingCount(),1);
+  });
+
+  test('malformed report totals and different class assignments are rejected',()async{
+    final storage=MemoryAttendanceStorage();
+    var wrongClass=false;
+    final service=TenantTeacherAttendance(schoolId:'school-a',accountUid:'uid-a',storage:storage,currentUid:()=>'uid-a',
+      transport:(action,values,school)async=>{'assignment':wrongClass?{...assignment,'classId':'other'}:assignment,
+        'rows':[{'date':date,'total':1,'present':2,'absent':0,'late':0,'leave':0}]});
+    Future<({List<Map<String,dynamic>> rows,bool offline})> report()=>service.reportForDisplay('class-a',date,period:'month',year:2026,month:12);
+    await expectLater(report(),throwsFormatException);
+    wrongClass=true;
+    await expectLater(report(),throwsFormatException);
+    expect(storage.cache,isEmpty);
+  });
+
   test('offline fallback overlays pending marks but rejects permission failures',()async{
     final storage=MemoryAttendanceStorage();
     var mode='online';
