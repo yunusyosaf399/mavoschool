@@ -19,6 +19,8 @@ import 'student_documents_page.dart';
 import 'authorization_settings_page.dart';
 import 'tenant_branding_page.dart';
 import 'attendance_page.dart';
+import 'teacher_attendance_page.dart';
+import '../data/tenant_teacher_attendance.dart';
 import 'staff_attendance_page.dart';
 import 'teacher_leave_page.dart';
 import 'syllabus_page.dart';
@@ -43,6 +45,7 @@ class TenantSchoolHome extends StatefulWidget {
 class _TenantSchoolHomeState extends State<TenantSchoolHome> {
   late final school = FirebaseFirestore.instance.collection('schools').doc(widget.schoolId ?? widget.user.uid);
   late final stream = school.snapshots(includeMetadataChanges: true);
+  final _teacherNavigator=GlobalKey<NavigatorState>();
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('My school'), actions: [
@@ -67,10 +70,11 @@ class _TenantSchoolHomeState extends State<TenantSchoolHome> {
         if(active&&widget.schoolId!=null&&const bool.fromEnvironment('TENANT_INVENTORY_UI')&&['canteen_seller','inventory_manager'].contains(widget.role)) {
           return _InventoryMemberGate(key:ValueKey('${widget.user.uid}:${school.id}:${widget.role}'),schoolId:school.id,user:widget.user,role:widget.role);
         }
-        if(active&&widget.role=='teacher'&&widget.schoolId!=null&&SchoolTenantScope.staffAttendanceEnabled&&SchoolTenantScope.teacherLeaveEnabled&&!(SchoolTenantScope.classworkEnabled&&SchoolTenantScope.classworkMemberEnabled)&&!(SchoolTenantScope.examsEnabled&&SchoolTenantScope.examMemberEnabled)&&!(SchoolTenantScope.financeEnabled&&SchoolTenantScope.financeMemberEnabled&&SchoolTenantScope.salaryEnabled)){
+        final teacherAttendance=active&&widget.role=='teacher'&&widget.schoolId!=null&&SchoolTenantScope.attendanceEnabled&&TenantTeacherAttendance.enabled;
+        if(!teacherAttendance&&active&&widget.role=='teacher'&&widget.schoolId!=null&&SchoolTenantScope.staffAttendanceEnabled&&SchoolTenantScope.teacherLeaveEnabled&&!(SchoolTenantScope.classworkEnabled&&SchoolTenantScope.classworkMemberEnabled)&&!(SchoolTenantScope.examsEnabled&&SchoolTenantScope.examMemberEnabled)&&!(SchoolTenantScope.financeEnabled&&SchoolTenantScope.financeMemberEnabled&&SchoolTenantScope.salaryEnabled)){
           return TeacherLeavePage(key:ValueKey('${widget.user.uid}:${school.id}'),tenantSchoolId:school.id,accountUid:widget.user.uid,embedded:true);
         }
-        return ListView(padding: const EdgeInsets.all(24), children: [
+        Widget menu(BuildContext context)=>ListView(padding: const EdgeInsets.all(24), children: [
           Text((data['name'] ?? '').toString(), style: Theme.of(context).textTheme.headlineSmall),
           const SizedBox(height: 12),
           Text('Status: ${data['status']}'),
@@ -78,6 +82,7 @@ class _TenantSchoolHomeState extends State<TenantSchoolHome> {
           const SizedBox(height: 12),
           Text(active ? 'Your school is activated. Operational modules are being migrated to the isolated school database.' : 'Operational access is unavailable until your school is active. Contact platform support.'),
           const SizedBox(height: 16),
+          if(teacherAttendance)ListTile(leading:const Icon(Icons.fact_check_outlined),title:const Text('My class attendance'),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>TeacherAttendancePage(staffId:'',member:TenantTeacherAttendance(schoolId:school.id,accountUid:widget.user.uid))))),
           if(active&&widget.role=='teacher'&&widget.schoolId!=null&&SchoolTenantScope.staffAttendanceEnabled&&SchoolTenantScope.teacherLeaveEnabled)ListTile(leading:const Icon(Icons.calendar_today),title:const Text('Leave requests'),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>TeacherLeavePage(tenantSchoolId:school.id,accountUid:widget.user.uid)))),
           if(active&&widget.role=='teacher'&&widget.schoolId!=null&&SchoolTenantScope.classworkEnabled&&SchoolTenantScope.classworkMemberEnabled)for(final item in const [('assignment','Assignments'),('homework','Homework'),('activity','Other activities')])ListTile(leading:const Icon(Icons.assignment_outlined),title:Text(item.$2),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>TeacherClassworkPage(staffId:'',kind:item.$1,member:TenantTeacherClasswork(schoolId:school.id,accountUid:widget.user.uid))))),
           if(active&&widget.role=='teacher'&&widget.schoolId!=null&&SchoolTenantScope.examsEnabled&&SchoolTenantScope.examMemberEnabled)for(final test in [false,true])ListTile(leading:const Icon(Icons.fact_check_outlined),title:Text(test?'Class tests':'Examinations & marks'),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>TeacherExaminationsPage(staffId:'',testsOnly:test,member:TenantExamMember(schoolId:school.id,accountUid:widget.user.uid,role:'teacher'))))),
@@ -86,9 +91,11 @@ class _TenantSchoolHomeState extends State<TenantSchoolHome> {
           if(active&&widget.role=='parent'&&widget.schoolId!=null&&SchoolTenantScope.classworkEnabled&&SchoolTenantScope.classworkMemberEnabled)ListTile(leading:const Icon(Icons.assignment_outlined),title:const Text('Homework & assignments'),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>TenantParentHomeworkPage(schoolId:school.id,accountUid:widget.user.uid)))),
           if(active&&widget.schoolId!=null&&SchoolTenantScope.financeEnabled&&SchoolTenantScope.financeMemberEnabled&&widget.role=='parent')ListTile(leading:const Icon(Icons.receipt_long_outlined),title:const Text('Fees and dues'),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>TenantParentFeesPage(member:TenantFinanceMember(schoolId:school.id,accountUid:widget.user.uid,role:'parent'))))),
           if(active&&widget.schoolId!=null&&SchoolTenantScope.financeEnabled&&SchoolTenantScope.financeMemberEnabled&&SchoolTenantScope.salaryEnabled&&widget.role=='teacher')ListTile(leading:const Icon(Icons.payments_outlined),title:const Text('My salary'),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>TeacherPersonalPage(section:'salary',financeMember:TenantFinanceMember(schoolId:school.id,accountUid:widget.user.uid,role:'teacher'))))),
-          for (final name in ['Classes','Students','Staff','Attendance',if(!(active&&widget.schoolId!=null&&widget.role=='parent'&&SchoolTenantScope.financeEnabled&&SchoolTenantScope.financeMemberEnabled))'Fees','Examinations','Documents'])
+          for (final name in ['Classes','Students','Staff',if(!teacherAttendance)'Attendance',if(!(active&&widget.schoolId!=null&&widget.role=='parent'&&SchoolTenantScope.financeEnabled&&SchoolTenantScope.financeMemberEnabled))'Fees','Examinations','Documents'])
             ListTile(leading: const Icon(Icons.lock_outline),title: Text(name),subtitle: const Text('Tenant migration pending')),
         ]);
+        if(teacherAttendance)return NavigatorPopHandler<void>(onPopWithResult:(_)=>_teacherNavigator.currentState?.maybePop(),child:Navigator(key:_teacherNavigator,onGenerateRoute:(_)=>MaterialPageRoute<void>(builder:menu)));
+        return menu(context);
       },
     ),
   );
