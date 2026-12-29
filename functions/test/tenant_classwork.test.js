@@ -84,3 +84,59 @@ test('teacher permissions and current assignment are verified; owner route gated
  await assert.rejects(self('classworkSaveScores',{maximum:10,scores:{[f.student]:5}}),{status:403});
  await assert.rejects(directoryAction(f.scope,{action:'classworkCreate'},()=>null),{status:403});
 });
+
+test('offline homework, assignment and activity marks replay safely without changing locked grades',async()=>{
+ const f=await setupWork(),teacher=await f.member('teacher','teacher','teacher@example.test',{staffId:f.teacher},'teacher_classwork');
+ for(const kind of ['homework','assignment','activity']){
+  const workId=kind==='homework'?f.id:(await f.req('classworkCreate',{...f.value,kind})).id;
+  const self=(action,v={})=>classworkAction(teacher,{action,workId,...v},'teacher');
+  const first=await self('classworkTeacherRegister'),offlineVersion=first.work.offlineVersion;
+  assert.match(offlineVersion,/^[a-f0-9]{64}$/);assert.equal(first.configured,false);
+  const save=(scores,maximum=10,ver=offlineVersion)=>self('classworkOfflineSaveScores',{scores,maximum,offlineVersion:ver});
+  await assert.rejects(save({[f.student]:0},10,'0'.repeat(64)),{status:409});
+  await assert.rejects(self('classworkOfflineSaveScores',{scores:{[f.student]:0},maximum:10}),{status:400});
+  assert.equal((await save({[f.student]:0})).saved,1);
+  assert.equal((await save({[f.student]:0})).saved,0);
+  assert.equal((await self('classworkTeacherRegister')).work.offlineVersion,offlineVersion);
+  await assert.rejects(save({[f.student]:1}),{status:409});
+  await assert.rejects(save({[f.other]:5},20),{status:409});
+  assert.equal((await save({[f.other]:5})).saved,1);
+  const path='classwork/'+workId;
+  assert.equal(f.get(path+'/grade_scores/'+f.student).score,0);
+  assert.equal(f.get(path+'/grade_scores/'+f.other).score,5);
+ }
+ assert(f.writes.every(p=>p.startsWith(f.root)));
+});
+test('offline classwork writes reject changed work, transferred students and revoked assignment',async()=>{
+ const f=await setupWork(),teacher=await f.member('teacher','teacher','teacher@example.test',{staffId:f.teacher},'teacher_classwork');
+ const self=(action,v={})=>classworkAction(teacher,{action,workId:f.id,...v},'teacher');
+ const {work}=await self('classworkTeacherRegister');
+ const payload={maximum:10,scores:{[f.student]:4},offlineVersion:work.offlineVersion};
+ const old=f.get(f.path);
+ f.seed(f.path,{...old,instructions:'New instructions'});
+ await assert.rejects(self('classworkOfflineSaveScores',payload),{status:409});
+ f.seed(f.path,{...old,active:false});
+ await assert.rejects(self('classworkOfflineSaveScores',payload),{status:409});
+ f.seed(f.path,old);
+ const student=f.get('students/'+f.student);
+ f.seed('students/'+f.student,{...student,classId:'new-class'});
+ await assert.rejects(self('classworkOfflineSaveScores',payload),{status:409});
+ f.seed('students/'+f.student,student);
+ f.seed('classes/c/subjects/math',{name:'Math',active:false});
+ assert.equal((await self('classworkTeacherList')).items.length,0);
+ await assert.rejects(self('classworkOfflineSaveScores',payload),{status:409});
+ f.seed('classes/c/subjects/math',{name:'Math',active:true});
+ f.seed('teacher_assignments/a',{...f.get('teacher_assignments/a'),active:false});
+ await assert.rejects(self('classworkOfflineSaveScores',payload),{status:403});
+ await assert.rejects(f.req('classworkOfflineSaveScores',{workId:f.id,...payload}),{status:403});
+ assert.equal(f.get(f.path+'/grade_scores/'+f.student),undefined);
+});
+test('downloaded classwork register omits scores of students no longer in the active class',async()=>{
+ const f=await setupWork(),teacher=await f.member('teacher','teacher','teacher@example.test',{staffId:f.teacher},'teacher_classwork');
+ await f.req('classworkSaveScores',{workId:f.id,maximum:10,scores:{[f.student]:7,[f.other]:9}});
+ f.seed('students/'+f.other,{...f.get('students/'+f.other),classId:'new-class'});
+ const result=await classworkAction(teacher,{action:'classworkTeacherRegister',workId:f.id},'teacher');
+ assert.deepEqual(result.roster.map(r=>r.id),[f.student]);
+ assert.deepEqual(result.scores,{[f.student]:{score:7,maximum:10}});
+ assert.equal(f.get(f.path+'/grade_scores/'+f.other).score,9);
+});
