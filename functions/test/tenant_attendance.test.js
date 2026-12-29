@@ -5,8 +5,8 @@ const {attendanceAction}=require('../tenant_attendance');
 const {directoryAction}=require('../tenant_directory');
 function fixture(){
  const root='schools/a/',m=new Map(),writes=[];
- const ref=(path,filters=[],cap=null)=>({path,filters,cap,collection:n=>ref(path+'/'+n),doc:n=>ref(path+'/'+n),where:(k,op,v)=>{assert.equal(op,'==');return ref(path,[...filters,[k,v]],cap);},limit:n=>ref(path,filters,n)});
- const tx={get:async r=>r.cap===null?({data:()=>m.get(r.path)}):({docs:[...m.entries()].filter(([k,v])=>k.startsWith(r.path+'/')&&!k.slice(r.path.length+1).includes('/')&&r.filters.every(([field,value])=>v[field]===value)).slice(0,r.cap).map(([k,v])=>({id:k.split('/').pop(),data:()=>v}))}),set:(r,d,opt)=>{writes.push(r.path);m.set(r.path,opt?.merge?{...m.get(r.path),...d}:d);},delete:r=>{writes.push(r.path);m.delete(r.path);}};
+ const ref=(path,filters=[],cap=null)=>({path,filters,cap,collection:n=>ref(path+'/'+n),doc:n=>ref(path+'/'+n),where:(k,op,v)=>{assert.ok(['==','>=','<='].includes(op));return ref(path,[...filters,[k,op,v]],cap);},limit:n=>ref(path,filters,n)});
+ const tx={get:async r=>r.cap===null?({data:()=>m.get(r.path)}):({docs:[...m.entries()].filter(([k,v])=>k.startsWith(r.path+'/')&&!k.slice(r.path.length+1).includes('/')&&r.filters.every(([field,op,value])=>op==='=='?v[field]===value:op==='>='?v[field]>=value:v[field]<=value)).slice(0,r.cap).map(([k,v])=>({id:k.split('/').pop(),data:()=>v}))}),set:(r,d,opt)=>{writes.push(r.path);m.set(r.path,opt?.merge?{...m.get(r.path),...d}:d);},delete:r=>{writes.push(r.path);m.delete(r.path);}};
  const scope={uid:'owner-a',schoolId:'a',runTransaction:async fn=>fn(tx,ref('schools/a'))};
  const seed=(p,d)=>m.set(root+p,d),get=p=>m.get(root+p);
  for(const c of ['one','two'])seed('classes/'+c,{name:c,active:true});
@@ -81,4 +81,41 @@ test('teacher saves expected marks only and reassignment revokes old queued writ
  await assert.rejects(save({s2:'absent'},{s2:'unmarked'}),{status:403});
  await assert.rejects(attendanceAction(teacher,{action:'attendanceAssignClass',classId:'one',staffId:'t1'},true),{status:400});
  assert.equal(f.writes.length,count);
+});
+
+test('daily report counts update atomically for new marks, correction, clear and retry',async()=>{
+ const f=fixture();
+ await f.save({s1:'present',s2:'late'},{s1:'unmarked',s2:'unmarked'});
+ assert.deepEqual(f.get(f.day).reportCounts,{present:1,absent:0,late:1,leave:0,unmarked:0});
+ await f.save({s1:'absent',s2:'unmarked'},{s1:'present',s2:'late'});
+ assert.deepEqual(f.get(f.day).reportCounts,{present:0,absent:1,late:0,leave:0,unmarked:1});
+ assert.equal(f.get(f.day).reportRevision,2);
+ await f.save({s2:'unmarked'},{s2:'late'});
+ assert.equal(f.get(f.day).reportRevision,2);
+});
+test('teacher reports restrict class and period, count historical marks, and keep unmarked separate',async()=>{
+ const f=fixture();
+ await attendanceAction(f.scope,{action:'attendanceAssignClass',staffId:'t1',classId:'one'});
+ await f.save({s1:'present',s2:'late'},{s1:'unmarked',s2:'unmarked'});
+ f.seed('attendance_days/one_20251231',{classId:'one',date:'2025-12-31'});
+ f.seed('attendance_days/one_20251231/marks/s1',{studentId:'s1',classId:'one',date:'2025-12-31',status:'absent'});
+ f.seed('attendance_days/two_20260101',{classId:'two',date:f.date});
+ f.m.set('schools/b/attendance_days/one_20260101',{classId:'one',date:f.date});
+ const report=(period,extra={})=>attendanceAction(f.teacher(),{action:'attendanceTeacherReport',classId:'one',referenceDate:f.date,period,year:2026,month:1,...extra},true);
+ const monthly=await report('month');
+ assert.deepEqual(monthly.rows,[{date:f.date,total:2,present:1,absent:0,late:1,leave:0}]);
+ const all=await report('all');assert.equal(all.rows.length,2);assert.equal(all.rows[0].absent,1);
+ f.seed('students/s2',{classId:'two',active:true,status:'admitted'});
+ const recent=await report('recent');
+ assert.equal(recent.rows.length,7);
+ assert.deepEqual(recent.rows[6],{date:f.date,total:1,present:1,absent:0,late:0,leave:0});
+ await assert.rejects(report('year',{classId:'two'}),{status:403});
+ await assert.rejects(report('month',{month:13}),{status:400});
+});
+test('legacy day totals are rebuilt from marks on first change',async()=>{
+ const f=fixture();
+ f.seed(f.day,{classId:'one',date:f.date,revision:1});
+ f.seed(f.day+'/marks/s1',{studentId:'s1',classId:'one',date:f.date,status:'late'});
+ await f.save({s2:'present'},{s2:'unmarked'});
+ assert.deepEqual(f.get(f.day).reportCounts,{present:1,absent:0,late:1,leave:0,unmarked:0});
 });
