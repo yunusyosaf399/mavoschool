@@ -97,7 +97,7 @@ class _EmployeeDocumentsPageState extends State<EmployeeDocumentsPage>{
     return member==null?page:_TeacherDocumentSession(member:member,child:page);
   }
   Widget _buildPage(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('My employment documents')),
-    body:FutureBuilder<SchoolUserAccount>(future:_account,builder:(context,snapshot){
+    body:FutureBuilder<({String name,String staffNo})>(future:_account,builder:(context,snapshot){
       if(snapshot.connectionState==ConnectionState.waiting)return const Center(child:CircularProgressIndicator());
       if(snapshot.hasError)return Center(child:Padding(padding:const EdgeInsets.all(20),child:Column(mainAxisSize:MainAxisSize.min,children:[
         Text(schoolErrorMessage(snapshot.error!)),TextButton(onPressed:()=>setState(()=>_account=_load()),child:const Text('Retry')),
