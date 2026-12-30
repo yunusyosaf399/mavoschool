@@ -33,6 +33,7 @@ import 'tenant_parent_results_page.dart';
 import '../data/tenant_exam_member.dart';
 import 'grade_policy_page.dart';
 import '../data/tenant_teacher_classwork.dart';
+import '../data/tenant_teacher_profile.dart';
 import '../data/staff_repository.dart';
 import '../data/school_user_service.dart';
 import '../data/analytics_period.dart';
@@ -138,6 +139,7 @@ class _TeacherSchoolGateState extends State<_TeacherSchoolGate>{
         }
         final permissions=accountPermissions(p['permissions']);
         final available=<String>{
+          if(TenantTeacherProfile.enabled)'profile',
           if(SchoolTenantScope.attendanceEnabled&&TenantTeacherAttendance.enabled)'attendance',
           if(SchoolTenantScope.staffAttendanceEnabled&&SchoolTenantScope.teacherLeaveEnabled)'leave',
           if(SchoolTenantScope.examsEnabled&&SchoolTenantScope.examMemberEnabled)...['exams','tests',if(SchoolTenantScope.dmcEnabled)'policy'],
@@ -167,6 +169,7 @@ class _TenantTeacherDashboardState extends State<_TenantTeacherDashboard>{
   late final _exam=TenantExamMember(schoolId:widget.schoolId,accountUid:widget.user.uid,role:'teacher');
   late final _work=TenantTeacherClasswork(schoolId:widget.schoolId,accountUid:widget.user.uid);
   late final _finance=TenantFinanceMember(schoolId:widget.schoolId,accountUid:widget.user.uid,role:'teacher');
+  late final _profile=TenantTeacherProfile(schoolId:widget.schoolId,accountUid:widget.user.uid,staffId:widget.staffId);
   late final _attendance=TenantTeacherAttendance(schoolId:widget.schoolId,accountUid:widget.user.uid);
   bool _has(String id)=>widget.modules.contains(id);
   Future<List<TeacherAssignment>> _loadAssignments()async{
@@ -196,6 +199,7 @@ class _TenantTeacherDashboardState extends State<_TenantTeacherDashboard>{
       'policy'=>TeacherGradePolicyPage(staffId:widget.staffId,member:_exam),
       'assignment'||'homework'||'activity'=>TeacherClassworkPage(staffId:widget.staffId,kind:id,member:_work),
       'salary'=>TeacherPersonalPage(section:'salary',financeMember:_finance),
+      'profile'=>TeacherPersonalPage(section:'profile',profileMember:_profile),
       _=>const Center(child:Text('Module unavailable')),
     };
   }
