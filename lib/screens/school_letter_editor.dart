@@ -18,11 +18,14 @@ import 'authorization_settings_page.dart';
 /// Shared editor. Drafts are local and do not issue or approve personnel decisions.
 class SchoolLetterEditor extends StatefulWidget {
   const SchoolLetterEditor({super.key,required this.title,required this.urduTitle,
-    this.fields=const {},this.experience=false,this.contract=false,this.employeeSigned=false,this.finance});
+    this.fields=const {},this.experience=false,this.contract=false,this.employeeSigned=false,this.finance,this.branding,this.registeredLogo,this.beforeGenerate}):assert(branding==null||(employeeSigned&&!experience&&!contract&&finance==null)),assert(registeredLogo==null||branding!=null);
   final String title,urduTitle;
   final Map<String,String> fields;
   final bool experience,contract,employeeSigned;
   final FinancePrintData? finance;
+  final RegisteredPrintIdentity? branding;
+  final Uint8List? registeredLogo;
+  final Future<void> Function()? beforeGenerate;
   @override State<SchoolLetterEditor> createState()=>_SchoolLetterEditorState();
 }
 const _urduFields=<String,String>{'Employee name':'ملازم کا نام','Designation':'عہدہ','Employee number':'ملازم نمبر','Email':'ای میل','Phone':'فون','Address':'پتہ','Joining date':'تاریخ تقرری','Employment type':'ملازمت کی نوعیت','Salary / pay frequency':'تنخواہ اور ادائیگی','Working hours':'اوقات کار','Reporting officer':'نگران افسر','Service start':'ملازمت کی ابتدا','Service end / through':'ملازمت کی آخری تاریخ','Last working day':'آخری یوم کار','Reference':'حوالہ','Student name':'طالب علم کا نام','Registration number':'رجسٹریشن نمبر','Class':'جماعت','Guardian':'سرپرست','Father name':'والد کا نام'};
@@ -46,7 +49,7 @@ String letterRoman(int n){
   for(var i=0;i<values.length;i++){while(n>=values[i]){out.write(symbols[i]);n-=values[i];}}
   return out.toString();
 }
-typedef _Draft=({String title,Map<String,String> fields,String body,bool rtl,String family,double size,TextAlign alignment,bool contract,bool employeeSigned,FinancePrintData? finance,bool experience,String reference,AppliedAuthorization authorization});
+typedef _Draft=({String title,Map<String,String> fields,String body,bool rtl,String family,double size,TextAlign alignment,bool contract,bool employeeSigned,FinancePrintData? finance,bool experience,String reference,AppliedAuthorization authorization,RegisteredPrintIdentity? branding,Uint8List? registeredLogo});
 class _LetterPdf {
   static const _navy=PdfColor.fromInt(0xff183853);
   static Future<void>? _fonts;
@@ -109,9 +112,16 @@ class _LetterPdf {
       return BilingualAdmissionPdf.buildEmploymentContract(values:d.fields,extraTerms:extra);
     }
     final a=await SchoolPrintAssets.standard();
-    final crest=await rootBundle.load('assets/certificates/logo_2.png');
-    final logo=pw.MemoryImage(crest.buffer.asUint8List(crest.offsetInBytes,crest.lengthInBytes));
-    final doc=pw.Document(title:d.title,author:SchoolPrintIdentity.name,
+    pw.MemoryImage? logo;
+    if(d.branding==null){
+      final crest=await rootBundle.load('assets/certificates/logo_2.png');
+      logo=pw.MemoryImage(crest.buffer.asUint8List(crest.offsetInBytes,crest.lengthInBytes));
+    }else if(d.registeredLogo!=null){
+      logo=pw.MemoryImage(d.registeredLogo!);
+    }
+    final name=d.branding?.name??SchoolPrintIdentity.name,address=d.branding?.address??SchoolPrintIdentity.address,
+      phones=d.branding?.phones??SchoolPrintIdentity.phones,email=d.branding?.email??SchoolPrintIdentity.email;
+    final doc=pw.Document(title:d.title,author:name,
       theme:pw.ThemeData.withFont(base:pw.Font.ttf(a.regular),bold:pw.Font.ttf(a.bold),fontFallback:[pw.Font.ttf(a.arabic)]));
     final finance=d.finance;
     final body=<pw.Widget>[
@@ -168,20 +178,20 @@ class _LetterPdf {
     doc.addPage(pw.MultiPage(pageFormat:PdfPageFormat.a4,margin:const pw.EdgeInsets.fromLTRB(48,38,48,38),maxPages:100,
       header:(_)=>pw.Column(children:[
         pw.Row(children:[
-          if(!d.experience)...[pw.Image(logo,width:65,height:65,fit:pw.BoxFit.contain),pw.SizedBox(width:13)],
+          if(!d.experience&&logo!=null)...[pw.Image(logo,width:65,height:65,fit:pw.BoxFit.contain),pw.SizedBox(width:13)],
           if(d.experience)pw.Expanded(child:pw.Column(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[pw.Text('OFFICIAL CORRESPONDENCE',style:pw.TextStyle(fontSize:10,fontWeight:pw.FontWeight.bold,color:_navy)),pw.Text('Human Resources | Confidential',style:const pw.TextStyle(fontSize:9))])),
           pw.Expanded(child:pw.Column(crossAxisAlignment:d.experience?pw.CrossAxisAlignment.end:pw.CrossAxisAlignment.start,children:[
-            pw.Text(SchoolPrintIdentity.name,textAlign:d.experience?pw.TextAlign.right:pw.TextAlign.left,style:pw.TextStyle(fontSize:d.experience?15:19,fontWeight:pw.FontWeight.bold,color:_navy)),
-            pw.Text(SchoolPrintIdentity.address,style:const pw.TextStyle(fontSize:10)),
-            pw.Text(SchoolPrintIdentity.phones,style:const pw.TextStyle(fontSize:9)),
-            if(!d.experience)pw.Text(SchoolPrintIdentity.email,style:const pw.TextStyle(fontSize:9)),
+            pw.Text(name,textAlign:d.experience?pw.TextAlign.right:pw.TextAlign.left,style:pw.TextStyle(fontSize:d.experience?15:19,fontWeight:pw.FontWeight.bold,color:_navy)),
+            pw.Text(address,style:const pw.TextStyle(fontSize:10)),
+            pw.Text(phones,style:const pw.TextStyle(fontSize:9)),
+            if(!d.experience)pw.Text(email,style:const pw.TextStyle(fontSize:9)),
           ])),
-          if(d.experience)...[pw.SizedBox(width:10),pw.Image(logo,width:65,height:65,fit:pw.BoxFit.contain)],
+          if(d.experience&&logo!=null)...[pw.SizedBox(width:10),pw.Image(logo,width:65,height:65,fit:pw.BoxFit.contain)],
         ]),
         pw.SizedBox(height:8),pw.Divider(color:_navy),pw.SizedBox(height:10),
       ]),
       footer:(c)=>pw.Column(children:[pw.Divider(color:PdfColors.grey400),
-        if(d.experience)pw.Row(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[for(final item in [SchoolPrintIdentity.name,SchoolPrintIdentity.address,SchoolPrintIdentity.phones+'\n'+SchoolPrintIdentity.email])pw.Expanded(child:pw.Padding(padding:const pw.EdgeInsets.only(right:7),child:pw.Text(item,style:const pw.TextStyle(fontSize:8))))]),pw.Align(alignment:pw.Alignment.centerRight,
+        if(d.experience)pw.Row(crossAxisAlignment:pw.CrossAxisAlignment.start,children:[for(final item in [name,address,phones+'\n'+email])pw.Expanded(child:pw.Padding(padding:const pw.EdgeInsets.only(right:7),child:pw.Text(item,style:const pw.TextStyle(fontSize:8))))]),pw.Align(alignment:pw.Alignment.centerRight,
         child:pw.Text('Page '+c.pageNumber.toString()+' / '+c.pagesCount.toString(),style:const pw.TextStyle(fontSize:8)))]),
       build:(_)=>body));
     return doc.save();
@@ -211,7 +221,7 @@ class _SchoolLetterEditorState extends State<SchoolLetterEditor>{
   }
   _Draft _snapshot()=>(title:_rtl?widget.urduTitle:widget.title,
     fields:{if(!widget.contract)(_rtl?'تاریخ':'Date'):_date.text,for(final e in _fields.entries)(widget.contract?e.key:(_rtl?(_urduFields[e.key]??e.key):e.key)):e.value.text},body:_body.text,
-    rtl:_rtl,family:_family,size:_size,alignment:_alignment,contract:widget.contract,employeeSigned:widget.employeeSigned,finance:widget.finance,experience:widget.experience,reference:_issuedReference??'Assigned on issue',authorization:_authorization);
+    rtl:_rtl,family:_family,size:_size,alignment:_alignment,contract:widget.contract,employeeSigned:widget.employeeSigned,finance:widget.finance,experience:widget.experience,reference:_issuedReference??'Assigned on issue',authorization:_authorization,branding:widget.branding,registeredLogo:widget.registeredLogo);
   void _changed({bool resetPage=true}){
     _revision++;_dirty=true;if(resetPage)_page=1;
     _timer?.cancel();_timer=Timer(const Duration(milliseconds:500),()=>unawaited(_preview()));
@@ -311,6 +321,8 @@ class _SchoolLetterEditorState extends State<SchoolLetterEditor>{
         if(FirebaseAuth.instance.currentUser?.uid!=uid||!mounted)throw StateError('Account changed or editor closed.');
         _issuedReference='EXP-'+n.toString().padLeft(4,'0');
       }
+      await widget.beforeGenerate?.call();
+      if(!mounted)return;
       final bytes=await _LetterPdf.build(_snapshot());
       if(!_authorization.isEmpty&&!AuthorizationStorage.canApply)throw StateError('Owner authorization is no longer available.');
       if(mounted)Navigator.pop(context,bytes);
@@ -325,6 +337,7 @@ class _SchoolLetterEditorState extends State<SchoolLetterEditor>{
     if(!widget.contract)TextField(controller:_date,onChanged:(_)=>_changed(),decoration:const InputDecoration(labelText:'Issue date')),
     if(widget.contract)const Text('The approved English / Urdu policy is included automatically on separate pages. Language selection controls the additional agreed conditions only.'),
     for(final e in _fields.entries)Padding(padding:const EdgeInsets.only(top:6),child:TextField(controller:e.value,
+      readOnly:widget.branding!=null&&const ['Employee name','Employee number','Designation'].contains(e.key),
       textDirection:_rtl?TextDirection.rtl:TextDirection.ltr,onChanged:(_)=>_changed(),decoration:InputDecoration(labelText:_rtl?(_urduFields[e.key]??contractIdentityFields[e.key]??contractPayFields[e.key]??contractExtraFields[e.key]??e.key):e.key,isDense:true))),
     if(widget.finance!=null)const Padding(padding:EdgeInsets.symmetric(vertical:8),child:Text('Write an optional covering message. Recorded amounts, statement rows and accounting notes are included automatically and cannot be changed here.')),
     if(widget.experience)...[

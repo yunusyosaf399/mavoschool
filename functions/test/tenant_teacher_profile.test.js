@@ -3,6 +3,8 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {authorizeTeacherProfile}=require('../tenant_authorization');
 const {teacherProfileAction}=require('../tenant_teacher_profile');
+const {teacherDocumentsAction}=require('../tenant_teacher_documents');
+const {registryId}=require('../tenant_files');
 function fixture(){
  const uid='teacher-a',staffId='EMP-2026-0001',email='teacher@example.test';
  const root='schools/a',profile=root+'/users/'+uid,staff=root+'/staff/'+staffId,contract=root+'/staff_contracts/'+staffId;
@@ -53,4 +55,58 @@ test('missing contracts return empty details; mismatched contract identity fails
  assert.deepEqual((await teacherProfileAction(scope,{action:'teacherProfileRead'})).contract,{});
  f.data.set(f.contract,{staffId:'EMP-2026-0002',details:'Other employee'});
  await assert.rejects(teacherProfileAction(scope,{action:'teacherProfileRead'}),{status:409});
+});
+
+const v='00000000-0000-4000-8000-000000000001';
+function documentsFixture(){
+ const f=fixture();
+ f.data.set(f.root,{status:'active',name:'School A',phone:'123',ownerUid:'private'});
+ const path=f.root+'/staff-contracts/'+f.staffId+'/'+v,logo=f.root+'/branding/logo/'+v;
+ for(const [kind,assetId,p,contentType,bytes] of [['contract',f.staffId,path,'application/pdf',200],['logo','school',logo,'image/png',100]]){
+  const record={kind,assetId,path:p,contentType,bytes};
+  f.data.set(f.root+'/private_assets/'+kind+'_'+assetId,record);
+  f.data.set(f.root+'/file_registry/'+registryId(p),record);
+ }
+ return {f,path,logo};
+}
+test('teacher employment metadata is self-only and exposes public branding and versions, not paths',async()=>{
+ const {f}=documentsFixture(),scope=await f.authorize();
+ const r=await teacherDocumentsAction(scope,{});
+ assert.deepEqual(r,{staffId:f.staffId,name:'Example Teacher',designation:'Teacher',branding:{name:'School A',phone:'123'},contractVersion:v,logoVersion:v});
+ assert(!JSON.stringify(r).includes('private'));
+ await assert.rejects(teacherDocumentsAction(scope,{staffId:'EMP-2026-0002'}),{status:400});
+});
+test('contract and logo require the current pointer and verified permission, with no arbitrary path',async()=>{
+ const {f,path,logo}=documentsFixture(),scope=await f.authorize();
+ assert.equal((await teacherDocumentsAction(scope,{version:v},'contract')).path,path);
+ assert.equal((await teacherDocumentsAction(scope,{version:v},'logo')).path,logo);
+ await assert.rejects(teacherDocumentsAction(scope,{version:v,path:'schools/b/secret'},'contract'),{status:400});
+ await assert.rejects(teacherDocumentsAction(scope,{version:'00000000-0000-4000-8000-000000000002'},'contract'),{status:404});
+ f.data.get(f.profile).permissions.teacher_profile=false;
+ await assert.rejects(teacherDocumentsAction(scope,{version:v},'contract'),{status:403});
+});
+test('unregistered, foreign and missing assets cannot be downloaded',async()=>{
+ const {f,path}=documentsFixture(),scope=await f.authorize(),pointer=f.root+'/private_assets/contract_'+f.staffId;
+ f.data.delete(f.root+'/file_registry/'+registryId(path));
+ await assert.rejects(teacherDocumentsAction(scope,{version:v},'contract'),{status:409});
+ f.data.set(pointer,{...f.data.get(pointer),path:path.replace('schools/a/','schools/b/')});
+ await assert.rejects(teacherDocumentsAction(scope,{version:v},'contract'),{status:409});
+ f.data.delete(pointer);
+ assert.equal((await teacherDocumentsAction(scope,{})).contractVersion,'');
+ await assert.rejects(teacherDocumentsAction(scope,{version:v},'contract'),{status:404});
+});
+test('teacher contract worker checks authorization before R2 and ignores injected targets',async t=>{
+ const worker=(await import('../../cloudflare-tenant-files/worker.mjs')).default;
+ const assetId='EMP-2026-0001',path='schools/a/staff-contracts/'+assetId+'/'+v;
+ let allowed=false,foreign=false,reads=0;
+ t.mock.method(globalThis,'fetch',async(url,init)=>{
+  assert.match(url,/tenantFileAuthorization$/);
+  assert.deepEqual(JSON.parse(init.body),{action:'teacherOwnContract',schoolId:'a',version:v});
+  return allowed?Response.json({assetId,path:foreign?path.replace('schools/a/','schools/b/'):path,version:v,bytes:200,contentType:'application/pdf'}):Response.json({error:'Denied'},{status:403});
+ });
+ const env={FILES:{get:async p=>{assert.equal(p,path);reads++;return {size:200,body:new Uint8Array(200)};}}};
+ const request=()=>new Request('https://example.test/v1/teacher-documents/contract?schoolId=a&version='+v+'&staffId=EMP-2026-9999',{headers:{Authorization:'Bearer token'}});
+ assert.equal((await worker.fetch(request(),env)).status,403);assert.equal(reads,0);
+ allowed=true;foreign=true;assert.equal((await worker.fetch(request(),env)).status,409);assert.equal(reads,0);
+ foreign=false;const result=await worker.fetch(request(),env);assert.equal(result.status,200);assert.equal(result.headers.get('Cache-Control'),'private, no-store');assert.equal(reads,1);
 });

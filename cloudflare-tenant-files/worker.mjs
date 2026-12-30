@@ -22,6 +22,19 @@ export default {async fetch(request,env){
   const url=new URL(request.url),schoolId=url.searchParams.get('schoolId'),token=request.headers.get('Authorization');
   if(!token||!/^Bearer [^\s]+$/.test(token))return json({error:'Sign in required'},401);
   if(!schoolId||!/^[A-Za-z0-9_-]{1,128}$/.test(schoolId))return json({error:'Invalid school'},400);
+  if(['/v1/teacher-documents/contract','/v1/teacher-documents/logo'].includes(url.pathname)&&request.method==='GET'){
+   const contract=url.pathname.endsWith('/contract'),version=url.searchParams.get('version');
+   if(!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(version??''))return json({error:'Invalid document version'},400);
+   const record=await authorize(env,token,{action:contract?'teacherOwnContract':'teacherLetterLogo',schoolId,version});
+   const type=contract?'application/pdf':'image/png',max=contract?5242880:1048576,min=contract?5:33;
+   if(contract?!/^EMP-\d{4}-\d{4}$/.test(record.assetId??''):record.assetId!=='school')return json({error:'Employment asset unavailable'},409);
+   const path='schools/'+schoolId+'/'+(contract?'staff-contracts/'+record.assetId+'/':'branding/logo/')+version;
+   if(record.path!==path||record.version!==version||record.contentType!==type||!Number.isInteger(record.bytes)||record.bytes<min||record.bytes>max)return json({error:'Employment asset unavailable'},409);
+   const object=await env.FILES.get(path);
+   if(!object)return json({error:'File not found'},404);
+   if(object.size!==record.bytes)return json({error:'File changed. Refresh.'},409);
+   return new Response(object.body,{headers:{'Content-Type':type,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});
+  }
   if(url.pathname==='/v1/branding/concession-logo'&&request.method==='GET'){
    const studentId=url.searchParams.get('studentId'),noticeId=url.searchParams.get('noticeId'),logoVersion=url.searchParams.get('version');
    if(!/^ST-\d{4}-\d{4}$/.test(studentId??'')||!/^[A-Za-z0-9_-]{1,250}$/.test(noticeId??'')||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(logoVersion??''))return json({error:'Invalid concession logo request'},400);

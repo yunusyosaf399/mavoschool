@@ -109,6 +109,7 @@ exports.deliverAcademicNotices=onSchedule({schedule:'30 6 * * *',timeZone:'Asia/
 
 const {authorizeSchoolOwner,authorizeTeacherLeave,authorizeClassworkMember,authorizeFinanceMember,authorizeTeacherProfile,authorizeTeacherAnalytics,TenantAccessError}=require('./tenant_authorization');
 const {teacherProfileAction}=require('./tenant_teacher_profile');
+const {teacherDocumentsAction}=require('./tenant_teacher_documents');
 const {teacherAnalyticsAction}=require('./tenant_teacher_analytics');
 const {tenantStaffAttendance}=require('./tenant_staff_attendance');
 const {directoryAction}=require('./tenant_directory');
@@ -143,6 +144,12 @@ exports.tenantDirectory=onRequest({region:'asia-south1',timeoutSeconds:60,maxIns
    if(process.env.TENANT_TEACHER_ANALYTICS_ENABLED!=='true'||process.env.TENANT_EXAMS_ENABLED!=='true'||process.env.TENANT_EXAM_MEMBER_ENABLED!=='true')throw new TenantAccessError('Teacher analytics is not enabled yet',403);
    const member=await authorizeTeacherAnalytics({auth:getAuth(),db:getFirestore(),token:match[1],schoolId:body.schoolId});
    return res.json(await teacherAnalyticsAction(member,body));
+  }
+  if(body.action==='teacherDocumentsMember'){
+   if(process.env.TENANT_TEACHER_DOCUMENTS_ENABLED!=='true'||process.env.TENANT_TEACHER_PROFILE_ENABLED!=='true')throw new TenantAccessError('Teacher documents are not enabled yet',403);
+   if(body.memberAction!=='teacherDocumentsRead')throw new TenantAccessError('Invalid teacher document action',403);
+   const member=await authorizeTeacherProfile({auth:getAuth(),db:getFirestore(),token:match[1],schoolId:body.schoolId});
+   return res.json(await teacherDocumentsAction(member,body));
   }
   if(body.action==='teacherProfileMember'){
    if(process.env.TENANT_TEACHER_PROFILE_ENABLED!=='true')throw new TenantAccessError('Teacher profile access is not enabled yet',403);
@@ -201,6 +208,11 @@ exports.tenantFileAuthorization=onRequest({region:'asia-south1',timeoutSeconds:3
  const body=req.body;
  if(!body||typeof body!=='object'||Array.isArray(body))return res.status(400).json({error:'Invalid request'});
  try{
+  if(['teacherOwnContract','teacherLetterLogo'].includes(body.action)){
+   if(process.env.TENANT_TEACHER_DOCUMENTS_ENABLED!=='true'||process.env.TENANT_TEACHER_PROFILE_ENABLED!=='true')throw new TenantAccessError('Teacher documents are not enabled yet',403);
+   const member=await authorizeTeacherProfile({auth:getAuth(),db:getFirestore(),token:match[1],schoolId:body.schoolId});
+   return res.json(await teacherDocumentsAction(member,body,body.action==='teacherOwnContract'?'contract':'logo'));
+  }
   if(body.action==='financeConcessionLogo'){
    if(process.env.TENANT_FINANCE_ENABLED!=='true'||process.env.TENANT_FINANCE_MEMBER_ENABLED!=='true'||process.env.TENANT_FEE_ADJUSTMENTS_ENABLED!=='true')throw new TenantAccessError('Member concession documents are not enabled yet',403);
    const member=await authorizeFinanceMember({auth:getAuth(),db:getFirestore(),token:match[1],schoolId:body.schoolId,role:'parent'});
