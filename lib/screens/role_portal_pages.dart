@@ -3,6 +3,7 @@ import 'tenant_finance_session.dart';
 import '../data/school_tenant_scope.dart';
 import '../data/tenant_finance_member.dart';
 import '../data/tenant_teacher_profile.dart';
+import '../data/tenant_teacher_analytics.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'global_search_page.dart';
 import '../data/analytics_period.dart';
@@ -724,8 +725,9 @@ class _TenantParentFeeDetails extends StatelessWidget{
   ));
 }
 class TeacherPersonalPage extends StatefulWidget{
-  const TeacherPersonalPage({super.key,required this.section,this.financeMember,this.profileMember});
+  const TeacherPersonalPage({super.key,required this.section,this.financeMember,this.profileMember,this.analyticsMember});
   final TenantTeacherProfile? profileMember;
+  final TenantTeacherAnalytics? analyticsMember;
   final String section;
   final TenantFinanceMember? financeMember;
   @override State<TeacherPersonalPage> createState()=>_TeacherPersonalPageState();
@@ -734,6 +736,11 @@ class _TeacherPersonalPageState extends State<TeacherPersonalPage>{
   late final _profileAuth=FirebaseAuth.instance.authStateChanges();
   String get section=>widget.section;
   Future<Map<String,dynamic>> _loadTeacherSection({bool force=false}){
+    final analytics=widget.analyticsMember;
+    if(analytics!=null){
+      if(section!='analytics'||widget.profileMember!=null||widget.financeMember!=null)throw StateError('Invalid teacher analytics section.');
+      return analytics.load(_period);
+    }
     final profile=widget.profileMember;
     if(profile!=null){
       if(section!='profile'||widget.financeMember!=null)throw StateError('Invalid teacher profile section.');
@@ -753,6 +760,12 @@ class _TeacherPersonalPageState extends State<TeacherPersonalPage>{
   late AnalyticsPeriod _period=AnalyticsPeriod.current(scope:section=='salary'?AnalyticsScope.month:AnalyticsScope.all);
   @override
   Widget build(BuildContext context){
+    final analytics=widget.analyticsMember;
+    if(analytics!=null)return StreamBuilder<User?>(stream:_profileAuth,builder:(context,snapshot){
+      if(snapshot.connectionState==ConnectionState.waiting)return const Scaffold(body:Center(child:CircularProgressIndicator()));
+      if(snapshot.hasError||snapshot.data?.uid!=analytics.accountUid||!analytics.isCurrent)return const Scaffold(body:Center(child:Text('School account changed.')));
+      return _buildPage(context);
+    });
     final profile=widget.profileMember;
     if(profile!=null)return StreamBuilder<User?>(stream:_profileAuth,builder:(context,snapshot){
       if(snapshot.connectionState==ConnectionState.waiting)return const Scaffold(body:Center(child:CircularProgressIndicator()));

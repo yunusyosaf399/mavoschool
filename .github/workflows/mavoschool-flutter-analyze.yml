@@ -35,3 +35,5 @@ jobs:
         run: flutter test test/teacher_dashboard_test.dart
       - name: Verify tenant teacher profile and contract projection
         run: flutter test test/tenant_teacher_profile_test.dart
+      - name: Verify tenant teacher analytics period requests
+        run: flutter test test/tenant_teacher_analytics_test.dart
