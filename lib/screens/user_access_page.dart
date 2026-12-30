@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import '../data/school_user_service.dart';
 import '../data/school_tenant_scope.dart';
@@ -72,6 +73,31 @@ class _UserAccessPageState extends State<UserAccessPage> {
   }
   Future<void> _contract() async {
     await _run(()async{
+      final tenant=widget.tenant;
+      if(tenant!=null){
+        void checkSession(){
+          if(FirebaseAuth.instance.currentUser?.uid!=tenant.uid)throw StateError('School account changed.');
+        }
+        checkSession();
+        final client=SchoolAdminClient(),target={'userId':_account.uid,'staffId':_account.staffId};
+        final record=await client.request('directoryReadStaffContract',target,tenant.schoolId);
+        checkSession();
+        if(!mounted)return;
+        final revision=record['revision'],raw=record['contract'];
+        if(record['staffId']!=_account.staffId||!record.containsKey('revision')||
+            revision!=null&&(revision is! String||!RegExp(r'^[a-f0-9]{64}$').hasMatch(revision))||raw is! Map){
+          throw StateError('Invalid employment contract response. Refresh and retry.');
+        }
+        final data=Map<String,dynamic>.from(raw);
+        final result=await showDialog<Map<String,String>>(useRootNavigator:false,context:context,builder:(_)=>_ContractEditor(data:data));
+        if(result==null||!mounted)return;
+        checkSession();
+        final saved=await client.request('directorySaveStaffContract',{...target,'expectedRevision':revision,'fields':result},tenant.schoolId);
+        checkSession();
+        if(saved['staffId']!=_account.staffId||saved['revision'] is! String)throw StateError('Contract save could not be confirmed. Reopen the editor.');
+        if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Employment contract saved.')));
+        return;
+      }
       final ref=FirebaseFirestore.instance.collection('staff_contracts').doc(_account.staffId);
       final data=(await ref.get(const GetOptions(source:Source.server))).data()??{};
       if(!mounted)return;
@@ -114,7 +140,7 @@ class _UserAccessPageState extends State<UserAccessPage> {
             if(widget.tenant==null&&_account.role!='parent'&&_account.role!='teacher'&&_account.role!='owner'&&_account.active&&_account.staffId.isEmpty)
               OutlinedButton.icon(onPressed:_busy?null:_linkStaff,icon:const Icon(Icons.link),label:const Text('Link staff profile for leave')),
             if(_account.staffId.isNotEmpty)Text('Linked staff: ${_account.staffNo.isEmpty?_account.staffId:_account.staffNo}'),
-            if(widget.tenant==null&&_account.role=='teacher' && _account.staffId.isNotEmpty)
+            if(_account.role=='teacher' && _account.staffId.isNotEmpty)
               OutlinedButton.icon(onPressed:_busy?null:_contract,icon:const Icon(Icons.description_outlined),label:const Text('Edit employment contract')),
             FilledButton(onPressed:_busy?null:()=>_run(()=>_service.saveAccess(_account,_permissions,_children.toList())),
               child:const Text('Save permissions & links')),
