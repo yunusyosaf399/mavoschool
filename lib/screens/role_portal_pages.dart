@@ -2,6 +2,8 @@ import 'package:flutter/services.dart';
 import 'tenant_finance_session.dart';
 import '../data/school_tenant_scope.dart';
 import '../data/tenant_finance_member.dart';
+import '../data/tenant_teacher_profile.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'global_search_page.dart';
 import '../data/analytics_period.dart';
 import 'analytics_period_selector.dart';
@@ -722,14 +724,21 @@ class _TenantParentFeeDetails extends StatelessWidget{
   ));
 }
 class TeacherPersonalPage extends StatefulWidget{
-  const TeacherPersonalPage({super.key,required this.section,this.financeMember});
+  const TeacherPersonalPage({super.key,required this.section,this.financeMember,this.profileMember});
+  final TenantTeacherProfile? profileMember;
   final String section;
   final TenantFinanceMember? financeMember;
   @override State<TeacherPersonalPage> createState()=>_TeacherPersonalPageState();
 }
 class _TeacherPersonalPageState extends State<TeacherPersonalPage>{
+  late final _profileAuth=FirebaseAuth.instance.authStateChanges();
   String get section=>widget.section;
   Future<Map<String,dynamic>> _loadTeacherSection({bool force=false}){
+    final profile=widget.profileMember;
+    if(profile!=null){
+      if(section!='profile'||widget.financeMember!=null)throw StateError('Invalid teacher profile section.');
+      return profile.load();
+    }
     final member=widget.financeMember;
     if(member!=null){
       if(section!='salary')throw StateError('This school member path supports salary only.');
@@ -744,13 +753,19 @@ class _TeacherPersonalPageState extends State<TeacherPersonalPage>{
   late AnalyticsPeriod _period=AnalyticsPeriod.current(scope:section=='salary'?AnalyticsScope.month:AnalyticsScope.all);
   @override
   Widget build(BuildContext context){
+    final profile=widget.profileMember;
+    if(profile!=null)return StreamBuilder<User?>(stream:_profileAuth,builder:(context,snapshot){
+      if(snapshot.connectionState==ConnectionState.waiting)return const Scaffold(body:Center(child:CircularProgressIndicator()));
+      if(snapshot.hasError||snapshot.data?.uid!=profile.accountUid||!profile.isCurrent)return const Scaffold(body:Center(child:Text('School account changed.')));
+      return _buildPage(context);
+    });
     final page=_buildPage(context);
     final member=widget.financeMember;
     return member==null?page:TenantFinanceSession(member:member,child:page);
   }
   Widget _buildPage(BuildContext context)=>Scaffold(
     appBar:AppBar(title:Text(section=='profile'?'My profile & contract':section=='salary'?'My salary':'Performance analytics')),
-    body:Column(children:[if(section!='profile')Padding(padding:const EdgeInsets.symmetric(horizontal:12),child:AnalyticsPeriodSelector(value:_period,onChanged:(v)=>setState(()=>_period=v))),Expanded(child:_PortalLoad(key:widget.financeMember==null?ValueKey(_period):ValueKey(widget.financeMember!.accountUid+':'+widget.financeMember!.schoolId),load:()=>_loadTeacherSection(),refresh:()=>_loadTeacherSection(force:true),content:(context,data){
+    body:Column(children:[if(section!='profile')Padding(padding:const EdgeInsets.symmetric(horizontal:12),child:AnalyticsPeriodSelector(value:_period,onChanged:(v)=>setState(()=>_period=v))),Expanded(child:_PortalLoad(key:widget.profileMember!=null?ValueKey([widget.profileMember!.schoolId,widget.profileMember!.accountUid,widget.profileMember!.staffId].join(':')):widget.financeMember==null?ValueKey(_period):ValueKey(widget.financeMember!.accountUid+':'+widget.financeMember!.schoolId),load:()=>_loadTeacherSection(),refresh:()=>_loadTeacherSection(force:true),content:(context,data){
       if(section=='profile'){
         final p=portalMap(data['profile']),c=portalMap(data['contract']);
         final months=completedServiceMonths(p['joinDate']?.toString()??'');
