@@ -1,6 +1,7 @@
 'use strict';
 const {TenantAccessError}=require('./tenant_authorization');
 const {staffAction}=require('./tenant_staff');
+const {staffContractActions,staffContractAction}=require('./tenant_staff_contract');
 const {saveAdmission,version}=require('./tenant_admission');
 const {promoteStudent}=require('./tenant_promotion');
 const {yearClosingAction}=require('./tenant_year_closing');
@@ -30,6 +31,7 @@ const {checkoutActions,checkoutAction}=require('./tenant_inventory_checkout');
 const {inventoryReport}=require('./tenant_inventory_reports');
 const {inventoryRead,readActions}=require('./tenant_inventory_member');
 async function directoryAction(scope,body,stamp){
+ if(staffContractActions.includes(body.action))return staffContractAction(scope,body,stamp);
  if([...readActions,'inventoryListCosts','inventoryListPurchases'].includes(body.action)){
   if(process.env.TENANT_INVENTORY_ENABLED!=='true')throw new TenantAccessError('Tenant inventory is not enabled yet',403);
   return inventoryRead(scope,body);
