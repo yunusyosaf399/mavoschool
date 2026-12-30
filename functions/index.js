@@ -107,7 +107,8 @@ exports.deliverAcademicNotices=onSchedule({schedule:'30 6 * * *',timeZone:'Asia/
   logger.info('Academic notices completed',result);
 });
 
-const {authorizeSchoolOwner,authorizeTeacherLeave,authorizeClassworkMember,authorizeFinanceMember,authorizeTeacherProfile,authorizeTeacherAnalytics,TenantAccessError}=require('./tenant_authorization');
+const {authorizeSchoolOwner,authorizeTeacherLeave,authorizeClassworkMember,authorizeFinanceMember,authorizeTeacherProfile,authorizeTeacherAnalytics,authorizeTeacherTimetable,TenantAccessError}=require('./tenant_authorization');
+const {teacherTimetableAction}=require('./tenant_teacher_timetable');
 const {teacherProfileAction}=require('./tenant_teacher_profile');
 const {teacherDocumentsAction}=require('./tenant_teacher_documents');
 const {teacherAnalyticsAction}=require('./tenant_teacher_analytics');
@@ -139,6 +140,11 @@ exports.tenantDirectory=onRequest({region:'asia-south1',timeoutSeconds:60,maxIns
    const action=body.memberAction,role=body.memberRole;
    const member=await authorizeInventoryMember({auth:getAuth(),db:getFirestore(),token:match[1],schoolId:body.schoolId,role,action});
    return res.json(await inventoryMemberAction(member,{...body,action},()=>FieldValue.serverTimestamp()));
+  }
+  if(body.action==='teacherTimetableMember'){
+   if(process.env.TENANT_ACADEMIC_ENABLED!=='true'||process.env.TENANT_TIMETABLE_ENABLED!=='true'||process.env.TENANT_TEACHER_TIMETABLE_ENABLED!=='true')throw new TenantAccessError('Personal timetable is not enabled yet',403);
+   const member=await authorizeTeacherTimetable({auth:getAuth(),db:getFirestore(),token:match[1],schoolId:body.schoolId});
+   return res.json(await teacherTimetableAction(member,body));
   }
   if(body.action==='teacherAnalyticsMember'){
    if(process.env.TENANT_TEACHER_ANALYTICS_ENABLED!=='true'||process.env.TENANT_EXAMS_ENABLED!=='true'||process.env.TENANT_EXAM_MEMBER_ENABLED!=='true')throw new TenantAccessError('Teacher analytics is not enabled yet',403);
