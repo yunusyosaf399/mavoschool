@@ -107,7 +107,8 @@ exports.deliverAcademicNotices=onSchedule({schedule:'30 6 * * *',timeZone:'Asia/
   logger.info('Academic notices completed',result);
 });
 
-const {authorizeSchoolOwner,authorizeTeacherLeave,authorizeClassworkMember,authorizeFinanceMember,TenantAccessError}=require('./tenant_authorization');
+const {authorizeSchoolOwner,authorizeTeacherLeave,authorizeClassworkMember,authorizeFinanceMember,authorizeTeacherProfile,TenantAccessError}=require('./tenant_authorization');
+const {teacherProfileAction}=require('./tenant_teacher_profile');
 const {tenantStaffAttendance}=require('./tenant_staff_attendance');
 const {directoryAction}=require('./tenant_directory');
 const {accountAction}=require('./tenant_accounts');
@@ -136,6 +137,12 @@ exports.tenantDirectory=onRequest({region:'asia-south1',timeoutSeconds:60,maxIns
    const action=body.memberAction,role=body.memberRole;
    const member=await authorizeInventoryMember({auth:getAuth(),db:getFirestore(),token:match[1],schoolId:body.schoolId,role,action});
    return res.json(await inventoryMemberAction(member,{...body,action},()=>FieldValue.serverTimestamp()));
+  }
+  if(body.action==='teacherProfileMember'){
+   if(process.env.TENANT_TEACHER_PROFILE_ENABLED!=='true')throw new TenantAccessError('Teacher profile access is not enabled yet',403);
+   if(body.memberAction!=='teacherProfileRead')throw new TenantAccessError('Invalid teacher profile action',403);
+   const member=await authorizeTeacherProfile({auth:getAuth(),db:getFirestore(),token:match[1],schoolId:body.schoolId});
+   return res.json(await teacherProfileAction(member,{...body,action:body.memberAction}));
   }
   if(body.action==='financeMember'){
    if(process.env.TENANT_FINANCE_ENABLED!=='true'||process.env.TENANT_FINANCE_MEMBER_ENABLED!=='true')throw new TenantAccessError('Member finance access is not enabled yet',403);
