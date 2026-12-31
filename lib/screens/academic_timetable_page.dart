@@ -13,10 +13,13 @@ import '../data/academic_print_documents.dart';
 import 'school_print_wizard.dart';
 import 'timetable_grid_view.dart';
 import 'teacher_substitution_page.dart';
+import '../data/tenant_teacher_timetable.dart';
+import 'tenant_timetable_session.dart';
 
 const _days=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
 class AcademicTimetablePage extends StatefulWidget{
-  const AcademicTimetablePage({super.key,required this.yearId,required this.year,required this.role,this.staffId='',this.classId='',this.teacherName='',this.tenant});
+  const AcademicTimetablePage({super.key,required this.yearId,required this.year,required this.role,this.staffId='',this.classId='',this.teacherName='',this.tenant,this.member});
+  final TenantTeacherTimetable? member;
   final SchoolTenantScope? tenant;
   final String yearId,role,staffId,classId,teacherName;final SyllabusData year;
   @override State<AcademicTimetablePage> createState()=>_AcademicTimetablePageState();
@@ -24,10 +27,15 @@ class AcademicTimetablePage extends StatefulWidget{
 class _AcademicTimetablePageState extends State<AcademicTimetablePage>{
   late final repo=SyllabusRepository(tenant:widget.tenant);
   late final timetable=AcademicTimetableRepository(repo);
-  bool get admin=>widget.role=='owner'||widget.role=='principal';
+  bool get admin=>widget.member==null&&(widget.role=='owner'||widget.role=='principal');
   bool get editable=>admin&&widget.year['status']!='archived';
   bool busy=false;String? error;
   List<SyllabusRecord> rows=[];
+  TeacherTimetableData? _memberData;
+  SyllabusData get _year=>_memberData?.year??widget.year;
+  String get _yearId=>_memberData?.yearId??widget.yearId;
+  List<SyllabusData> get _displayRows=>widget.member!=null?(_memberData?.items??[]):_gridRows(rows);
+  Widget _guard(Widget child){final member=widget.member;return member==null?child:TenantTimetableSession(member:member,child:child);}
   TimetableSchedule? schedule;
   List<TimetableSchedule> archived=[];
   bool get daily=>schedule?.daily==true;
@@ -36,13 +44,22 @@ class _AcademicTimetablePageState extends State<AcademicTimetablePage>{
   Map<String,StaffMember> staff={};
   String _classFilter='',_teacherFilter='';
   bool _grid=true;
-  Map<String,String> _names(List<SyllabusRecord> records)=>{for(final d in records)syllabusText(d.data()?['staffId']):_teacherLabel(syllabusText(d.data()?['staffId']))};
+  Map<String,String> _names(List<SyllabusData> records)=>{for(final d in records)syllabusText(d['staffId']):_teacherLabel(syllabusText(d['staffId']))};
   List<SyllabusData> _gridRows(List<SyllabusRecord> records)=>[for(final d in records){...d.data()!,'_recordId':d.id}];
   String _pdfTeacherName(String id)=>widget.role=='teacher'&&id==widget.staffId&&widget.teacherName.isNotEmpty?widget.teacherName:_teacherName(id);
   String _teacherName(String id){final member=staff[id];return member==null||member.fullName.trim().isEmpty?id:member.fullName;}
   String _teacherLabel(String id){if(widget.role=='teacher'&&id==widget.staffId&&widget.teacherName.isNotEmpty)return widget.teacherName+' · '+id;final member=staff[id];return member==null||member.fullName.trim().isEmpty?id:member.fullName+' · '+member.staffNo;}
   @override void initState(){super.initState();_run(_load);}
   Future<void> _load()async{
+    final member=widget.member;
+    if(member!=null){
+      _memberData=null;schedule=null;
+      if(widget.role!='teacher'||widget.staffId!=member.staffId)throw StateError('No verified teaching assignment.');
+      final loaded=await member.load();
+      if(!mounted)return;
+      _memberData=loaded;schedule=loaded.schedule;
+      return;
+    }
     if(widget.role=='teacher'&&widget.staffId.isEmpty||widget.role=='parent'&&widget.classId.isEmpty)throw StateError('No verified teaching or child class assignment.');
     rows=[];schedule=await timetable.active(widget.yearId);
     rows=await timetable.load(widget.yearId,staffId:widget.role=='teacher'?widget.staffId:null,classId:widget.role=='parent'?widget.classId:null);
@@ -62,7 +79,7 @@ class _AcademicTimetablePageState extends State<AcademicTimetablePage>{
   }
   Future<void> _run(Future<void> Function() f)async{
     if(busy)return;setState((){busy=true;error=null;});
-    try{await f();}catch(e){if(mounted)setState(()=>error=schoolErrorMessage(e));}
+    try{await f();}catch(e){if(mounted)setState((){error=schoolErrorMessage(e);if(widget.member!=null){_memberData=null;schedule=null;}});}
     finally{if(mounted)setState(()=>busy=false);}
   }
   Future<void> _createSchedule()async{
@@ -138,7 +155,7 @@ class _AcademicTimetablePageState extends State<AcademicTimetablePage>{
       await _load();
     });
   }
-  List<SyllabusRecord> get _visible=>rows.where((d)=>(_classFilter.isEmpty||d.data()?['classId']==_classFilter)&&(_teacherFilter.isEmpty||d.data()?['staffId']==_teacherFilter)).toList();
+  List<SyllabusData> get _visible=>_displayRows.where((d)=>(_classFilter.isEmpty||d['classId']==_classFilter)&&(_teacherFilter.isEmpty||d['staffId']==_teacherFilter)).toList();
   Future<void> _print({bool all=false,TimetableSchedule? archive})async{
     await _run(()async{
       // Preserve the user's exact filters even if a class/teacher no longer
@@ -147,18 +164,20 @@ class _AcademicTimetablePageState extends State<AcademicTimetablePage>{
       await _load();
       final config=archive??schedule;
       if(config==null)throw StateError('No active timetable.');
-      final source=archive==null?rows:await timetable.load(widget.yearId,archive:archive);
-      final selected=source.where((d)=>(classFilter.isEmpty||d.data()?['classId']==classFilter)&&(teacherFilter.isEmpty||d.data()?['staffId']==teacherFilter)).toList();
+      final source=archive==null?_displayRows:_gridRows(await timetable.load(widget.yearId,archive:archive));
+      final selected=source.where((d)=>(classFilter.isEmpty||d['classId']==classFilter)&&(teacherFilter.isEmpty||d['staffId']==teacherFilter)).toList();
       if(selected.isEmpty)throw StateError('No published periods match the current timetable filters.');
-      final staffNames=<String,String>{for(final doc in selected)syllabusText(doc.data()?['staffId']):_pdfTeacherName(syllabusText(doc.data()?['staffId']))};
+      final staffNames=<String,String>{for(final doc in selected)syllabusText(doc['staffId']):_pdfTeacherName(syllabusText(doc['staffId']))};
       final teacherReport=widget.role=='teacher'||teacherFilter.isNotEmpty;
       final scope=widget.role=='teacher'?_teacherLabel(widget.staffId):teacherFilter.isNotEmpty?_teacherLabel(teacherFilter):'';
       RegisteredPrintIdentity? branding;Uint8List? logo;
-      final tenant=widget.tenant;
-      if(tenant!=null){final verified=await SchoolTenantScope.verifyOwner(schoolId:tenant.schoolId);if(verified.uid!=tenant.uid)throw StateError('School session changed.');branding=RegisteredPrintIdentity.fromData(await verified.registeredIdentity());final storage=AdmissionStorage(tenant:verified);try{logo=await storage.downloadSchoolLogoIfPresent();}finally{storage.close();}}
-      final bytes=await AcademicPrintDocuments.timetable(selected.map((d)=>d.data()!).toList(),widget.year,teacherNames:staffNames,scope:scope,groupByClass:!teacherReport,schedule:config,branding:branding,registeredLogo:logo);
+      final tenant=widget.tenant,member=widget.member,original=_memberData;
+      if(member!=null){if(original==null)throw StateError('Personal timetable unavailable.');branding=original.branding;}
+      if(tenant!=null&&member==null){final verified=await SchoolTenantScope.verifyOwner(schoolId:tenant.schoolId);if(verified.uid!=tenant.uid)throw StateError('School session changed.');branding=RegisteredPrintIdentity.fromData(await verified.registeredIdentity());final storage=AdmissionStorage(tenant:verified);try{logo=await storage.downloadSchoolLogoIfPresent();}finally{storage.close();}}
+      final bytes=await AcademicPrintDocuments.timetable(selected,_year,teacherNames:staffNames,scope:scope,groupByClass:!teacherReport,schedule:config,branding:branding,registeredLogo:logo);
+      if(member!=null&&original!=null)await member.verify(original);
       if(!mounted)return;
-      await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>SchoolPrintWizard(bytes:bytes,name:config.label+' - '+syllabusText(widget.year['title']))));
+      await Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>_guard(SchoolPrintWizard(bytes:bytes,name:config.label+' - '+syllabusText(_year['title']),beforeExport:member!=null&&original!=null?()=>member.verify(original):null))));
     });
   }
   Future<void> _edit([SyllabusRecord? record])async{
@@ -200,11 +219,11 @@ class _AcademicTimetablePageState extends State<AcademicTimetablePage>{
       final classFilter=_classFilter,teacherFilter=_teacherFilter;
       await _load();
       final config=schedule;
-      final selected=rows.where((d)=>(classFilter.isEmpty||d.data()?['classId']==classFilter)&&(teacherFilter.isEmpty||d.data()?['staffId']==teacherFilter)).toList();
+      final selected=_displayRows.where((d)=>(classFilter.isEmpty||d['classId']==classFilter)&&(teacherFilter.isEmpty||d['staffId']==teacherFilter)).toList();
       if(config==null||selected.isEmpty)throw StateError('No published timetable matches these filters.');
       if(!mounted)return;
-      await Navigator.push<void>(context,MaterialPageRoute(fullscreenDialog:true,builder:(_)=>FullScreenTimetablePage(
-        periods:_gridRows(selected),schedule:config,teacherNames:_names(selected),year:syllabusText(widget.year['title']))));
+      await Navigator.push<void>(context,MaterialPageRoute(fullscreenDialog:true,builder:(_)=>_guard(FullScreenTimetablePage(
+        periods:selected,schedule:config,teacherNames:_names(selected),year:syllabusText(_year['title'])))));
       await _load();
     });
   }
@@ -246,10 +265,10 @@ class _AcademicTimetablePageState extends State<AcademicTimetablePage>{
     final compact=MediaQuery.sizeOf(context).width<600;
     final theme=Theme.of(context),color=theme.colorScheme;
     final visible=_visible;
-    final classNames={for(final d in rows)syllabusText(d.data()?['classId']):syllabusText(d.data()?['className'])};
-    final teacherIds={for(final d in rows)syllabusText(d.data()?['staffId'])};
+    final classNames={for(final d in _displayRows)syllabusText(d['classId']):syllabusText(d['className'])};
+    final teacherIds={for(final d in _displayRows)syllabusText(d['staffId'])};
     final config=schedule;
-    final hasRows=config!=null&&rows.isNotEmpty;
+    final hasRows=config!=null&&_displayRows.isNotEmpty;
     final buttonStyle=ButtonStyle(minimumSize:const WidgetStatePropertyAll(Size(0,40)),
       padding:const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal:12,vertical:8)),
       textStyle:WidgetStatePropertyAll(theme.textTheme.labelMedium?.copyWith(fontWeight:FontWeight.w600)),
@@ -269,13 +288,13 @@ class _AcademicTimetablePageState extends State<AcademicTimetablePage>{
       Expanded(child:ListView(padding:EdgeInsets.all(compact?10:18),children:[
         Card(margin:EdgeInsets.zero,elevation:0,child:Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
           Row(children:[
-            Expanded(child:Text(syllabusText(widget.year['title']),style:theme.textTheme.titleMedium?.copyWith(fontWeight:FontWeight.w700))),
+            Expanded(child:Text(syllabusText(_year['title']),style:theme.textTheme.titleMedium?.copyWith(fontWeight:FontWeight.w700))),
             if(config!=null&&!canCreate)Container(padding:const EdgeInsets.symmetric(horizontal:8,vertical:4),decoration:BoxDecoration(color:color.secondaryContainer,borderRadius:BorderRadius.circular(6)),
               child:Text(config.status=='active'?'Active':'Archived',style:theme.textTheme.labelSmall?.copyWith(color:color.onSecondaryContainer))),
           ]),
           if(config!=null)Padding(padding:const EdgeInsets.only(top:4),child:Text(config.recurrence,style:theme.textTheme.bodySmall)),
           Text(widget.role=='teacher'?'Your assigned periods · Pakistan school time':widget.role=='parent'?'Your child’s class · Pakistan school time':'Pakistan school time · '+rows.length.toString()+' scheduled periods',style:theme.textTheme.bodySmall?.copyWith(color:color.onSurfaceVariant)),
-          if(canCreate||editable&&config!=null||hasRows)...[
+          if(canCreate||editable&&config!=null||hasRows||widget.member!=null&&_memberData!=null)...[
             const SizedBox(height:10),
             Wrap(spacing:6,runSpacing:4,crossAxisAlignment:WrapCrossAlignment.center,children:[
               if(canCreate)FilledButton.icon(style:buttonStyle,onPressed:busy?null:_createSchedule,icon:const Icon(Icons.add),label:const Text('Create timetable')),
@@ -284,7 +303,7 @@ class _AcademicTimetablePageState extends State<AcademicTimetablePage>{
                 OutlinedButton.icon(style:buttonStyle,onPressed:busy||assignments.isEmpty?null:()=>_edit(),icon:const Icon(Icons.add),label:const Text('Add period')),
               ],
               if(widget.role=='owner'&&editable&&hasRows)OutlinedButton.icon(style:buttonStyle,onPressed:busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>TeacherSubstitutionPage(yearId:widget.yearId,year:widget.year,tenant:widget.tenant))),icon:const Icon(Icons.swap_horiz),label:const Text('Substitutions')),
-              if(widget.role=='teacher')OutlinedButton.icon(style:buttonStyle,onPressed:busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>MySubstitutionsPage(yearId:widget.yearId,staffId:widget.staffId))),icon:const Icon(Icons.swap_horiz),label:const Text('My substitutions')),
+              if(widget.role=='teacher')OutlinedButton.icon(style:buttonStyle,onPressed:busy?null:()=>Navigator.push<void>(context,MaterialPageRoute(builder:(_)=>_guard(MySubstitutionsPage(yearId:_yearId,staffId:widget.staffId,member:widget.member)))),icon:const Icon(Icons.swap_horiz),label:const Text('My substitutions')),
               if(hasRows)...[
                 OutlinedButton.icon(style:buttonStyle,onPressed:busy||visible.isEmpty?null:_fullScreen,icon:const Icon(Icons.fullscreen),label:const Text('Full screen')),
                 if(admin)PopupMenuButton<String>(enabled:!busy,tooltip:'Print or save PDF',
@@ -302,8 +321,8 @@ class _AcademicTimetablePageState extends State<AcademicTimetablePage>{
         if(admin&&hasRows)...[
           const SizedBox(height:12),_filters(context,classNames,teacherIds),
         ],
-        if(rows.isEmpty&&!busy&&error==null)Padding(padding:const EdgeInsets.all(20),child:Text(config==null?'No active timetable.':'No published periods. Generate a timetable or add periods manually.')),
-        if(config!=null&&rows.isNotEmpty)...[
+        if(_displayRows.isEmpty&&!busy&&error==null)Padding(padding:const EdgeInsets.all(20),child:Text(config==null?'No active timetable.':'No published periods. Generate a timetable or add periods manually.')),
+        if(config!=null&&_displayRows.isNotEmpty)...[
           const SizedBox(height:10),
           Row(children:[
             Expanded(child:Text('Schedule',style:theme.textTheme.titleMedium)),
@@ -317,13 +336,13 @@ class _AcademicTimetablePageState extends State<AcademicTimetablePage>{
           if(visible.isEmpty&&!busy)const Padding(padding:EdgeInsets.all(20),child:Text('No periods match the selected filters.')),
           if(visible.isNotEmpty&&_grid)Card(margin:EdgeInsets.zero,elevation:0,clipBehavior:Clip.antiAlias,child:SizedBox(
             height:(MediaQuery.sizeOf(context).height*.65).clamp(340.0,720.0).toDouble(),
-            child:TimetableGridView(periods:_gridRows(visible),schedule:config,teacherNames:_names(visible),onPeriod:editable&&!busy?_periodActions:null))),
-          if(!_grid)for(var day=1;day<=7;day++)if(visible.any((d)=>d.data()?['weekday']==day))
+            child:TimetableGridView(periods:visible,schedule:config,teacherNames:_names(visible),onPeriod:editable&&!busy?_periodActions:null))),
+          if(!_grid)for(var day=1;day<=7;day++)if(visible.any((d)=>d['weekday']==day))
             Card(margin:const EdgeInsets.only(bottom:8),child:ExpansionTile(initiallyExpanded:true,title:Text(daily?'Daily repeating periods':_days[day-1],style:theme.textTheme.titleSmall),children:[
-              for(final doc in visible.where((d)=>d.data()?['weekday']==day))ListTile(dense:true,
-                title:Text(syllabusText(doc.data()?['subject'])+' · '+syllabusText(doc.data()?['className']),style:theme.textTheme.bodyMedium),
-                subtitle:Text(timetableClock(doc.data()!['startMinute'] as int)+' – '+timetableClock(doc.data()!['endMinute'] as int)+' · '+_teacherLabel(syllabusText(doc.data()?['staffId']))+(daily&&config.days.contains(5)&&!config.actualDays(doc.data()!).contains(5)?' · Not on Friday':''),style:theme.textTheme.bodySmall),
-                onTap:editable&&!busy?()=>_edit(doc):null,trailing:editable?IconButton(tooltip:'Remove period',onPressed:busy?null:()=>_delete(doc),icon:const Icon(Icons.delete_outline,size:19)):null),
+              for(final doc in visible.where((d)=>d['weekday']==day))ListTile(dense:true,
+                title:Text(syllabusText(doc['subject'])+' · '+syllabusText(doc['className']),style:theme.textTheme.bodyMedium),
+                subtitle:Text(timetableClock(doc['startMinute'] as int)+' – '+timetableClock(doc['endMinute'] as int)+' · '+_teacherLabel(syllabusText(doc['staffId']))+(daily&&config.days.contains(5)&&!config.actualDays(doc).contains(5)?' · Not on Friday':''),style:theme.textTheme.bodySmall),
+                onTap:editable&&!busy?()=>_edit(rows.firstWhere((r)=>r.id==doc['_recordId'])):null,trailing:editable?IconButton(tooltip:'Remove period',onPressed:busy?null:()=>_delete(rows.firstWhere((r)=>r.id==doc['_recordId'])),icon:const Icon(Icons.delete_outline,size:19)):null),
             ])),
         ],
         if(admin&&archived.isNotEmpty)...[
