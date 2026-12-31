@@ -39,3 +39,5 @@ jobs:
         run: flutter test test/tenant_teacher_analytics_test.dart
       - name: Verify tenant teacher employment documents
         run: flutter test test/tenant_teacher_documents_test.dart
+      - name: Verify tenant personal timetable and substitution projection
+        run: flutter test test/tenant_teacher_timetable_test.dart
