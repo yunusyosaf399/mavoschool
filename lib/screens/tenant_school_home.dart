@@ -34,6 +34,8 @@ import '../data/tenant_exam_member.dart';
 import 'grade_policy_page.dart';
 import '../data/tenant_teacher_classwork.dart';
 import '../data/tenant_teacher_profile.dart';
+import '../data/tenant_teacher_timetable.dart';
+import 'personal_timetable_page.dart';
 import '../data/tenant_teacher_analytics.dart';
 import '../data/tenant_teacher_documents.dart';
 import 'employee_documents_page.dart';
@@ -143,6 +145,7 @@ class _TeacherSchoolGateState extends State<_TeacherSchoolGate>{
         final permissions=accountPermissions(p['permissions']);
         final available=<String>{
           if(TenantTeacherProfile.enabled)'profile',
+          if(TenantTeacherTimetable.enabled&&SchoolTenantScope.academicEnabled&&SchoolTenantScope.timetableEnabled)'timetable',
           if(TenantTeacherProfile.enabled&&TenantTeacherDocuments.enabled)'employment_docs',
           if(TenantTeacherAnalytics.enabled&&SchoolTenantScope.examsEnabled&&SchoolTenantScope.examMemberEnabled)'analytics',
           if(SchoolTenantScope.attendanceEnabled&&TenantTeacherAttendance.enabled)'attendance',
@@ -177,6 +180,7 @@ class _TenantTeacherDashboardState extends State<_TenantTeacherDashboard>{
   late final _analytics=TenantTeacherAnalytics(schoolId:widget.schoolId,accountUid:widget.user.uid);
   late final _documents=TenantTeacherDocuments(schoolId:widget.schoolId,accountUid:widget.user.uid,staffId:widget.staffId);
   late final _profile=TenantTeacherProfile(schoolId:widget.schoolId,accountUid:widget.user.uid,staffId:widget.staffId);
+  late final _timetable=TenantTeacherTimetable(schoolId:widget.schoolId,accountUid:widget.user.uid,staffId:widget.staffId);
   late final _attendance=TenantTeacherAttendance(schoolId:widget.schoolId,accountUid:widget.user.uid);
   bool _has(String id)=>widget.modules.contains(id);
   Future<List<TeacherAssignment>> _loadAssignments()async{
@@ -208,6 +212,7 @@ class _TenantTeacherDashboardState extends State<_TenantTeacherDashboard>{
       'assignment'||'homework'||'activity'=>TeacherClassworkPage(staffId:widget.staffId,kind:id,member:_work),
       'salary'=>TeacherPersonalPage(section:'salary',financeMember:_finance),
       'profile'=>TeacherPersonalPage(section:'profile',profileMember:_profile),
+      'timetable'=>PersonalTimetablePage(role:'teacher',staffId:widget.staffId,teacherName:widget.displayName,member:_timetable),
       'employment_docs'=>EmployeeDocumentsPage(member:_documents),
       'analytics'=>TeacherPersonalPage(section:'analytics',analyticsMember:_analytics),
       _=>const Center(child:Text('Module unavailable')),
