@@ -7,6 +7,7 @@ import '../data/staff_repository.dart';
 import '../data/school_errors.dart';
 import '../data/teacher_leave_repository.dart';
 import 'teacher_leave_page.dart';
+import '../data/tenant_teacher_timetable.dart';
 
 class TeacherSubstitutionPage extends StatefulWidget{
   const TeacherSubstitutionPage({super.key,required this.yearId,required this.year,this.tenant});
@@ -159,32 +160,40 @@ class _TeacherSubstitutionPageState extends State<TeacherSubstitutionPage>{
 /// Staff view is scoped by the signed-in linked teacher's ID. A stale
 /// timetable version is labelled rather than treated as a current assignment.
 class MySubstitutionsPage extends StatefulWidget{
-  const MySubstitutionsPage({super.key,required this.yearId,required this.staffId});
+  const MySubstitutionsPage({super.key,required this.yearId,required this.staffId,this.member});
+  final TenantTeacherTimetable? member;
   final String yearId,staffId;
   @override State<MySubstitutionsPage> createState()=>_MySubstitutionsPageState();
 }
 class _MySubstitutionsPageState extends State<MySubstitutionsPage>{
-  final repo=SyllabusRepository();
+  late final repo=SyllabusRepository();
   late final coverage=TeacherSubstitutionRepository(repo);
-  late Future<(String?,int,List<SyllabusRecord>)> _future=_load();
-  Future<(String?,int,List<SyllabusRecord>)> _load()async{
+  late Future<(String?,int,List<SyllabusData>)> _future=_load();
+  Future<(String?,int,List<SyllabusData>)> _load()async{
+    final member=widget.member;
+    if(member!=null){
+      if(widget.staffId!=member.staffId)throw StateError('No verified teaching assignment.');
+      final loaded=await member.load(yearId:widget.yearId,substitutions:true);
+      return (loaded.schedule?.id,loaded.revision,loaded.items);
+    }
     final active=await coverage.timetable.active(widget.yearId);
     final rev=active==null?-1:await coverage.timetable.revision(widget.yearId,schedule:active);
     final rows=await repo.list(coverage.notices(widget.yearId).where('substituteId',isEqualTo:widget.staffId));
-    return (active?.id,rev,rows.cast<SyllabusRecord>());
+    return (active?.id,rev,rows.map((r)=>r.data()).toList());
   }
   @override Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('My substitutions'),actions:[
     IconButton(tooltip:'Refresh',onPressed:()=>setState(()=>_future=_load()),icon:const Icon(Icons.refresh)),
-  ]),body:FutureBuilder<(String?,int,List<SyllabusRecord>)>(future:_future,builder:(context,snapshot){
+  ]),body:FutureBuilder<(String?,int,List<SyllabusData>)>(future:_future,builder:(context,snapshot){
+    if(snapshot.connectionState==ConnectionState.waiting)return const Center(child:CircularProgressIndicator());
     if(snapshot.hasError)return Center(child:Text(schoolErrorMessage(snapshot.error!)));
     if(!snapshot.hasData)return const Center(child:CircularProgressIndicator());
-    final data=snapshot.data!,rows=data.$3..sort((a,b)=>syllabusText(b.data()?['date']).compareTo(syllabusText(a.data()?['date'])));
+    final data=snapshot.data!,rows=List<SyllabusData>.of(data.$3)..sort((a,b)=>syllabusText(b['date']).compareTo(syllabusText(a['date'])));
     return ListView(padding:const EdgeInsets.all(14),children:[
       const Text('If leave has been approved after coverage was assigned, contact the owner to confirm or update the assignment.'),
       if(rows.isEmpty)const Text('No substitute assignments.'),
-      for(final row in rows)ListTile(title:Text(syllabusText(row.data()?['className'])+' · '+syllabusText(row.data()?['subject'])),
-        subtitle:Text(syllabusText(row.data()?['date'])+' · '+timetableClock(row.data()?['startMinute'] as int)+'–'+timetableClock(row.data()?['endMinute'] as int)+
-          (row.data()?['scheduleId']!=data.$1||row.data()?['timetableRevision']!=data.$2?' · Stale: confirm with school':''))),
+      for(final row in rows)ListTile(title:Text(syllabusText(row['className'])+' · '+syllabusText(row['subject'])),
+        subtitle:Text(syllabusText(row['date'])+' · '+timetableClock(row['startMinute'] as int)+'–'+timetableClock(row['endMinute'] as int)+
+          (row['scheduleId']!=data.$1||row['timetableRevision']!=data.$2?' · Stale: confirm with school':''))),
     ]);
   }));
 }
