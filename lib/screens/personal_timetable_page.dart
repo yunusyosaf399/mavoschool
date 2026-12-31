@@ -2,16 +2,19 @@ import 'package:flutter/material.dart';
 import '../data/syllabus_repository.dart';
 import '../data/school_errors.dart';
 import 'academic_timetable_page.dart';
+import '../data/tenant_teacher_timetable.dart';
+import 'tenant_timetable_session.dart';
 
 /// Loads only the verified child's current class or the signed-in teacher's
 /// linked staff assignment. Does not depend on a published syllabus plan.
 class PersonalTimetablePage extends StatefulWidget {
-  const PersonalTimetablePage({super.key,required this.role,this.staffId='',this.studentId='',this.teacherName=''});
+  const PersonalTimetablePage({super.key,required this.role,this.staffId='',this.studentId='',this.teacherName='',this.member});
+  final TenantTeacherTimetable? member;
   final String role,staffId,studentId,teacherName;
   @override State<PersonalTimetablePage> createState()=>_PersonalTimetablePageState();
 }
 class _PersonalTimetablePageState extends State<PersonalTimetablePage> {
-  final repo=SyllabusRepository();
+  late final repo=SyllabusRepository();
   late Future<(SyllabusRecord,String)> _future=_load();
   Future<(SyllabusRecord,String)> _load()async{
     String classId='',yearLabel='';
@@ -28,7 +31,11 @@ class _PersonalTimetablePageState extends State<PersonalTimetablePage> {
     if(selected==null)throw StateError('No active academic year or matching school year has been configured.');
     return (selected,classId);
   }
-  @override Widget build(BuildContext context)=>FutureBuilder<(SyllabusRecord,String)>(
+  @override Widget build(BuildContext context){
+    final member=widget.member;
+    if(member!=null)return TenantTimetableSession(member:member,child:AcademicTimetablePage(
+      key:ValueKey([member.schoolId,member.accountUid,member.staffId].join(':')),yearId:'',year:const {},role:widget.role,staffId:widget.staffId,teacherName:widget.teacherName,member:member));
+    return FutureBuilder<(SyllabusRecord,String)>(
     future:_future,builder:(context,snapshot){
       if(snapshot.hasData){
         final data=snapshot.data!,year=data.$1;
@@ -40,4 +47,5 @@ class _PersonalTimetablePageState extends State<PersonalTimetablePage> {
           OutlinedButton(onPressed:()=>setState(()=>_future=_load()),child:const Text('Retry')),
         ])):const CircularProgressIndicator()));
     });
+  }
 }
