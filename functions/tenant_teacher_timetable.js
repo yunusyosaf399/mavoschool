@@ -59,6 +59,8 @@ async function teacherTimetableAction(scope,body){
    items.sort((a,b)=>b.date.localeCompare(a.date)||a.startMinute-b.startMinute||a.id.localeCompare(b.id));
    return {staffId:actor.staffId,year,schedule,revision,items};
   }
+  const identity=(await tx.get(school)).data(),branding={};
+  for(const key of ['name','address','phones','phone','email'])if(typeof identity?.[key]==='string')branding[key]=identity[key].trim();
   const items=[];
   if(periods){
    const docs=await bounded(tx,periods.where('staffId','==',actor.staffId),1200);
@@ -82,7 +84,7 @@ async function teacherTimetableAction(scope,body){
    }
   }
   items.sort((a,b)=>a.weekday-b.weekday||a.startMinute-b.startMinute||a.id.localeCompare(b.id));
-  return {staffId:actor.staffId,year,schedule,revision,items};
+  return {staffId:actor.staffId,year,schedule,revision,items,branding};
  });
 }
 module.exports={teacherTimetableAction};
