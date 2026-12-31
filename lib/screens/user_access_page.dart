@@ -127,7 +127,7 @@ class _UserAccessPageState extends State<UserAccessPage> {
             if(_account.role=='it_admin') const Text('Development mode allows testing. Production mode permanently disables bulk reset and direct operational access; active IT accounts can browse permitted data and request approved corrections. Bulk reset is off unless explicitly granted.'),
             if(labels.isEmpty)const Text('This role has a fixed permission set.'),
             for(final entry in labels.entries) SwitchListTile(
-              title:Text(entry.value),value:entry.key=='it_reset'||entry.key=='inventory_access'||(widget.tenant!=null&&['teacher_profile','teacher_analytics','teacher_academics'].contains(entry.key))?_permissions[entry.key]==true:schoolPermission(_permissions,entry.key),
+              title:Text(entry.value),value:entry.key=='it_reset'||entry.key=='inventory_access'||(widget.tenant!=null&&['teacher_profile','teacher_analytics','teacher_academics','teacher_syllabus'].contains(entry.key))?_permissions[entry.key]==true:schoolPermission(_permissions,entry.key),
               onChanged:_busy?null:(v)=>setState(()=>_permissions[entry.key]=v)),
             if(_account.role=='parent')...[
               const Divider(),
