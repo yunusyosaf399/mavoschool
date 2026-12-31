@@ -68,7 +68,7 @@ class TeacherTimetableData {
       final common={'id':id,'_recordId':id,'classId':p['classId'],'className':_label(p['className']),'subject':_label(p['subject']),'startMinute':first,'endMinute':last};
       if(substitutions){
         final day=p['date'],oldRevision=p['timetableRevision'],oldSchedule=p['scheduleId'];
-        if(!_date(day)||(day as String).compareTo(start as String)<0||day.compareTo(end as String)>0||!_id(p['periodId'])||!_id(oldSchedule)||oldRevision is! int||oldRevision<0)throw const FormatException('Invalid substitution.');
+        if(!_date(day)||(day as String).compareTo(start)<0||day.compareTo(end)>0||!_id(p['periodId'])||!_id(oldSchedule)||oldRevision is! int||oldRevision<0)throw const FormatException('Invalid substitution.');
         final stale=schedule==null||oldSchedule!=schedule.id||oldRevision!=rev;
         if(p['stale']!=stale)throw const FormatException('Invalid substitution status.');
         items.add({...common,'date':day,'periodId':p['periodId'],'scheduleId':oldSchedule,'timetableRevision':oldRevision,'stale':stale});
