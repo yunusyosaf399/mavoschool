@@ -109,6 +109,7 @@ exports.deliverAcademicNotices=onSchedule({schedule:'30 6 * * *',timeZone:'Asia/
 
 const {authorizeSchoolOwner,authorizeTeacherLeave,authorizeClassworkMember,authorizeFinanceMember,authorizeTeacherProfile,authorizeTeacherAnalytics,authorizeTeacherTimetable,TenantAccessError}=require('./tenant_authorization');
 const {teacherTimetableAction}=require('./tenant_teacher_timetable');
+const {teacherSyllabusAction}=require('./tenant_teacher_syllabus');
 const {teacherProfileAction}=require('./tenant_teacher_profile');
 const {teacherDocumentsAction}=require('./tenant_teacher_documents');
 const {teacherAnalyticsAction}=require('./tenant_teacher_analytics');
@@ -140,6 +141,11 @@ exports.tenantDirectory=onRequest({region:'asia-south1',timeoutSeconds:60,maxIns
    const action=body.memberAction,role=body.memberRole;
    const member=await authorizeInventoryMember({auth:getAuth(),db:getFirestore(),token:match[1],schoolId:body.schoolId,role,action});
    return res.json(await inventoryMemberAction(member,{...body,action},()=>FieldValue.serverTimestamp()));
+  }
+  if(body.action==='teacherSyllabusMember'){
+   if(process.env.TENANT_ACADEMIC_ENABLED!=='true'||process.env.TENANT_TEACHER_SYLLABUS_ENABLED!=='true')throw new TenantAccessError('Teacher syllabus is not enabled yet',403);
+   const member=await authorizeTeacherTimetable({auth:getAuth(),db:getFirestore(),token:match[1],schoolId:body.schoolId});
+   return res.json(await teacherSyllabusAction(member,body));
   }
   if(body.action==='teacherTimetableMember'){
    if(process.env.TENANT_ACADEMIC_ENABLED!=='true'||process.env.TENANT_TIMETABLE_ENABLED!=='true'||process.env.TENANT_TEACHER_TIMETABLE_ENABLED!=='true')throw new TenantAccessError('Personal timetable is not enabled yet',403);
